@@ -102,8 +102,6 @@ describe('sanitizeHtml：统一净化入口', () => {
 
 describe('escapeHtml', () => {
   it('转义 < > & " \'', () => {
-    expect(escapeHtml(`<a href="x"&'y'>`)).toBe(
-      '&lt;a href=&quot;x&quot;&amp;&#39;y&#39;&gt;'
-    );
+    expect(escapeHtml(`<a href="x"&'y'>`)).toBe('&lt;a href=&quot;x&quot;&amp;&#39;y&#39;&gt;');
   });
 });

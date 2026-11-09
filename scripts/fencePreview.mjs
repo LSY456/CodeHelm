@@ -55,7 +55,7 @@ const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, 
 /** 「修复前」里把注定要被吞掉的块标出来（本样本两个块都命中）。 */
 const beforeHtml = esc(MODEL_OUTPUT).replace(
   /```[\s\S]*?```/g,
-  (block) => `<mark class="gone">${block}</mark>`
+  (block) => `<mark class="gone">${block}</mark>`,
 );
 
 const deltaRows = deltas
@@ -122,4 +122,6 @@ const html = `<!DOCTYPE html>
 const out = join(here, 'fence-preview.html');
 writeFileSync(out, html, 'utf8');
 console.log(`[fencePreview] 已生成 ${out}`);
-console.log(`[fencePreview] 修复前 ${MODEL_OUTPUT.length} 字符 -> 修复后 ${after.length} 字符，共推出 ${deltas.length} 批增量`);
+console.log(
+  `[fencePreview] 修复前 ${MODEL_OUTPUT.length} 字符 -> 修复后 ${after.length} 字符，共推出 ${deltas.length} 批增量`,
+);

@@ -59,12 +59,11 @@ export interface ModelListResponseLike {
 
 export type BalanceFetchLike = (
   url: string,
-  init: { headers: Record<string, string>; signal?: AbortSignal }
+  init: { headers: Record<string, string>; signal?: AbortSignal },
 ) => Promise<ModelListResponseLike>;
 
 export type BalanceFetchResult =
-  | { ok: true; info: BalanceInfo; endpoint?: string }
-  | { ok: false; detail: string };
+  { ok: true; info: BalanceInfo; endpoint?: string } | { ok: false; detail: string };
 
 /** 币种符号。未知币种不加符号（写清币种代码更有用）。 */
 const CURRENCY_SYMBOL: Record<string, string> = { CNY: '¥', USD: '$' };
@@ -134,7 +133,9 @@ export function insufficientBalance(info: BalanceInfo): boolean {
 /** 紧凑文案：`余额 ¥110.00`（状态行只有一行，字要省；明细放 title）。 */
 export function formatBalanceText(info: BalanceInfo): string {
   const symbol = CURRENCY_SYMBOL[info.currency] ?? '';
-  const amount = symbol ? `${symbol}${info.total}` : `${info.total}${info.currency ? ' ' + info.currency : ''}`;
+  const amount = symbol
+    ? `${symbol}${info.total}`
+    : `${info.total}${info.currency ? ' ' + info.currency : ''}`;
   return `余额 ${amount}`;
 }
 
@@ -172,7 +173,8 @@ export interface FetchBalanceOptions {
 
 /** 拉一次余额。失败一律返回可读 detail（进日志；**永不包含凭据**）。 */
 export async function fetchBalance(opts: FetchBalanceOptions): Promise<BalanceFetchResult> {
-  const timeoutMs = opts.timeoutMs && opts.timeoutMs > 0 ? opts.timeoutMs : BALANCE_FETCH_TIMEOUT_MS;
+  const timeoutMs =
+    opts.timeoutMs && opts.timeoutMs > 0 ? opts.timeoutMs : BALANCE_FETCH_TIMEOUT_MS;
   const doFetch = opts.fetchImpl ?? (globalThis.fetch as unknown as BalanceFetchLike | undefined);
   if (typeof doFetch !== 'function') return { ok: false, detail: '当前运行环境无 fetch' };
 
@@ -190,7 +192,10 @@ export async function fetchBalance(opts: FetchBalanceOptions): Promise<BalanceFe
       res = await doFetch(url, { headers, signal: controller.signal });
     } catch (err) {
       const name = (err as { name?: unknown } | null)?.name;
-      last = { ok: false, detail: name === 'AbortError' || name === 'TimeoutError' ? '请求超时' : '网络不可达' };
+      last = {
+        ok: false,
+        detail: name === 'AbortError' || name === 'TimeoutError' ? '请求超时' : '网络不可达',
+      };
       continue;
     } finally {
       clearTimeout(timer);

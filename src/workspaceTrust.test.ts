@@ -35,7 +35,13 @@ describe('工作区信任门禁', () => {
 
   it('文案面向用户：不出现协议/状态机里的英文枚举', () => {
     const gate = resolveTrustGate(false);
-    for (const text of [gate.statusLabel, gate.statusDetail, gate.banner?.tag, gate.banner?.text, gate.banner?.actionLabel]) {
+    for (const text of [
+      gate.statusLabel,
+      gate.statusDetail,
+      gate.banner?.tag,
+      gate.banner?.text,
+      gate.banner?.actionLabel,
+    ]) {
       expect(String(text)).not.toMatch(/untrusted|disabled|isTrusted|restricted/i);
     }
   });

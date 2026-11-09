@@ -191,7 +191,10 @@ function pickRawModelList(payload: unknown): unknown[] {
  * 还会把"没配 Key"说成"接口报错"，把用户带偏。自定义 / 本地端点（Ollama、LM Studio、
  * 内网网关）常常允许匿名 `/models`，那就照发。
  */
-export function shouldAttemptModelFetch(opts: { hasApiKey: boolean; officialBase: boolean }): boolean {
+export function shouldAttemptModelFetch(opts: {
+  hasApiKey: boolean;
+  officialBase: boolean;
+}): boolean {
   return opts.hasApiKey || !opts.officialBase;
 }
 
@@ -200,7 +203,7 @@ export function isModelCatalogCacheFresh(
   cache: ModelCatalogCache | undefined,
   baseURL: string,
   now: number,
-  ttlMs: number = MODEL_CATALOG_TTL_MS
+  ttlMs: number = MODEL_CATALOG_TTL_MS,
 ): boolean {
   if (!cache || !Array.isArray(cache.models) || cache.models.length === 0) return false;
   if (normalizeModelBaseUrl(cache.baseURL) !== normalizeModelBaseUrl(baseURL)) return false;
@@ -246,7 +249,11 @@ export function buildModelCatalog(input: {
 
   const current = (input.current ?? '').trim();
   if (current && !seen.has(current)) {
-    models.push({ id: current, label: `${current}（当前配置，不在已知列表中）`, source: 'current' });
+    models.push({
+      id: current,
+      label: `${current}（当前配置，不在已知列表中）`,
+      source: 'current',
+    });
     seen.add(current);
   }
 
@@ -278,15 +285,22 @@ const FAILURE_TEXT: Record<ModelFetchFailure, string> = {
   'bad-payload': '返回内容不是模型列表',
 };
 
-function describeModelCatalog(meta: ModelCatalogMeta, models: ModelOption[], current: string): string {
+function describeModelCatalog(
+  meta: ModelCatalogMeta,
+  models: ModelOption[],
+  current: string,
+): string {
   const count = models.length;
   let head: string;
-  if (meta.source === 'live') head = `已从 ${meta.endpointHost} 在线更新模型列表（${count} 个可选）`;
-  else if (meta.source === 'cache') head = `模型列表来自 ${meta.endpointHost} 的在线缓存（${count} 个可选）`;
+  if (meta.source === 'live')
+    head = `已从 ${meta.endpointHost} 在线更新模型列表（${count} 个可选）`;
+  else if (meta.source === 'cache')
+    head = `模型列表来自 ${meta.endpointHost} 的在线缓存（${count} 个可选）`;
   else if (meta.failure) {
     head = `未能获取在线模型列表：${describeFetchFailure(meta.failure, meta.failureDetail)}；用内置快照（${BUILTIN_AS_OF}）`;
   } else head = `内置快照（${BUILTIN_AS_OF}）`;
 
-  const preserved = current && models.some((m) => m.source === 'current') ? `；已保留当前配置的 ${current}` : '';
+  const preserved =
+    current && models.some((m) => m.source === 'current') ? `；已保留当前配置的 ${current}` : '';
   return head + preserved;
 }

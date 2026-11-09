@@ -121,7 +121,7 @@ vi.mock('vscode', () => {
     Range: class {
       constructor(
         readonly start: unknown,
-        readonly end: unknown
+        readonly end: unknown,
       ) {}
     },
     FileSystemError: { NoPermissions: noPerm, FileNotFound: notFound },
@@ -289,14 +289,21 @@ describe('diffProvider：stat / readDirectory', () => {
     const m = new DshDiffManager(() => null);
     m.handlePatchPending(pending('p1'));
     m.handlePatchPending(pending('p2'));
-    expect(m.readDirectory(uriFrom(m, '', 'new')).map((x) => x[0]).sort()).toEqual(['p1.patch', 'p2.patch']);
+    expect(
+      m
+        .readDirectory(uriFrom(m, '', 'new'))
+        .map((x) => x[0])
+        .sort(),
+    ).toEqual(['p1.patch', 'p2.patch']);
     expect(m.readDirectory(uriFrom(m, 'p1', 'new'))).toEqual([]);
   });
 
   it('注册时明确声明 isReadonly: false —— 这是"编辑后应用"能用的前提', () => {
     const m = new DshDiffManager(() => null);
     m.register(ctx as never);
-    expect(h.fsRegistrations).toEqual([{ scheme: 'dsh-patch', opts: { isCaseSensitive: true, isReadonly: false } }]);
+    expect(h.fsRegistrations).toEqual([
+      { scheme: 'dsh-patch', opts: { isCaseSensitive: true, isReadonly: false } },
+    ]);
   });
 });
 
@@ -387,7 +394,12 @@ describe('diffProvider：applyEdited 的取文本顺序', () => {
     m.handlePatchPending(pending('p1'));
     h.visibleTextEditors = [
       { document: { uri: { toString: () => 'other://x' }, getText: () => '不是这个' } },
-      { document: { uri: { toString: () => uriFrom(m, 'p1', 'new').toString() }, getText: () => '编辑器里改的\n' } },
+      {
+        document: {
+          uri: { toString: () => uriFrom(m, 'p1', 'new').toString() },
+          getText: () => '编辑器里改的\n',
+        },
+      },
     ];
     await m.applyEdited('p1');
     expect(calls[0].params.content).toBe('编辑器里改的\n');

@@ -11,7 +11,11 @@ import {
   verifyHandshake,
 } from './serverGuards';
 import { ERROR_CODES } from '../../shared/protocol';
-import { DEFAULT_APPROVAL_TTL_MS, MAX_APPROVAL_TTL_MS, MIN_APPROVAL_TTL_MS } from './sessionManager';
+import {
+  DEFAULT_APPROVAL_TTL_MS,
+  MAX_APPROVAL_TTL_MS,
+  MIN_APPROVAL_TTL_MS,
+} from './sessionManager';
 
 /**
  * P1-17：daemon 是安全边界，这些判定必须能被离线穷举。
@@ -32,11 +36,15 @@ describe('verifyHandshake（P1-17 握手鉴权）', () => {
   });
 
   it('携带任何 Origin 一律拒绝（CSWSH 防护）', () => {
-    expect(verifyHandshake({ authorization: `Bearer ${TOKEN}`, origin: 'https://evil.example' }, TOKEN)).toBe(false);
+    expect(
+      verifyHandshake({ authorization: `Bearer ${TOKEN}`, origin: 'https://evil.example' }, TOKEN),
+    ).toBe(false);
     // 即便 Origin 是空白的 " " 也算携带（只有真正空串才视为不携带）
     expect(verifyHandshake({ authorization: `Bearer ${TOKEN}`, origin: ' ' }, TOKEN)).toBe(false);
     // 本机页面同样拒绝：127.0.0.1 不是信任边界
-    expect(verifyHandshake({ authorization: `Bearer ${TOKEN}`, origin: 'http://127.0.0.1:3000' }, TOKEN)).toBe(false);
+    expect(
+      verifyHandshake({ authorization: `Bearer ${TOKEN}`, origin: 'http://127.0.0.1:3000' }, TOKEN),
+    ).toBe(false);
   });
 
   it('缺 Authorization / 空串 -> 拒绝', () => {
@@ -72,14 +80,30 @@ describe('verifyHandshake（P1-17 握手鉴权）', () => {
 
 describe('normalizeCapabilities / normalizeDeclaration（P1-17 能力收敛）', () => {
   it('未声明 -> 空能力（= 不额外限制）', () => {
-    expect(normalizeCapabilities()).toEqual({ allowedTools: [], allowedDirs: [], maxConcurrency: 0 });
-    expect(normalizeCapabilities(null)).toEqual({ allowedTools: [], allowedDirs: [], maxConcurrency: 0 });
-    expect(normalizeCapabilities({})).toEqual({ allowedTools: [], allowedDirs: [], maxConcurrency: 0 });
+    expect(normalizeCapabilities()).toEqual({
+      allowedTools: [],
+      allowedDirs: [],
+      maxConcurrency: 0,
+    });
+    expect(normalizeCapabilities(null)).toEqual({
+      allowedTools: [],
+      allowedDirs: [],
+      maxConcurrency: 0,
+    });
+    expect(normalizeCapabilities({})).toEqual({
+      allowedTools: [],
+      allowedDirs: [],
+      maxConcurrency: 0,
+    });
   });
 
   it('正常声明原样收敛', () => {
     expect(
-      normalizeCapabilities({ allowedTools: ['read_file'], allowedDirs: ['/tmp/ws/sub'], maxConcurrency: 2 })
+      normalizeCapabilities({
+        allowedTools: ['read_file'],
+        allowedDirs: ['/tmp/ws/sub'],
+        maxConcurrency: 2,
+      }),
     ).toEqual({ allowedTools: ['read_file'], allowedDirs: ['/tmp/ws/sub'], maxConcurrency: 2 });
   });
 
@@ -132,7 +156,9 @@ describe('normalizeCapabilities / normalizeDeclaration（P1-17 能力收敛）',
     expect(normalizeDeclaration({ approvalTtlMs: 1 }).approvalTtlMs).toBe(MIN_APPROVAL_TTL_MS);
     expect(normalizeDeclaration({ approvalTtlMs: 1e12 }).approvalTtlMs).toBe(MAX_APPROVAL_TTL_MS);
     expect(normalizeDeclaration({ approvalTtlMs: 0 }).approvalTtlMs).toBe(DEFAULT_APPROVAL_TTL_MS);
-    expect(normalizeDeclaration({ approvalTtlMs: 'nope' }).approvalTtlMs).toBe(DEFAULT_APPROVAL_TTL_MS);
+    expect(normalizeDeclaration({ approvalTtlMs: 'nope' }).approvalTtlMs).toBe(
+      DEFAULT_APPROVAL_TTL_MS,
+    );
   });
 });
 
@@ -237,4 +263,3 @@ describe('resolvePathWithin（P1-17 路径护栏）', () => {
     expect('error' in r).toBe(true);
   });
 });
-

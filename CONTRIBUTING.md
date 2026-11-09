@@ -21,9 +21,13 @@ npm run watch        # 增量构建（扩展宿主 + daemon + webview）
 ## 质量门禁（提交 / PR 前必须通过）
 
 ```bash
-npm run check        # typecheck（含 webview/scripts）+ build + 单元测试 + 端到端冒烟
+npm run check        # 工作流守卫 + 格式检查 + ESLint + typecheck×2 + build + 单测 + 冒烟 + 打包清单
 npm run package      # VSIX 打包验证（产物见 dist/）
 ```
+
+- 格式与静态检查：`npm run format`（写入）、`npm run format:check`（只查）、`npm run lint`。
+  排版一律交给 Prettier，不要手工对齐或手工折行 —— 手工排出来的格式，下次一跑 `format`
+  就会被打回，反而让那次 diff 混进一堆无关空白。
 
 - 单元测试：`npm test`（vitest；用例数会持续增长，**不在此处硬编码**，以实际输出为准）。
 - 集成测试：`npm run test:integration`（@vscode/test-electron，本机有 VSCode 时复用，否则下载 stable）。
@@ -35,7 +39,10 @@ CI（`.github/workflows/ci.yml`）会在 push / PR 时自动执行同一套门�
 
 ## 代码规范
 
-- TypeScript `strict` 模式；禁止引入未声明的 any。
+- TypeScript `strict` 模式；禁止引入未声明的 any（`*.test.*` 除外：那里要构造畸形输入，
+  ESLint 对这些文件关掉了 `no-explicit-any`，生产代码里任何一处 any 仍会报）。
+- 排版归 Prettier（`.prettierrc.json`），语义归 ESLint（`eslint.config.mjs`），两者不重叠 ——
+  格式类规则由 `eslint-config-prettier` 整体关掉，避免两个工具互相改。
 - `shared/protocol.ts` 是两端共享的**协议契约**：任何字段修改必须同步
   `PROTOCOL.md` 以及 Extension Host / daemon 两端调用方，并保证向后兼容。
 - daemon 逻辑保持"纯逻辑可单测"（如 `sessionManager` / `paths` / `tools`），

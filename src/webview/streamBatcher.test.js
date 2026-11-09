@@ -41,7 +41,12 @@ describe('streamBatcher：批处理降低 DOM 写次数（性能）', () => {
   it('同一时间片内 200 次 append 只触发 1 次写', () => {
     vi.useFakeTimers();
     let writes = 0;
-    const batcher = createBatcher(() => { writes += 1; }, { raf: false, frameMs: 16 });
+    const batcher = createBatcher(
+      () => {
+        writes += 1;
+      },
+      { raf: false, frameMs: 16 },
+    );
     for (let i = 0; i < 200; i++) batcher.append('x');
     expect(writes).toBe(0); // 帧未到，严禁写
     vi.advanceTimersByTime(16);
@@ -51,7 +56,12 @@ describe('streamBatcher：批处理降低 DOM 写次数（性能）', () => {
   it('空 delta 不触发任何写', () => {
     vi.useFakeTimers();
     let writes = 0;
-    const batcher = createBatcher(() => { writes += 1; }, { raf: false, frameMs: 16 });
+    const batcher = createBatcher(
+      () => {
+        writes += 1;
+      },
+      { raf: false, frameMs: 16 },
+    );
     batcher.append('');
     batcher.append(null);
     batcher.append(undefined);
@@ -73,7 +83,12 @@ describe('streamBatcher：生命周期边界', () => {
   it('flush() 在无缓冲时是空操作', () => {
     vi.useFakeTimers();
     let writes = 0;
-    const batcher = createBatcher(() => { writes += 1; }, { raf: false, frameMs: 16 });
+    const batcher = createBatcher(
+      () => {
+        writes += 1;
+      },
+      { raf: false, frameMs: 16 },
+    );
     batcher.flush();
     expect(writes).toBe(0);
   });
@@ -81,7 +96,12 @@ describe('streamBatcher：生命周期边界', () => {
   it('reset() 丢弃挂起内容与定时器（清空视图场景）', () => {
     vi.useFakeTimers();
     let writes = 0;
-    const batcher = createBatcher(() => { writes += 1; }, { raf: false, frameMs: 16 });
+    const batcher = createBatcher(
+      () => {
+        writes += 1;
+      },
+      { raf: false, frameMs: 16 },
+    );
     batcher.append('将被丢弃');
     batcher.reset();
     vi.advanceTimersByTime(100);

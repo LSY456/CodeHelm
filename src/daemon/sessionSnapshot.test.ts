@@ -118,7 +118,11 @@ describe('record（首写优先 + 不抛）', () => {
     const bogus = file('not-a-dir2');
     fs.writeFileSync(bogus, 'x', 'utf8');
     const messages: string[] = [];
-    const s = new SessionSnapshotStore({ root: bogus, workspaceRoot: root, log: (m) => messages.push(m) });
+    const s = new SessionSnapshotStore({
+      root: bogus,
+      workspaceRoot: root,
+      log: (m) => messages.push(m),
+    });
     s.record('sess1', file('a.txt'), 'v');
     expect(messages.join('\n')).toContain('记录快照失败');
   });

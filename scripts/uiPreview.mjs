@@ -15,10 +15,8 @@ import { Buffer } from 'node:buffer';
 /** 见下方 SHOT_PNG_BYTES 的说明；这里内联以免预览脚本依赖外部文件。 */
 const SHOT_PNG_BASE64 =
   'iVBORw0KGgoAAAANSUhEUgAAAWgAAADcCAIAAADSq6xVAAACzUlEQVR42u3cIQ7CQBBA0Z6kgoRbrEZXY/EcgkNUcSA0p6hENYiGYEkw3WwYutk3eScg9AuYTrc/XQGydD4CQDgA4QCEAxAOQDgAhAMQDkA4AOEAhANAOADhAP4WjmV5AWQRDkA4AOEAthiOeX4CZBEOQDgA4QCEAxAOQDgAhAMQDmAj4bADB1g5B4QDEA6grXDcU4JgHlHhAOEQDhAO4RAOhAPhQDhwAQywcg4IByAcAMIBCAcgHIBwAMIB4AIY4B4HIByAcADCASAcgHAAwgHUHY50vkEwj2j1F8B8iYlnR7P6lXNfYoQD4UA4EA6EA2/HAsIBCAcgHADCAbgABnhXBRAOQDgAhAMQDkA4AOEAhAOg4AIYgJVzQDiADYZjNCZ8PKLCYYxwCIcxwiEcwmGEA+EwwoF/VQAXwAAr54BwAAgHIByAcADCAQgHgHAALoABVs4B4QCEA0A4AOEAhAOoOxzpMkAwj6hwgHC0dwHMl5h4djSrXzn3JUY4EA6EAy+5AcIBCAcgHIBwAAgH4AIY4CU3QDgA4QAQDkA4AOEAhAMQDoCCC2AAVs6B34djNCZ8PKLCYYxwCIcxwiEcwmGEA+EwwoF/VQDhAFwAA6ycAwgHIByAcADCAQgHgHAAwgG4AAZYOQeEA0A4AOEAhAMQDkA4AOEAcAEMsHIOCAcgHIBwAAgHIByAcADCAbgABmDlHBAOQDgA4QCEA2g9HH2/A8giHIBwAMIBCAcgHIBwAAgHIByAcADCAQgHwPpwPA7pk88IKA3HdByAlYRDOEA4hAOEQzhAOPw4Cvg7FhAOQDgAhAMQDkA4AOEAhANAOADhAIQDEA5AOL543xG8HSscIBzCAcIhHCAcfhwFhAMQDgDhAIQDEA5AOADhABAOQDgA4QCEAxAOAOEAhAMQDkA4AOEAhMOnAAgHIByAcADCAQgHgHAAwgEIB1CjNyd09U9GPzqIAAAAAElFTkSuQmCC';
-import { fileURLToPath } from 'node:url';
 import { JSDOM } from 'jsdom';
 
-const here = fileURLToPath(new URL('.', import.meta.url));
 const media = (name) => readFileSync(new URL(`../media/${name}`, import.meta.url), 'utf8');
 
 // ---- 面板骨架：与 webviewPanel 注入时同样的剥离方式（去 script，留 body 内容）----
@@ -83,9 +81,10 @@ async function renderScenario(script) {
   await import(`${new URL('../media/webview.js', import.meta.url).href}?scenario=${seq}`);
 
   const emit = (method, params) =>
-    window.dispatchEvent(new window.MessageEvent('message', { data: { kind: 'event', method, params } }));
-  const emitRaw = (data) =>
-    window.dispatchEvent(new window.MessageEvent('message', { data }));
+    window.dispatchEvent(
+      new window.MessageEvent('message', { data: { kind: 'event', method, params } }),
+    );
+  const emitRaw = (data) => window.dispatchEvent(new window.MessageEvent('message', { data }));
 
   // 场景可以是 async：暂存图片要等 FileReader，同步回调会截到一个空暂存区
   await script({ emit, emitRaw, posted });
@@ -186,7 +185,11 @@ const DARK = {
 };
 
 const themeCss = (vars) =>
-  ':root{\n' + Object.entries(vars).map(([k, v]) => `  --${k}: ${v};`).join('\n') + '\n}\n';
+  ':root{\n' +
+  Object.entries(vars)
+    .map(([k, v]) => `  --${k}: ${v};`)
+    .join('\n') +
+  '\n}\n';
 
 // ---- 场景一：完整对话（挂起项 + 过程 + 推理 + 卡片 + 报错，一次看全）----
 const EXPIRES = 30 * 60 * 1000; // 预览里倒计时真实走动，30 分钟足够看完
@@ -221,7 +224,10 @@ const conversationDom = await renderScenario(({ emit, emitRaw }) => {
     delta: '先读 resolveInWorkspace 的实现，再核对它有没有在 realpath 之后重新比对前缀……',
   });
 
-  emit('tool.started', { tool: 'read_file', input: { path: 'src/daemon/tools.ts', startLine: 42, endLine: 88 } });
+  emit('tool.started', {
+    tool: 'read_file',
+    input: { path: 'src/daemon/tools.ts', startLine: 42, endLine: 88 },
+  });
   emit('tool.executed', { tool: 'read_file', ok: true, output: '(文件内容略)', durationMs: 18 });
   emit('tool.started', { tool: 'grep', input: { pattern: 'realpath', path: 'src/daemon' } });
   emit('tool.executed', {
@@ -231,8 +237,12 @@ const conversationDom = await renderScenario(({ emit, emitRaw }) => {
     durationMs: 7,
   });
 
-  emit('message.delta', { delta: '## 结论\n\n`resolveInWorkspace` 只做了**字符串前缀比较**，没有解析符号链接：\n\n' });
-  emit('message.delta', { delta: '```ts\nif (!resolved.startsWith(root)) {\n  throw new Error("越界路径");\n}\n```\n\n' });
+  emit('message.delta', {
+    delta: '## 结论\n\n`resolveInWorkspace` 只做了**字符串前缀比较**，没有解析符号链接：\n\n',
+  });
+  emit('message.delta', {
+    delta: '```ts\nif (!resolved.startsWith(root)) {\n  throw new Error("越界路径");\n}\n```\n\n',
+  });
   emit('message.delta', {
     delta:
       '工作区里若存在指向外部的软链接，`link/secret.txt` 会被判为合法路径。\n\n| 检查项 | 现状 |\n|---|---|\n| 前缀比较 | ✅ 已做 |\n| 符号链接 | ❌ 缺失 |\n\n建议在比对前补一次 `fs.realpath`。',
@@ -366,7 +376,9 @@ const decidedDom = await renderScenario(({ emit, emitRaw }) => {
   const doc = globalThis.document;
   const click = (label) => {
     // querySelectorAll 只推断到 Element，click 是 HTMLButtonElement 上的方法，先收窄
-    const buttons = /** @type {NodeListOf<HTMLButtonElement>} */ (doc.querySelectorAll('#pending-actions button'));
+    const buttons = /** @type {NodeListOf<HTMLButtonElement>} */ (
+      doc.querySelectorAll('#pending-actions button')
+    );
     const b = [...buttons].find((n) => n.textContent === label);
     if (!b) throw new Error('[uiPreview] 待办条上没有按钮：' + label);
     b.click();
@@ -501,7 +513,9 @@ const planDom = await renderScenario(({ emit, emitRaw }) => {
   const doc = globalThis.document;
   const clickBar = (label) => {
     // querySelectorAll 只推断到 Element，click 是 HTMLButtonElement 上的方法，先收窄
-    const buttons = /** @type {NodeListOf<HTMLButtonElement>} */ (doc.querySelectorAll('#pending-actions button'));
+    const buttons = /** @type {NodeListOf<HTMLButtonElement>} */ (
+      doc.querySelectorAll('#pending-actions button')
+    );
     const b = [...buttons].find((n) => n.textContent === label);
     if (!b) throw new Error('[uiPreview] 待办条上没有按钮：' + label);
     b.click();
@@ -848,5 +862,7 @@ const preview = `<!DOCTYPE html>
 `;
 
 writeFileSync(new URL('./ui-preview.html', import.meta.url), preview, 'utf8');
-console.log(`[uiPreview] 已生成 scripts/ui-preview.html（${(preview.length / 1024).toFixed(1)} KB）`);
+console.log(
+  `[uiPreview] 已生成 scripts/ui-preview.html（${(preview.length / 1024).toFixed(1)} KB）`,
+);
 process.exit(0);

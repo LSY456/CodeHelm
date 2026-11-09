@@ -6,7 +6,13 @@ import { EventTrajectory } from '../../shared/protocol';
 import { TrajectoryStore, redactSecrets } from './trajectoryStore';
 
 function rec(step: number, detail?: string): EventTrajectory {
-  return { sessionId: 's1', step, kind: 'system', detail: detail ?? `detail-${step}`, ts: Date.now() };
+  return {
+    sessionId: 's1',
+    step,
+    kind: 'system',
+    detail: detail ?? `detail-${step}`,
+    ts: Date.now(),
+  };
 }
 
 const bases: string[] = [];

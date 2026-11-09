@@ -89,11 +89,15 @@ async function findPython() {
 }
 
 function startDaemon(python, workspace) {
-  const child = spawn(python.exe, [...python.args, DAEMON_SCRIPT, '--port', '0', '--workspace', workspace], {
-    env: { ...process.env, DSH_DAEMON_TOKEN: TOKEN },
-    stdio: ['ignore', 'pipe', 'pipe'],
-    windowsHide: true,
-  });
+  const child = spawn(
+    python.exe,
+    [...python.args, DAEMON_SCRIPT, '--port', '0', '--workspace', workspace],
+    {
+      env: { ...process.env, DSH_DAEMON_TOKEN: TOKEN },
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+    },
+  );
   return new Promise((resolve, reject) => {
     let out = '';
     let err = '';
@@ -249,7 +253,11 @@ async function main() {
   console.log(`Python: ${python.exe} ${python.args.join(' ')}`);
 
   const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-py-ref-'));
-  fs.writeFileSync(path.join(workspace, 'hello.txt'), 'hello from the python reference daemon\n', 'utf8');
+  fs.writeFileSync(
+    path.join(workspace, 'hello.txt'),
+    'hello from the python reference daemon\n',
+    'utf8',
+  );
   const outside = path.join(os.tmpdir(), 'dsh-py-ref-outside.txt');
   fs.writeFileSync(outside, '不应被读到', 'utf8');
 
@@ -265,7 +273,7 @@ async function main() {
     await expectHandshakeFailure(
       url,
       { Authorization: 'Bearer ' + TOKEN, Origin: 'https://evil.example' },
-      '带浏览器 Origin 的连接被拒绝（防 CSWSH）'
+      '带浏览器 Origin 的连接被拒绝（防 CSWSH）',
     );
 
     section('2. initialize / session.create');
@@ -276,9 +284,18 @@ async function main() {
       client: { name: 'smoke-protocol', version: '1.0.0' },
     });
     assert(init.protocolVersion === '1.0', '报出 protocolVersion=1.0');
-    assert(typeof init.sessionId === 'string' && init.sessionId.startsWith('sess_'), '分配了默认会话 id');
-    assert(init.capabilities && init.capabilities.streaming === true, 'capabilities 声明 streaming');
-    assert(typeof init.daemonVersion === 'string' && init.daemonVersion.length > 0, '报出 daemonVersion');
+    assert(
+      typeof init.sessionId === 'string' && init.sessionId.startsWith('sess_'),
+      '分配了默认会话 id',
+    );
+    assert(
+      init.capabilities && init.capabilities.streaming === true,
+      'capabilities 声明 streaming',
+    );
+    assert(
+      typeof init.daemonVersion === 'string' && init.daemonVersion.length > 0,
+      '报出 daemonVersion',
+    );
     assert(init.agent === 'python-reference', '明确标注这是 Python 参考实现（非内置 Node daemon）');
 
     const created = await rpc.request('session.create', {});
@@ -288,25 +305,27 @@ async function main() {
     const events = await runTurn(rpc, created.sessionId, '请读取 hello.txt 的内容');
     const by = (m) => events.filter((e) => e.method === m);
     assert(by('session.started').length === 1, '发出 session.started');
-    assert(by('tool.started').some((e) => e.params.tool === 'read_file'), 'tool.started(read_file)');
+    assert(
+      by('tool.started').some((e) => e.params.tool === 'read_file'),
+      'tool.started(read_file)',
+    );
     const executed = by('tool.executed')[0];
     assert(executed && executed.params.ok === true, 'tool.executed 报告执行成功');
     assert(
       executed && executed.params.output.includes('hello from the python reference daemon'),
-      '工具返回了文件真实内容'
+      '工具返回了文件真实内容',
     );
-    const text = by('message.delta').map((e) => e.params.delta).join('');
+    const text = by('message.delta')
+      .map((e) => e.params.delta)
+      .join('');
     assert(by('message.delta').length > 1, '回答以多个增量流式下发');
     assert(text.includes('hello from the python reference daemon'), '流式内容包含文件内容');
     assert(by('message.done').length === 1, '发出 message.done 收尾回答流');
-    assert(
-      by('session.ended')[0].params.reason === 'completed',
-      'session.ended(reason=completed)'
-    );
+    assert(by('session.ended')[0].params.reason === 'completed', 'session.ended(reason=completed)');
     assert(by('trajectory.record').length >= 2, '轨迹以 trajectory.record 事件流投影');
     assert(
       events.every((e) => e.params && e.params.sessionId === created.sessionId),
-      '所有事件都带正确 sessionId'
+      '所有事件都带正确 sessionId',
     );
 
     section('4. read_file 路径护栏（协议 §6b）');

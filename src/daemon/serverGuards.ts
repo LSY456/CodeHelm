@@ -74,21 +74,20 @@ export interface NormalizedDeclaration {
  * （该给数组却给了字符串等）时按"未声明"处理 —— 不新增一种"拒绝 initialize"的语义，
  * 因为能力是本连接的**自我约束**，声明畸形只会让该客户端自己失去约束，不影响其他连接。
  */
-export function normalizeCapabilities(input?: CapabilityDeclaration | null): NormalizedCapabilities {
+export function normalizeCapabilities(
+  input?: CapabilityDeclaration | null,
+): NormalizedCapabilities {
   const mc = input?.maxConcurrency;
   return {
     // 拷贝一份：调用方（initialize 的 params）可能被复用或改动，直接持有引用会被静默改写到
     allowedTools: Array.isArray(input?.allowedTools) ? input!.allowedTools.slice() : [],
     allowedDirs: Array.isArray(input?.allowedDirs) ? input!.allowedDirs.slice() : [],
-    maxConcurrency:
-      typeof mc === 'number' && Number.isFinite(mc) && mc > 0 ? Math.floor(mc) : 0,
+    maxConcurrency: typeof mc === 'number' && Number.isFinite(mc) && mc > 0 ? Math.floor(mc) : 0,
   };
 }
 
 /** 一次性收敛 initialize 声明的能力 + TTL（两处缺省语义不同，见 NormalizedDeclaration）。 */
-export function normalizeDeclaration(
-  input?: CapabilityDeclaration | null
-): NormalizedDeclaration {
+export function normalizeDeclaration(input?: CapabilityDeclaration | null): NormalizedDeclaration {
   return {
     capabilities: normalizeCapabilities(input),
     approvalTtlMs:
@@ -131,7 +130,7 @@ const PENDING_LABEL: Record<PendingKind, string> = {
 export function pendingRespondError(
   kind: PendingKind,
   outcome: PendingOutcome,
-  id: string
+  id: string,
 ): RpcError | null {
   if (outcome === 'ok') return null;
   const label = PENDING_LABEL[kind];
@@ -161,7 +160,7 @@ export type ResolvePathResult = { resolved: string } | { error: string };
 export function resolvePathWithin(
   workspaceRoot: string,
   allowedDirs: string[],
-  target: string
+  target: string,
 ): ResolvePathResult {
   let resolved: string;
   try {

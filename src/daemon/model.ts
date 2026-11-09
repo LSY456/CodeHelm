@@ -34,8 +34,7 @@ export const DEFAULT_IDLE_TIMEOUT_MS = 60_000;
  * 序列化函数里 —— 与 `toolCalls` 的处理方式同源：**上层只认一种表示，provider 负责适配**。
  */
 export type ChatContentPart =
-  | { type: 'text'; text: string }
-  | { type: 'image'; mimeType: string; dataBase64: string };
+  { type: 'text'; text: string } | { type: 'image'; mimeType: string; dataBase64: string };
 
 export interface ChatMessage {
   role: 'system' | 'user' | 'assistant' | 'tool';
@@ -164,7 +163,10 @@ export interface RetryOptions {
 
 export function withRetry(model: ChatModel, options: RetryOptions = {}): ChatModel {
   return {
-    async chat(messages: ChatMessage[], opts: ChatStreamOptions = {}): Promise<ChatCompletionResult> {
+    async chat(
+      messages: ChatMessage[],
+      opts: ChatStreamOptions = {},
+    ): Promise<ChatCompletionResult> {
       const maxRetries = opts.maxRetries ?? options.maxRetries ?? DEFAULT_MAX_RETRIES;
       const baseDelayMs = options.baseDelayMs ?? RETRY_BASE_DELAY_MS;
       const userOnChunk = opts.onChunk;
@@ -181,10 +183,13 @@ export function withRetry(model: ChatModel, options: RetryOptions = {}): ChatMod
           return await model.chat(messages, wrapped);
         } catch (err) {
           const e = err instanceof Error ? err : new Error(String(err));
-          const canRetry = attempt < maxRetries && !streamed && !opts.signal?.aborted && isRetryableFailure(e);
+          const canRetry =
+            attempt < maxRetries && !streamed && !opts.signal?.aborted && isRetryableFailure(e);
           if (!canRetry) throw e;
           const waitMs = baseDelayMs * 2 ** attempt;
-          console.error(`[dsh-daemon] 模型请求失败（第 ${attempt + 1} 次），${waitMs}ms 后重试：${e.message}`);
+          console.error(
+            `[dsh-daemon] 模型请求失败（第 ${attempt + 1} 次），${waitMs}ms 后重试：${e.message}`,
+          );
           await sleepMs(waitMs);
         }
       }
@@ -225,7 +230,7 @@ const DEFAULT_ANTHROPIC_MODEL = 'claude-3-5-sonnet-latest';
  */
 function withIdleTimeout(
   external: AbortSignal | undefined,
-  idleTimeoutMs: number
+  idleTimeoutMs: number,
 ): { signal: AbortSignal; onActivity: () => void; dispose: () => void; timedOut: () => boolean } {
   const ctrl = new AbortController();
   let timedOut = false;
@@ -330,7 +335,9 @@ function extractUpstreamMessage(rawBody: string): string {
   } catch {
     /* 不是 JSON，按原文处理 */
   }
-  return body.length > MAX_UPSTREAM_DETAIL_LEN ? body.slice(0, MAX_UPSTREAM_DETAIL_LEN) + '…' : body;
+  return body.length > MAX_UPSTREAM_DETAIL_LEN
+    ? body.slice(0, MAX_UPSTREAM_DETAIL_LEN) + '…'
+    : body;
 }
 
 const MAX_UPSTREAM_DETAIL_LEN = 120;
@@ -396,7 +403,7 @@ export class OpenAICompatibleModel implements ChatModel {
             idle.onActivity(); // 每个增量重置空闲计时
             userOnChunk(c);
           },
-          idle.signal
+          idle.signal,
         );
       } catch (err) {
         // 流读取/解析阶段也可能因中断而抛（平台原生 AbortError），统一归一化
@@ -464,7 +471,7 @@ export class AnthropicModel implements ChatModel {
             idle.onActivity();
             userOnChunk(c);
           },
-          idle.signal
+          idle.signal,
         );
       } catch (err) {
         throw describeFetchError(err, idle);
@@ -497,7 +504,7 @@ function toAnthropicContent(content: string | ChatContentPart[]): AnthropicConte
       : {
           type: 'image' as const,
           source: { type: 'base64' as const, media_type: p.mimeType, data: p.dataBase64 },
-        }
+        },
   );
 }
 
@@ -526,14 +533,25 @@ function toAnthropicMessages(messages: ChatMessage[]): {
         role: 'assistant',
         content: [
           ...(answer ? [{ type: 'text' as const, text: answer }] : []),
-          ...m.toolCalls.map((tc) => ({ type: 'tool_use' as const, id: tc.id ?? '', name: tc.tool, input: tc.input })),
+          ...m.toolCalls.map((tc) => ({
+            type: 'tool_use' as const,
+            id: tc.id ?? '',
+            name: tc.tool,
+            input: tc.input,
+          })),
         ],
       });
     } else if (m.role === 'tool' && m.toolCallId) {
       // 原生：tool 结果回灌为 user 的 tool_result 块（工具结果是文本，不存在图片）
       out.push({
         role: 'user',
-        content: [{ type: 'tool_result' as const, tool_use_id: m.toolCallId, content: contentToText(m.content) }],
+        content: [
+          {
+            type: 'tool_result' as const,
+            tool_use_id: m.toolCallId,
+            content: contentToText(m.content),
+          },
+        ],
       });
     } else if (m.role === 'tool') {
       // 向后兼容（fenced 场景无 id）：工具结果作为 user 文本回灌
@@ -549,7 +567,7 @@ function toAnthropicMessages(messages: ChatMessage[]): {
 async function parseAnthropicSSE(
   stream: AsyncIterable<Uint8Array>,
   onChunk: (chunk: StreamChunk) => void,
-  signal?: AbortSignal
+  signal?: AbortSignal,
 ): Promise<ChatCompletionResult> {
   const decoder = new TextDecoder('utf-8');
   let buffer = '';
@@ -585,10 +603,16 @@ async function parseAnthropicSSE(
           if (obj.delta.type === 'text_delta' && typeof obj.delta.text === 'string') {
             content += obj.delta.text;
             onChunk({ type: 'content', text: obj.delta.text });
-          } else if (obj.delta.type === 'thinking_delta' && typeof obj.delta.thinking === 'string') {
+          } else if (
+            obj.delta.type === 'thinking_delta' &&
+            typeof obj.delta.thinking === 'string'
+          ) {
             reasoning += obj.delta.thinking;
             onChunk({ type: 'reasoning', text: obj.delta.thinking });
-          } else if (obj.delta.type === 'input_json_delta' && typeof obj.delta.partial_json === 'string') {
+          } else if (
+            obj.delta.type === 'input_json_delta' &&
+            typeof obj.delta.partial_json === 'string'
+          ) {
             const i = obj.index ?? 0;
             const acc = toolUses.get(i) ?? { id: '', name: '', args: '' };
             acc.args += obj.delta.partial_json;
@@ -636,11 +660,12 @@ export interface ProviderModelOptions {
  */
 export function resolveProviderBaseURL(
   provider: ProviderModelOptions['provider'],
-  baseURL: string | undefined
+  baseURL: string | undefined,
 ): string | undefined {
   const trimmed = (baseURL ?? '').trim().replace(/\/+$/, '');
   if ((provider ?? 'auto') !== 'anthropic') return trimmed || undefined;
-  if (!trimmed || trimmed.toLowerCase() === DEFAULT_BASE_URL.toLowerCase()) return DEFAULT_ANTHROPIC_BASE_URL;
+  if (!trimmed || trimmed.toLowerCase() === DEFAULT_BASE_URL.toLowerCase())
+    return DEFAULT_ANTHROPIC_BASE_URL;
   return trimmed;
 }
 
@@ -655,7 +680,11 @@ export function createModel(opts: ProviderModelOptions): ChatModel {
 }
 
 /** 构建 OpenAI 兼容 chat/completions 请求体（含原生 tools）。 */
-function toOpenAIBody(model: string, messages: ChatMessage[], opts: ChatStreamOptions): Record<string, unknown> {
+function toOpenAIBody(
+  model: string,
+  messages: ChatMessage[],
+  opts: ChatStreamOptions,
+): Record<string, unknown> {
   const body: Record<string, unknown> = {
     model,
     stream: true,
@@ -689,7 +718,7 @@ function toOpenAIContent(content: string | ChatContentPart[]): unknown {
   return content.map((p) =>
     p.type === 'text'
       ? { type: 'text', text: p.text }
-      : { type: 'image_url', image_url: { url: `data:${p.mimeType};base64,${p.dataBase64}` } }
+      : { type: 'image_url', image_url: { url: `data:${p.mimeType};base64,${p.dataBase64}` } },
   );
 }
 
@@ -708,7 +737,8 @@ function toOpenAIMessages(messages: ChatMessage[]): unknown[] {
       };
     }
     if (m.role === 'tool') {
-      if (m.toolCallId) return { role: 'tool', tool_call_id: m.toolCallId, content: contentToText(m.content) };
+      if (m.toolCallId)
+        return { role: 'tool', tool_call_id: m.toolCallId, content: contentToText(m.content) };
       // fenced 兜底（无原生 tool_call id）：作为 user 文本回灌
       return { role: 'user', content: `${TOOL_RESULT_PREFIX}${contentToText(m.content)}` };
     }
@@ -721,13 +751,15 @@ function toAnthropicBody(
   model: string,
   opts: ChatStreamOptions,
   system: string,
-  messages: Array<{ role: 'user' | 'assistant'; content: AnthropicContent }>
+  messages: Array<{ role: 'user' | 'assistant'; content: AnthropicContent }>,
 ): Record<string, unknown> {
   const body: Record<string, unknown> = {
     model,
     // Anthropic 把 max_tokens 列为必填 —— 不能像 OpenAI 兼容端点那样省略，故未配置时回落缺省值
     max_tokens:
-      opts.maxTokens !== undefined && opts.maxTokens > 0 ? Math.round(opts.maxTokens) : DEFAULT_MAX_OUTPUT_TOKENS,
+      opts.maxTokens !== undefined && opts.maxTokens > 0
+        ? Math.round(opts.maxTokens)
+        : DEFAULT_MAX_OUTPUT_TOKENS,
     // 温度区间两家不同（OpenAI 0–2 / Anthropic 0–1）：越界值**钳制**而不是原样发出，
     // 否则用户只会看到一个与自己的配置无关的上游 400。
     temperature: Math.min(1, Math.max(0, opts.temperature ?? DEFAULT_TEMPERATURE)),
@@ -757,7 +789,9 @@ function parseArgsJson(args: string): Record<string, unknown> {
   if (!args) return {};
   try {
     const parsed = JSON.parse(args);
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : {};
   } catch {
     return {};
   }
@@ -775,7 +809,7 @@ function assembleToolCalls(accs: Map<number, ToolCallAccumulator>): ToolCall[] |
 async function parseSSE(
   stream: AsyncIterable<Uint8Array>,
   onChunk: (chunk: StreamChunk) => void,
-  signal?: AbortSignal
+  signal?: AbortSignal,
 ): Promise<ChatCompletionResult> {
   const decoder = new TextDecoder('utf-8');
   let buffer = '';
@@ -800,7 +834,11 @@ async function parseSSE(
             delta?: {
               reasoning_content?: unknown;
               content?: unknown;
-              tool_calls?: Array<{ index?: number; id?: string; function?: { name?: string; arguments?: string } }>;
+              tool_calls?: Array<{
+                index?: number;
+                id?: string;
+                function?: { name?: string; arguments?: string };
+              }>;
             };
           }>;
         };
@@ -861,7 +899,10 @@ export type FakeResponder = (messages: ChatMessage[]) => FakeTurn;
  * 回调 onChunk（模拟真实模型的增量到达）。
  */
 export class FakeChatModel implements ChatModel {
-  constructor(private readonly responder: FakeResponder, private readonly chunkSize = 6) {}
+  constructor(
+    private readonly responder: FakeResponder,
+    private readonly chunkSize = 6,
+  ) {}
 
   async chat(messages: ChatMessage[], opts: ChatStreamOptions = {}): Promise<ChatCompletionResult> {
     const turn = this.responder(messages);
@@ -885,7 +926,10 @@ function toolcallFence(): string {
 }
 
 /** 生成带 fenced 工具调用块的助手正文（与 toolcall.ts 的解析器约定一致）。 */
-export function formatToolCallContent(call: { tool: string; input: Record<string, unknown> }): string {
+export function formatToolCallContent(call: {
+  tool: string;
+  input: Record<string, unknown>;
+}): string {
   return '```' + toolcallFence() + '\n' + JSON.stringify(call) + '\n```\n';
 }
 
@@ -931,10 +975,11 @@ export function createKeywordFakeModel(): ChatModel {
     // 假模型存在的意义就是把不可见的链路变得可断言 —— 冒烟脚本只能读 SSE 正文、
     // 看不见请求体，而 `[图片 N]` 位置标记只能证明文本到了，证明不了 image 内容块到了。
     const imageParts = messages.reduce(
-      (n, m) => (m.role === 'user' && Array.isArray(m.content)
-        ? n + m.content.filter((p) => p.type === 'image').length
-        : n),
-      0
+      (n, m) =>
+        m.role === 'user' && Array.isArray(m.content)
+          ? n + m.content.filter((p) => p.type === 'image').length
+          : n,
+      0,
     );
     if (imageParts > 0) {
       // 回显两件事：请求体里真有几个 image 内容块，以及文本侧留下的位置标记。
@@ -965,9 +1010,11 @@ export function createKeywordFakeModel(): ChatModel {
     if (/bash|执行命令|run[\s-]?command/i.test(userText)) {
       // 命令刻意无引号/无括号：Windows cmd.exe 对嵌套引号解析不可靠，
       // 用 echo + cd/pwd 验证「命令真实执行 + cwd 被约束到工作区」。
-      const bashCommand = process.platform === 'win32' ? 'echo SMOKE_BASH_OK && cd' : 'echo SMOKE_BASH_OK && pwd';
+      const bashCommand =
+        process.platform === 'win32' ? 'echo SMOKE_BASH_OK && cd' : 'echo SMOKE_BASH_OK && pwd';
       return {
-        reasoning: '用户需要执行 shell 命令，调用 bash_execute（真实 spawn，验证命令沙箱 cwd 约束）。',
+        reasoning:
+          '用户需要执行 shell 命令，调用 bash_execute（真实 spawn，验证命令沙箱 cwd 约束）。',
         toolcall: { tool: 'bash_execute', input: { command: bashCommand } },
       };
     }

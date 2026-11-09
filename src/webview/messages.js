@@ -116,7 +116,8 @@ export function createMessages(ctx) {
   /** 按体量节流地安排一次流式渲染：能渲就立刻渲，否则排一个尾随补渲。 */
   function scheduleAnswerRender() {
     if (!state.answerBody) return;
-    const wait = streamRenderIntervalMs(state.answerRaw.length) - (Date.now() - state.answerRenderedAt);
+    const wait =
+      streamRenderIntervalMs(state.answerRaw.length) - (Date.now() - state.answerRenderedAt);
     if (wait <= 0) {
       cancelAnswerRender();
       renderAnswerStream();
@@ -190,7 +191,8 @@ export function createMessages(ctx) {
     state.reasoningStartedAt = Date.now();
     state.reasoningTimer = setInterval(() => {
       if (state.reasoningLabel) {
-        state.reasoningLabel.textContent = '思考中… ' + fmtDuration(Date.now() - state.reasoningStartedAt);
+        state.reasoningLabel.textContent =
+          '思考中… ' + fmtDuration(Date.now() - state.reasoningStartedAt);
       }
     }, 1000);
     state.reasoningBatcher = createBatcher((text) => {

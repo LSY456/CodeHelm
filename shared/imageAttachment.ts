@@ -29,8 +29,7 @@ export interface ImageAttachmentInput {
 }
 
 export type SanitizeImagesResult =
-  | { ok: true; images: Attachment[] }
-  | { ok: false; reason: string };
+  { ok: true; images: Attachment[] } | { ok: false; reason: string };
 
 /** base64 形状：字母表白名单 + 至多两个补齐符。分行/空白/base64url 的 `-_` 一律不接受。 */
 const BASE64_SHAPE = /^[A-Za-z0-9+/]+={0,2}$/;

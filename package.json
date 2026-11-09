@@ -424,6 +424,9 @@
   "scripts": {
     "build": "node esbuild.js",
     "watch": "node esbuild.js --watch",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "typecheck:web": "tsc -p tsconfig.web.json --noEmit",
     "build:check": "npm run typecheck && npm run typecheck:web && npm run build",
@@ -433,7 +436,9 @@
     "smoke:protocol": "node scripts/smokeProtocol.js",
     "smoke:real": "node esbuild.js && node scripts/smokeReal.js",
     "test:integration": "node scripts/runIntegrationTests.js",
-    "check": "npm run check:workflows && npm run typecheck && npm run typecheck:web && npm run build && npm test && npm run smoke && npm run check:package",
+    "check:static": "npm run format:check && npm run lint && npm run typecheck && npm run typecheck:web",
+    "check:runtime": "npm run build && npm test && npm run smoke",
+    "check": "npm run check:workflows && npm run check:static && npm run check:runtime && npm run check:package",
     "check:package": "node scripts/checkPackage.js",
     "check:workflows": "node scripts/checkWorkflows.js",
     "package": "node scripts/packageVsix.js",
@@ -443,6 +448,7 @@
     "ws": "^8.18.0"
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
     "@types/mocha": "^10.0.10",
     "@types/node": "^20.19.43",
     "@types/vscode": "^1.85.0",
@@ -451,12 +457,17 @@
     "@vscode/vsce": "^3.9.2",
     "dompurify": "^3.4.13",
     "esbuild": "^0.28.2",
+    "eslint": "^10.14.0",
+    "eslint-config-prettier": "^10.1.8",
     "glob": "^13.0.6",
+    "globals": "^17.14.0",
     "highlight.js": "^11.12.0",
     "jsdom": "^29.1.1",
     "marked": "^18.0.9",
     "mocha": "^11.8.0",
+    "prettier": "^3.9.10",
     "typescript": "^5.5.4",
+    "typescript-eslint": "^8.72.1",
     "vitest": "^4.1.10"
   }
 }

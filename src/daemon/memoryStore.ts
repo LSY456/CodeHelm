@@ -70,7 +70,7 @@ const SECTION_HEADER =
  */
 export function buildMemorySection(
   entries: MemoryEntryData[],
-  maxChars: number = MEMORY_PROMPT_MAX_CHARS
+  maxChars: number = MEMORY_PROMPT_MAX_CHARS,
 ): string {
   if (!entries || entries.length === 0) return '';
   // 新 → 旧，按预算先装满；展示时再翻回旧 → 新
@@ -114,7 +114,7 @@ export class MemoryStore {
       parsed = JSON.parse(raw);
     } catch (e) {
       console.error(
-        `[memory] 记忆文件解析失败，本次沿用内存中的条目: ${e instanceof Error ? e.message : String(e)}`
+        `[memory] 记忆文件解析失败，本次沿用内存中的条目: ${e instanceof Error ? e.message : String(e)}`,
       );
       return;
     }
@@ -145,10 +145,14 @@ export class MemoryStore {
     const tmp = `${file}.tmp`;
     try {
       fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-      fs.writeFileSync(tmp, JSON.stringify({ version: 1, entries: [...this.entries.values()] }, null, 2), {
-        encoding: 'utf8',
-        mode: 0o600,
-      });
+      fs.writeFileSync(
+        tmp,
+        JSON.stringify({ version: 1, entries: [...this.entries.values()] }, null, 2),
+        {
+          encoding: 'utf8',
+          mode: 0o600,
+        },
+      );
       fs.renameSync(tmp, file);
       return true;
     } catch (e) {

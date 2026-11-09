@@ -47,7 +47,11 @@ async function activateExtension(): Promise<{
   const ext = vscode.extensions.getExtension(EXT_ID);
   if (!ext) throw new Error(`扩展未找到: ${EXT_ID}`);
   // 扩展的 activationEvents 无自动触发，需显式 activate() 拿到 exports
-  return (await ext.activate()) as { daemon: DaemonManager; diff: DshDiffManager; panel: WebviewPanelHost };
+  return (await ext.activate()) as {
+    daemon: DaemonManager;
+    diff: DshDiffManager;
+    panel: WebviewPanelHost;
+  };
 }
 
 interface HistoryRecord {
@@ -74,7 +78,7 @@ function findPatchNewDocument(patchId: string): vscode.TextDocument | undefined 
       (d) =>
         d.uri.scheme === 'dsh-patch' &&
         d.uri.query.includes('side=new') &&
-        d.uri.query.includes(encodeURIComponent(patchId))
+        d.uri.query.includes(encodeURIComponent(patchId)),
     );
 }
 
@@ -84,7 +88,11 @@ function workspaceRoot(): string {
   return folders[0].uri.fsPath;
 }
 
-async function waitFor<T>(poll: () => T | undefined | null | false, what: string, timeoutMs = 30_000): Promise<T> {
+async function waitFor<T>(
+  poll: () => T | undefined | null | false,
+  what: string,
+  timeoutMs = 30_000,
+): Promise<T> {
   const start = Date.now();
   for (;;) {
     const v = poll();
@@ -95,7 +103,10 @@ async function waitFor<T>(poll: () => T | undefined | null | false, what: string
 }
 
 /** 从事件队列取下一个匹配事件（每一用例前 events 已清空，故串行安全）。 */
-async function nextEvent<T = Record<string, unknown>>(method: string, timeoutMs = 30_000): Promise<T> {
+async function nextEvent<T = Record<string, unknown>>(
+  method: string,
+  timeoutMs = 30_000,
+): Promise<T> {
   const start = Date.now();
   for (;;) {
     const idx = events.findIndex((e) => e.method === method);
@@ -126,7 +137,7 @@ describe('dsh 集成（扩展宿主层 ↔ daemon 闭环）', function () {
     // T1：等待 DaemonManager 完成握手（connected）
     await waitFor(
       () => (daemon.getStatus().status === 'connected' ? daemon.getStatus() : null),
-      'daemon 连接'
+      'daemon 连接',
     );
   });
 
@@ -153,11 +164,17 @@ describe('dsh 集成（扩展宿主层 ↔ daemon 闭环）', function () {
     })) as { accepted: boolean };
     assert.strictEqual(accepted.accepted, true);
 
-    const pending = await nextEvent<{ patchId: string; path: string; newContent: string }>(EVENTS.FilePatchPending);
+    const pending = await nextEvent<{ patchId: string; path: string; newContent: string }>(
+      EVENTS.FilePatchPending,
+    );
     assert.strictEqual(pending.path, file);
     assert.ok(pending.newContent.includes('DONE'), 'newContent 应将 TODO 替换为 DONE');
 
-    await client.request(METHODS.FilePatchRespond, { sessionId: sid, patchId: pending.patchId, accept: true });
+    await client.request(METHODS.FilePatchRespond, {
+      sessionId: sid,
+      patchId: pending.patchId,
+      accept: true,
+    });
 
     const result = await nextEvent<{ accepted: boolean; applied: boolean }>(EVENTS.FilePatchResult);
     assert.strictEqual(result.accepted, true);
@@ -170,7 +187,10 @@ describe('dsh 集成（扩展宿主层 ↔ daemon 闭环）', function () {
 
   it('T3 审批流程：approval.request → 批准 → tool.executed ok', async function () {
     const sid = await createSession();
-    await client.request(METHODS.SessionSend, { sessionId: sid, prompt: '危险操作：请运行 bash（danger）' });
+    await client.request(METHODS.SessionSend, {
+      sessionId: sid,
+      prompt: '危险操作：请运行 bash（danger）',
+    });
 
     const approval = await nextEvent<{
       approvalId: string;
@@ -199,11 +219,18 @@ describe('dsh 集成（扩展宿主层 ↔ daemon 闭环）', function () {
 
   it('T4 路径护栏：工作区外目标被拒绝（-32012）', async function () {
     const sid = await createSession();
-    await client.request(METHODS.SessionSend, { sessionId: sid, prompt: '请修改 ../escape.txt（write edit）' });
+    await client.request(METHODS.SessionSend, {
+      sessionId: sid,
+      prompt: '请修改 ../escape.txt（write edit）',
+    });
 
     const err = await nextEvent<{ code: number; message: string }>(EVENTS.Error);
     assert.strictEqual(err.code, -32012);
-    assert.ok(err.message.includes('工作区') || err.message.includes('越界') || err.message.includes('范围'));
+    assert.ok(
+      err.message.includes('工作区') ||
+        err.message.includes('越界') ||
+        err.message.includes('范围'),
+    );
   });
 
   it('T5 编辑后应用（P2）：respond 携带 content 覆盖写盘', async function () {
@@ -243,7 +270,9 @@ describe('dsh 集成（扩展宿主层 ↔ daemon 闭环）', function () {
     await client.request(METHODS.SessionSend, {
       sessionId: sid,
       prompt: '请修改文件（edit）',
-      attachments: [{ kind: 'file', path: file, name: 'it-diff-edit.txt', content: 'TODO: original\n' }],
+      attachments: [
+        { kind: 'file', path: file, name: 'it-diff-edit.txt', content: 'TODO: original\n' },
+      ],
     });
 
     const pending = await nextEvent<{ patchId: string; path: string }>(EVENTS.FilePatchPending);
@@ -251,7 +280,7 @@ describe('dsh 集成（扩展宿主层 ↔ daemon 闭环）', function () {
     const doc = await waitFor(
       () => findPatchNewDocument(pending.patchId),
       '补丁 Diff 的新内容侧文档',
-      10_000
+      10_000,
     );
 
     // 用户能在这侧打字吗？applyEdit 能生效不代表编辑器允许输入：
@@ -272,14 +301,18 @@ describe('dsh 集成（扩展宿主层 ↔ daemon 闭环）', function () {
     await vscode.window.showTextDocument(doc, { preview: false });
     await vscode.commands.executeCommand('type', { text: 'X' });
     await typed;
-    assert.notStrictEqual(doc.getText(), beforeTyping, '用户输入应写入补丁文档（只读文档会拒绝输入）');
+    assert.notStrictEqual(
+      doc.getText(),
+      beforeTyping,
+      '用户输入应写入补丁文档（只读文档会拒绝输入）',
+    );
 
     const edited = '// 用户编辑后的最终内容\n';
     const edit = new vscode.WorkspaceEdit();
     edit.replace(
       doc.uri,
       new vscode.Range(new vscode.Position(0, 0), new vscode.Position(doc.lineCount, 0)),
-      edited
+      edited,
     );
     const applied = await vscode.workspace.applyEdit(edit);
     assert.ok(applied, '用户编辑应当能应用到补丁文档');
@@ -295,7 +328,10 @@ describe('dsh 集成（扩展宿主层 ↔ daemon 闭环）', function () {
     assert.notStrictEqual(fresh, before, '新建会话应分配新的 sessionId');
     assert.strictEqual(daemon.getSessionId(), fresh, '当前会话应切到新会话');
 
-    const r = (await client.request(METHODS.SessionSend, { sessionId: fresh, prompt: '你好（hello）' })) as {
+    const r = (await client.request(METHODS.SessionSend, {
+      sessionId: fresh,
+      prompt: '你好（hello）',
+    })) as {
       accepted: boolean;
     };
     assert.strictEqual(r.accepted, true);
@@ -304,7 +340,10 @@ describe('dsh 集成（扩展宿主层 ↔ daemon 闭环）', function () {
 
   it('T8 切回历史会话：重放缓冲且不重复写历史', async function () {
     const sid = await createSession();
-    await client.request(METHODS.SessionSend, { sessionId: sid, prompt: '请解释这段代码（explain）' });
+    await client.request(METHODS.SessionSend, {
+      sessionId: sid,
+      prompt: '请解释这段代码（explain）',
+    });
     await nextEvent(EVENTS.SessionEnded);
     await sleep(400); // 等历史落库队列
 
@@ -328,13 +367,13 @@ describe('dsh 集成（扩展宿主层 ↔ daemon 闭环）', function () {
     const commands = await vscode.commands.getCommands(true);
     assert.ok(
       commands.includes('dsh.agentView.focus'),
-      'dsh.agentView 应作为 webview 视图注册（活动栏常驻入口）'
+      'dsh.agentView 应作为 webview 视图注册（活动栏常驻入口）',
     );
     await vscode.commands.executeCommand('dsh.openPanel');
     const ready = await waitFor(
       () => (panel.getReadySurfaceCount() > 0 ? true : undefined),
       '侧边栏 webview 就绪',
-      20_000
+      20_000,
     );
     assert.ok(ready);
   });

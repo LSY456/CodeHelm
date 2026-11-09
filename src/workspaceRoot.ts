@@ -15,8 +15,7 @@ export interface WorkspaceFolderLike {
 }
 
 export type WorkspaceRootResolution =
-  | { ok: true; root: string; folderCount: number }
-  | { ok: false; reason: string };
+  { ok: true; root: string; folderCount: number } | { ok: false; reason: string };
 
 /** 无文件夹时的统一文案：说清"为什么不能用"+"怎么解决" */
 export const NO_WORKSPACE_REASON =
@@ -24,7 +23,7 @@ export const NO_WORKSPACE_REASON =
   '请先用「文件 → 打开文件夹」打开一个工作区，再使用 dsh。';
 
 export function resolveWorkspaceRoot(
-  folders: readonly WorkspaceFolderLike[] | undefined | null
+  folders: readonly WorkspaceFolderLike[] | undefined | null,
 ): WorkspaceRootResolution {
   if (!folders || folders.length === 0) {
     return { ok: false, reason: NO_WORKSPACE_REASON };

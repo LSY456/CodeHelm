@@ -209,7 +209,12 @@ vi.mock('./diffProvider', () => ({
       this.rec.registered++;
       // 真实的注册逻辑有自己的单测（diffProvider.test.ts）；这里只把 4 个 Diff 命令
       // 登记进同一张表，让"声明 vs 实现"的断言看得到全貌
-      for (const id of ['dsh.diff.open', 'dsh.diff.accept', 'dsh.diff.reject', 'dsh.diff.applyEdited']) {
+      for (const id of [
+        'dsh.diff.open',
+        'dsh.diff.accept',
+        'dsh.diff.reject',
+        'dsh.diff.applyEdited',
+      ]) {
         h.commands.set(id, () => undefined);
       }
       ctx.subscriptions.push({ dispose() {} });
@@ -354,7 +359,11 @@ describe('extension：dsh.sendSelection 的提示词', () => {
   it('有选区：把选中代码与语言一起带上', async () => {
     const prompt = await runSend({
       selection: { isEmpty: false },
-      document: { languageId: 'typescript', getText: () => 'const a = 1;', uri: { fsPath: '/repo/a.ts' } },
+      document: {
+        languageId: 'typescript',
+        getText: () => 'const a = 1;',
+        uri: { fsPath: '/repo/a.ts' },
+      },
     });
     expect(prompt).toContain('请分析以下选中代码（typescript）');
     expect(prompt).toContain('const a = 1;');

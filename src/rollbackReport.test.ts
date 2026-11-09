@@ -38,7 +38,7 @@ describe('formatRollbackReport', () => {
         restored: ['/ws/a.ts', '/ws/b.ts'],
         deleted: ['/ws/c.ts'],
       }),
-      { workspaceRoot: '/ws' }
+      { workspaceRoot: '/ws' },
     );
     expect(s.headline).toBe('已回滚本次会话的 3 处文件改动');
     expect(s.detail).toContain('还原为改动前：a.ts、b.ts');
@@ -48,7 +48,7 @@ describe('formatRollbackReport', () => {
   it('有脏文档跳过 -> 结论里带上"未处理"，明细说清为什么以及怎么办', () => {
     const s = formatRollbackReport(
       report({ total: 2, restored: ['/ws/a.ts'], skippedDirty: ['/ws/b.ts'] }),
-      { workspaceRoot: '/ws' }
+      { workspaceRoot: '/ws' },
     );
     expect(s.headline).toBe('已回滚 1 处文件改动，另有 1 处未处理');
     expect(s.detail).toContain('编辑器里有未保存的改动');
@@ -62,7 +62,7 @@ describe('formatRollbackReport', () => {
         restored: ['/ws/a.ts'],
         changedAfter: [{ path: '/ws/b.ts', reason: '文件内容在本次会话之后被修改过，未覆盖' }],
       }),
-      { workspaceRoot: '/ws' }
+      { workspaceRoot: '/ws' },
     );
     expect(s.headline).toBe('已回滚 1 处文件改动，另有 1 处未处理');
     expect(s.detail).toContain('在本次会话之后又被改过');
@@ -77,7 +77,7 @@ describe('formatRollbackReport', () => {
         unrestorable: [{ path: '/ws/big.ts', reason: '文件过大' }],
         failed: [{ path: '/ws/locked.ts', error: 'EBUSY' }],
       }),
-      { workspaceRoot: '/ws' }
+      { workspaceRoot: '/ws' },
     );
     expect(s.headline).toContain('另有 2 处未处理');
     expect(s.detail).toContain('big.ts（文件过大）');
@@ -95,7 +95,9 @@ describe('formatRollbackReport', () => {
 
   it('路径太多时折叠，不会把面板糊满', () => {
     const many = Array.from({ length: ROLLBACK_LIST_LIMIT + 3 }, (_, i) => `/ws/f${i}.ts`);
-    const s = formatRollbackReport(report({ total: many.length, restored: many }), { workspaceRoot: '/ws' });
+    const s = formatRollbackReport(report({ total: many.length, restored: many }), {
+      workspaceRoot: '/ws',
+    });
     expect(s.detail).toContain(`等 ${many.length} 个`);
   });
 });

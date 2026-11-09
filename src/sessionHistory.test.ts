@@ -2,7 +2,12 @@ import { afterAll, describe, expect, it } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { DEFAULT_MAX_SESSIONS, FileMemento, MementoLike, SessionHistoryStore } from './sessionHistory';
+import {
+  DEFAULT_MAX_SESSIONS,
+  FileMemento,
+  MementoLike,
+  SessionHistoryStore,
+} from './sessionHistory';
 
 /** 内存假体：模拟 vscode.Memento（workspaceState）的同步读写语义。 */
 class FakeMemento implements MementoLike {
@@ -149,7 +154,9 @@ describe('SessionHistoryStore：保留条数可配置（dsh.history.maxSessions�
   }
 
   it('上限 10 + 写入 60 条 → 恰留最新 10 条（旧的全裁掉）', () => {
-    const store = new SessionHistoryStore(new FakeMemento(), makeClock(), { maxSessions: () => 10 });
+    const store = new SessionHistoryStore(new FakeMemento(), makeClock(), {
+      maxSessions: () => 10,
+    });
     fill(store, 60);
 
     expect(store.list()).toHaveLength(10);
@@ -169,7 +176,9 @@ describe('SessionHistoryStore：保留条数可配置（dsh.history.maxSessions�
 
   it('上限调小后立刻生效（getter 现读，无需重建实例）', () => {
     let limit = 50;
-    const store = new SessionHistoryStore(new FakeMemento(), makeClock(), { maxSessions: () => limit });
+    const store = new SessionHistoryStore(new FakeMemento(), makeClock(), {
+      maxSessions: () => limit,
+    });
     fill(store, 50);
     expect(store.list()).toHaveLength(50);
 
@@ -222,7 +231,7 @@ describe('SessionHistoryStore：边界', () => {
 describe('FileMemento：历史外置到文件（daemon 重启 / 换机持久）', () => {
   const base = path.join(
     os.tmpdir(),
-    `dsh-history-test-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+    `dsh-history-test-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
   );
 
   afterAll(() => {

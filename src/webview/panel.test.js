@@ -41,7 +41,9 @@ function lastMessageOfKind(kind) {
 }
 
 function pendingButton(label) {
-  return [...document.querySelectorAll('#pending-actions button')].find((b) => b.textContent === label);
+  return [...document.querySelectorAll('#pending-actions button')].find(
+    (b) => b.textContent === label,
+  );
 }
 
 beforeAll(async () => {
@@ -56,7 +58,12 @@ beforeAll(async () => {
   // （流式渲染后 DOM 里已是剥掉标记的 HTML，拿它当复制源会静默破坏原文）
   Object.defineProperty(navigator, 'clipboard', {
     configurable: true,
-    value: { writeText: (text) => { clipboardWrites.push(text); return Promise.resolve(); } },
+    value: {
+      writeText: (text) => {
+        clipboardWrites.push(text);
+        return Promise.resolve();
+      },
+    },
   });
   await import('../../media/webview.js');
 });
@@ -113,7 +120,12 @@ describe('用户回合', () => {
 describe('过程（工具调用）', () => {
   it('聚合成一条时间线，且不再为每个工具生成卡片', () => {
     emitEvent('tool.started', { tool: 'read_file', input: { path: 'src/webview/render.js' } });
-    emitEvent('tool.executed', { tool: 'read_file', ok: true, output: 'const x = 1;', durationMs: 12 });
+    emitEvent('tool.executed', {
+      tool: 'read_file',
+      ok: true,
+      output: 'const x = 1;',
+      durationMs: 12,
+    });
     const rows = document.querySelectorAll('.activity .tool-row');
     expect(rows.length).toBe(1);
     expect(rows[0].className).toContain('ok');
@@ -132,7 +144,12 @@ describe('过程（工具调用）', () => {
   it('失败的步骤行内标注 + 头部计数，但不自动展开输出', () => {
     // 回归：原先失败行会自动 open，一轮连错几次就会把结论顶出好几屏
     emitEvent('tool.started', { tool: 'bash_execute', input: { command: 'rm -rf /' } });
-    emitEvent('tool.executed', { tool: 'bash_execute', ok: false, output: '命令被拒绝', durationMs: 3 });
+    emitEvent('tool.executed', {
+      tool: 'bash_execute',
+      ok: false,
+      output: '命令被拒绝',
+      durationMs: 3,
+    });
     const rows = document.querySelectorAll('.activity .tool-row');
     expect(rows.length).toBe(2);
     expect(rows[1].className).toContain('failed');
@@ -248,7 +265,9 @@ describe('审批卡与待办条', () => {
       reason: '该命令会写入文件或访问网络，需要人工批准。',
     });
     const card = [...document.querySelectorAll('.card.approval')].pop();
-    const btn = [...card.querySelectorAll('.card-actions button')].find((b) => b.textContent.includes('记住'));
+    const btn = [...card.querySelectorAll('.card-actions button')].find((b) =>
+      b.textContent.includes('记住'),
+    );
     // 卡片里空间够 → 完整表述
     expect(btn.textContent).toBe('仅记住这一条命令');
     // 待办条是 340px 窄条 → 短版；两处只能差详略，语义必须一致（实测长文案会顶出卡片右边界）
@@ -306,11 +325,9 @@ describe('补丁卡与待办条', () => {
     const bar = document.getElementById('pending-bar');
     expect(bar.hidden).toBe(false);
     expect(bar.textContent).toContain('src/webview/render.js');
-    expect([...document.querySelectorAll('#pending-actions button')].map((b) => b.textContent)).toEqual([
-      '打开 Diff',
-      '拒绝',
-      '应用',
-    ]);
+    expect(
+      [...document.querySelectorAll('#pending-actions button')].map((b) => b.textContent),
+    ).toEqual(['打开 Diff', '拒绝', '应用']);
   });
 
   it('待办条「应用」回传 patch.accept', () => {
@@ -336,7 +353,12 @@ describe('补丁卡与待办条', () => {
   });
 
   it('「打开 Diff」总是直通扩展（不改变待办状态）', () => {
-    emitEvent('file.patch.pending', { patchId: 'p2', path: 'src/a.ts', oldContent: '', newContent: 'x' });
+    emitEvent('file.patch.pending', {
+      patchId: 'p2',
+      path: 'src/a.ts',
+      oldContent: '',
+      newContent: 'x',
+    });
     pendingButton('打开 Diff').click();
     expect(lastMessageOfKind('patch.openDiff')).toMatchObject({ patchId: 'p2' });
     expect(document.getElementById('pending-bar').hidden).toBe(false);
@@ -526,7 +548,11 @@ describe('空态欢迎块（新建会话后必须回来）', () => {
     const combos = new Set();
     for (const id of ['sess_r1', 'sess_r2', 'sess_r3', 'sess_r4', 'sess_r5', 'sess_r6']) {
       emitRaw({ kind: 'session.reset', sessionId: id, reason: 'new' });
-      combos.add(suggestItems().map((n) => n.dataset.prompt).join('|'));
+      combos.add(
+        suggestItems()
+          .map((n) => n.dataset.prompt)
+          .join('|'),
+      );
     }
     expect(combos.size).toBeGreaterThan(1);
   });
@@ -707,7 +733,9 @@ describe('状态横幅：受限模式（工作区未被信任）', () => {
   it('受限模式优先于演示模式（daemon 没启动时谈"没配 Key"是误导）', () => {
     emitEvent('agent.info', { agent: 'mock', agentReason: 'no-api-key', model: 'deepseek-chat' });
     expect(document.getElementById('state-banner-tag').textContent).toBe('受限模式');
-    expect(document.getElementById('state-banner-text').textContent).not.toContain('未配置模型 Key');
+    expect(document.getElementById('state-banner-text').textContent).not.toContain(
+      '未配置模型 Key',
+    );
   });
 
   it('用户信任后（trust.info）：受限横幅撤下，按真实情况交还给演示模式横幅', () => {
@@ -838,7 +866,8 @@ describe('面板：会话结束原因必须说人话', () => {
   it('session.ended 的英文枚举映射为中文（不再把 completed/error 丢给用户）', () => {
     // "会话为什么结束"正是用户最需要看懂的信息：此前直接展示协议枚举 completed/error，
     // 用户既不知道发生了什么，也不知道停在哪一步。
-    const lastSystem = () => [...document.querySelectorAll('.message.system')].at(-1)?.textContent ?? '';
+    const lastSystem = () =>
+      [...document.querySelectorAll('.message.system')].at(-1)?.textContent ?? '';
 
     emitEvent('session.ended', { reason: 'error' });
     expect(lastSystem()).toContain('出错中止');
@@ -897,7 +926,11 @@ describe('模型设置：模型名是下拉，不是自由输入', () => {
       ...baseConfig('deepseek-chat'),
       models: [
         { id: 'deepseek-flash', label: 'deepseek-flash（快速 · 1M）', source: 'builtin' },
-        { id: 'deepseek-chat', label: 'deepseek-chat（当前配置，不在已知列表中）', source: 'current' },
+        {
+          id: 'deepseek-chat',
+          label: 'deepseek-chat（当前配置，不在已知列表中）',
+          source: 'current',
+        },
       ],
       modelsHint: '内置快照（2026-09-28）；已保留当前配置的 deepseek-chat',
     });
@@ -1179,7 +1212,7 @@ describe('设置面板：工具轮次上限不再"改不到"', () => {
     expect(sent.maxToolRounds).toBe(16);
   });
 
-  it('留空 = 不提交该字段（绝不用 Number(\'\') = 0 把上限设成 0）', () => {
+  it("留空 = 不提交该字段（绝不用 Number('') = 0 把上限设成 0）", () => {
     loadSettings({});
     document.getElementById('inp-max-rounds').value = '';
     const sent = submit();
@@ -1405,7 +1438,9 @@ describe('Plan 模式：计划卡', () => {
       plan: '## 计划\n\n1. 目标：改 `a.ts`。\n2. 步骤：读取 -> 打补丁。',
       expiresAt: Date.now() + 60_000,
     });
-    return document.querySelector('.card.plan:last-of-type') || document.querySelector('.card.plan');
+    return (
+      document.querySelector('.card.plan:last-of-type') || document.querySelector('.card.plan')
+    );
   }
 
   it('计划正文按 Markdown 渲染，且决策后正文命中折叠规则', () => {
@@ -1417,7 +1452,9 @@ describe('Plan 模式：计划卡', () => {
     const body = card.querySelector('.card-body');
     expect(body.matches('.card.collapsed > .card-body')).toBe(false);
 
-    [...card.querySelectorAll('.card-actions button')].find((b) => b.textContent === '不同意').click();
+    [...card.querySelectorAll('.card-actions button')]
+      .find((b) => b.textContent === '不同意')
+      .click();
     expect(body.matches('.card.collapsed > .card-body')).toBe(true);
   });
 
@@ -1431,7 +1468,9 @@ describe('Plan 模式：计划卡', () => {
     const card = requestPlan('plan_note');
     const note = card.querySelector('.card-note textarea');
     note.value = '  第 2 步不要动 b.ts  ';
-    [...card.querySelectorAll('.card-actions button')].find((b) => b.textContent === '批准并执行').click();
+    [...card.querySelectorAll('.card-actions button')]
+      .find((b) => b.textContent === '批准并执行')
+      .click();
 
     const sent = lastMessageOfKind('plan.respond');
     expect(sent.planId).toBe('plan_note');
@@ -1463,7 +1502,9 @@ describe('Plan 模式：计划卡', () => {
     // 挂起中：结论交给徽标
     expect(card.querySelector('.badge').textContent).toBe('待批准');
 
-    [...card.querySelectorAll('.card-actions button')].find((b) => b.textContent === '批准并执行').click();
+    [...card.querySelectorAll('.card-actions button')]
+      .find((b) => b.textContent === '批准并执行')
+      .click();
     expect(card.querySelector('.badge').textContent).toBe('已批准');
     expect(card.querySelector('.card-title b').textContent).toContain('计划方案');
   });
@@ -1593,7 +1634,9 @@ describe('图片输入（批次 6）', () => {
     // 体积是算出来的（'<89>PNG' = 4 字节），提示里带名字与体积
     expect(pic.title).toContain('报错截图.png');
     // 没有真的降采样时更要能删：移除按钮是唯一退路
-    expect(thumbs()[0].querySelector('.image-remove').getAttribute('aria-label')).toBe('移除 报错截图.png');
+    expect(thumbs()[0].querySelector('.image-remove').getAttribute('aria-label')).toBe(
+      '移除 报错截图.png',
+    );
   });
 
   it('移除：点 × 之后缩略图消失，暂存区收起', async () => {
@@ -1637,7 +1680,10 @@ describe('图片输入（批次 6）', () => {
     // 而那张图往往正是问题本身。所以先保持原样。
     expect(thumbs()).toHaveLength(1);
 
-    emitEvent('user.message', { text: '', attachments: [{ label: '🖼 shot.png', imageId: clientId }] });
+    emitEvent('user.message', {
+      text: '',
+      attachments: [{ label: '🖼 shot.png', imageId: clientId }],
+    });
 
     expect(thumbs()).toHaveLength(0);
     expect(staging().hidden).toBe(true);
@@ -1658,9 +1704,15 @@ describe('图片输入（批次 6）', () => {
   });
 
   it('纯文字 chip 不受影响（回归：图片能力不能改掉既有的上下文回显）', () => {
-    emitEvent('user.message', { text: '改这里', attachments: [{ label: 'app.ts' }, { label: '选区 L12-30' }] });
+    emitEvent('user.message', {
+      text: '改这里',
+      attachments: [{ label: 'app.ts' }, { label: '选区 L12-30' }],
+    });
     const turn = lastUserTurn();
-    expect([...turn.querySelectorAll('.chip')].map((n) => n.textContent)).toEqual(['app.ts', '选区 L12-30']);
+    expect([...turn.querySelectorAll('.chip')].map((n) => n.textContent)).toEqual([
+      'app.ts',
+      '选区 L12-30',
+    ]);
   });
 
   it('拖放：有图片才有悬停反馈，落下走的是同一条暂存通路', async () => {

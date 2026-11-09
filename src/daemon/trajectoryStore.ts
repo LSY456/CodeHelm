@@ -20,7 +20,7 @@ const REDACTION_RULES: { re: RegExp; repl: string }[] = [
   { re: /gh[pousr]_[A-Za-z0-9]{20,}/g, repl: '[REDACTED]' }, // GitHub Token
   { re: /AKIA[0-9A-Z]{16}/g, repl: '[REDACTED]' }, // AWS Access Key ID
   { re: /xox[baprs]-[A-Za-z0-9-]{10,}/g, repl: '[REDACTED]' }, // Slack Token
-  { re: /(Bearer\s+)[A-Za-z0-9._\-]{8,}/gi, repl: '$1[REDACTED]' }, // Bearer 令牌
+  { re: /(Bearer\s+)[A-Za-z0-9._-]{8,}/gi, repl: '$1[REDACTED]' }, // Bearer 令牌
   { re: /(api[_-]?key\s*[:=]\s*['"]?)[^\s'"]+/gi, repl: '$1[REDACTED]' },
   { re: /(token\s*[:=]\s*['"]?)[^\s'"]+/gi, repl: '$1[REDACTED]' },
   { re: /((?:password|passwd|secret)\s*[:=]\s*['"]?)[^\s'"]+/gi, repl: '$1[REDACTED]' },
@@ -58,7 +58,7 @@ export class TrajectoryStore {
   constructor(
     private readonly baseDir: string,
     private readonly maxBytes = 5 * 1024 * 1024,
-    private readonly autoFlushMs = 1000
+    private readonly autoFlushMs = 1000,
   ) {}
 
   private fileFor(sessionId: string): string {

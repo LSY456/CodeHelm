@@ -437,7 +437,8 @@ export interface SessionCancelParams {
 }
 
 /** 会话运行状态（断线续跑 / UI 状态同步用） */
-export type SessionState = 'idle' | 'running' | 'pending_approval' | 'pending_patch' | 'pending_plan';
+export type SessionState =
+  'idle' | 'running' | 'pending_approval' | 'pending_patch' | 'pending_plan';
 
 export interface SessionResumeParams {
   sessionId: string;
@@ -859,7 +860,7 @@ export function isJsonRpcResponse(msg: unknown): msg is JsonRpcResponse {
   const m = msg as { jsonrpc?: unknown; id?: unknown; result?: unknown; error?: unknown };
   if (!m || m.jsonrpc !== '2.0' || m.id === undefined) return false;
   // 响应必须恰好携带 result 或 error 之一
-  return ('result' in m) !== ('error' in m);
+  return 'result' in m !== 'error' in m;
 }
 
 export function isJsonRpcNotification(msg: unknown): msg is JsonRpcNotification {

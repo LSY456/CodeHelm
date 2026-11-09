@@ -38,8 +38,7 @@ function makeCtx(overrides?: Partial<AgentContext>): MockCtx {
     workspaceRoot: tmpDir,
     capabilities: undefined,
     notify: (method, params) => events.push({ method, params }),
-    waitForUser: (kind) =>
-      new Promise<boolean>((resolve) => waiters.push({ kind, resolve })),
+    waitForUser: (kind) => new Promise<boolean>((resolve) => waiters.push({ kind, resolve })),
     isCanceled: () => canceled,
     readFile: async (target) =>
       fs.existsSync(target) ? fs.readFileSync(target, 'utf8') : undefined,
@@ -88,7 +87,12 @@ describe('Agent：文件修改（补丁流程 + 路径护栏）', () => {
       sessionId: 's1',
       prompt: '请修改文件内容，把 TODO 替换为 DONE（write edit）',
       attachments: [
-        { kind: 'file', path: sampleFile, name: 'sample.txt', content: fs.readFileSync(sampleFile, 'utf8') },
+        {
+          kind: 'file',
+          path: sampleFile,
+          name: 'sample.txt',
+          content: fs.readFileSync(sampleFile, 'utf8'),
+        },
       ],
     });
 
@@ -106,7 +110,9 @@ describe('Agent：文件修改（补丁流程 + 路径护栏）', () => {
     expect(result.params.accepted).toBe(true);
     expect(result.params.applied).toBe(true);
     expect(fs.readFileSync(sampleFile, 'utf8')).toContain('DONE');
-    expect(ctx.events.some((e) => e.method === EVENTS.SessionEnded && e.params.reason === 'completed')).toBe(true);
+    expect(
+      ctx.events.some((e) => e.method === EVENTS.SessionEnded && e.params.reason === 'completed'),
+    ).toBe(true);
   });
 
   it('工作区外路径 -> 拒绝：Error 事件且不发起补丁', async () => {
@@ -186,7 +192,12 @@ describe('Agent：文件修改（补丁流程 + 路径护栏）', () => {
       sessionId: 's1',
       prompt: '请修改文件内容，把 TODO 替换为 DONE（write edit）',
       attachments: [
-        { kind: 'file', path: ownFile, name: 'edited-apply.txt', content: fs.readFileSync(ownFile, 'utf8') },
+        {
+          kind: 'file',
+          path: ownFile,
+          name: 'edited-apply.txt',
+          content: fs.readFileSync(ownFile, 'utf8'),
+        },
       ],
     });
 
@@ -214,7 +225,9 @@ describe('Agent：高危工具审批与能力禁用', () => {
 
     ctx.waiters[0].resolve(true);
     await run;
-    const tool = ctx.events.find((e) => e.method === EVENTS.ToolExecuted && e.params.tool === 'bash_execute')!;
+    const tool = ctx.events.find(
+      (e) => e.method === EVENTS.ToolExecuted && e.params.tool === 'bash_execute',
+    )!;
     expect(tool.params.ok).toBe(true);
   });
 
@@ -223,7 +236,9 @@ describe('Agent：高危工具审批与能力禁用', () => {
     const run = runFast(ctx, { sessionId: 's1', prompt: '危险操作：bash rm -rf（danger）' });
     await run;
     expect(ctx.events.some((e) => e.method === EVENTS.ApprovalRequest)).toBe(false);
-    const tool = ctx.events.find((e) => e.method === EVENTS.ToolExecuted && e.params.tool === 'bash_execute')!;
+    const tool = ctx.events.find(
+      (e) => e.method === EVENTS.ToolExecuted && e.params.tool === 'bash_execute',
+    )!;
     expect(tool.params.ok).toBe(false);
     expect(tool.params.output).toContain('禁用');
   });
@@ -234,7 +249,9 @@ describe('Agent：高危工具审批与能力禁用', () => {
     await waitEvent(ctx, EVENTS.ApprovalRequest);
     ctx.waiters[0].resolve(false);
     await run;
-    const tool = ctx.events.find((e) => e.method === EVENTS.ToolExecuted && e.params.tool === 'bash_execute')!;
+    const tool = ctx.events.find(
+      (e) => e.method === EVENTS.ToolExecuted && e.params.tool === 'bash_execute',
+    )!;
     expect(tool.params.ok).toBe(false); // 拒绝而非禁用
     expect(tool.params.output).toContain('拒绝');
   });
@@ -246,7 +263,9 @@ describe('Agent：高危工具审批与能力禁用', () => {
     // 核心断言：免审批（零 approval.request、零挂起），且 tool.executed 标记 trusted
     expect(ctx.events.some((e) => e.method === EVENTS.ApprovalRequest)).toBe(false);
     expect(ctx.waiters).toHaveLength(0);
-    const tool = ctx.events.find((e) => e.method === EVENTS.ToolExecuted && e.params.tool === 'bash_execute')!;
+    const tool = ctx.events.find(
+      (e) => e.method === EVENTS.ToolExecuted && e.params.tool === 'bash_execute',
+    )!;
     expect(tool.params.ok).toBe(true);
     expect(tool.params.trusted).toBe(true);
   });
@@ -259,7 +278,9 @@ describe('Agent：高危工具审批与能力禁用', () => {
     const run = runFast(ctx, { sessionId: 's1', prompt: '危险操作：bash rm -rf（danger）' });
     await run;
     expect(ctx.events.some((e) => e.method === EVENTS.ApprovalRequest)).toBe(false);
-    const tool = ctx.events.find((e) => e.method === EVENTS.ToolExecuted && e.params.tool === 'bash_execute')!;
+    const tool = ctx.events.find(
+      (e) => e.method === EVENTS.ToolExecuted && e.params.tool === 'bash_execute',
+    )!;
     expect(tool.params.ok).toBe(false);
     expect(tool.params.output).toContain('禁用');
     expect(tool.params.trusted).toBeUndefined();
@@ -285,7 +306,9 @@ describe('Agent：取消与按需读取', () => {
       attachments: [{ kind: 'file', path: sampleFile, name: 'sample.txt', contentOmitted: true }],
     });
     await run;
-    const tool = ctx.events.find((e) => e.method === EVENTS.ToolExecuted && e.params.tool === 'read_file')!;
+    const tool = ctx.events.find(
+      (e) => e.method === EVENTS.ToolExecuted && e.params.tool === 'read_file',
+    )!;
     expect(tool.params.ok).toBe(true);
     expect(tool.params.output).toContain('line1');
   });
@@ -306,10 +329,12 @@ describe('Agent：取消与按需读取', () => {
         prompt: '请查看文件内容（read）',
         attachments: [{ kind: 'file', path: sampleFile, name: 'sample.txt', contentOmitted: true }],
       },
-      { reasoning: 0, read: 7, bash: 0, slow: 0 }
+      { reasoning: 0, read: 7, bash: 0, slow: 0 },
     );
     await run;
-    const tool = ctx.events.find((e) => e.method === EVENTS.ToolExecuted && e.params.tool === 'read_file')!;
+    const tool = ctx.events.find(
+      (e) => e.method === EVENTS.ToolExecuted && e.params.tool === 'read_file',
+    )!;
     expect(tool.params.durationMs).toBe(7);
   });
 });
@@ -336,7 +361,12 @@ describe('Agent × P2-6：改动之后能回滚', () => {
       sessionId: 's1',
       prompt: '请修改文件，把 TODO 替换为 DONE（write edit）',
       attachments: [
-        { kind: 'file', path: target, name: 'rollback-me.txt', content: fs.readFileSync(target, 'utf8') },
+        {
+          kind: 'file',
+          path: target,
+          name: 'rollback-me.txt',
+          content: fs.readFileSync(target, 'utf8'),
+        },
       ],
     });
 
@@ -369,7 +399,14 @@ describe('Agent × P2-6：改动之后能回滚', () => {
     const run = runFast(ctx, {
       sessionId: 's2',
       prompt: '请修改文件，把 TODO 替换为 DONE（write edit）',
-      attachments: [{ kind: 'file', path: target, name: 'rejected.txt', content: fs.readFileSync(target, 'utf8') }],
+      attachments: [
+        {
+          kind: 'file',
+          path: target,
+          name: 'rejected.txt',
+          content: fs.readFileSync(target, 'utf8'),
+        },
+      ],
     });
 
     await waitEvent(ctx, EVENTS.FilePatchPending);
@@ -395,7 +432,14 @@ describe('参考 Agent：Plan 模式（P2-7）', () => {
     const run = runFast(ctx, {
       sessionId: 's1',
       prompt: '请修改文件（write edit）',
-      attachments: [{ kind: 'file', path: target, name: 'plan-reject.txt', content: fs.readFileSync(target, 'utf8') }],
+      attachments: [
+        {
+          kind: 'file',
+          path: target,
+          name: 'plan-reject.txt',
+          content: fs.readFileSync(target, 'utf8'),
+        },
+      ],
       planMode: true,
     });
 
@@ -408,7 +452,9 @@ describe('参考 Agent：Plan 模式（P2-7）', () => {
     await run;
 
     expect(ctx.events.some((e) => e.method === EVENTS.FilePatchPending)).toBe(false);
-    expect(ctx.events.find((e) => e.method === EVENTS.SessionEnded)!.params.reason).toBe('canceled');
+    expect(ctx.events.find((e) => e.method === EVENTS.SessionEnded)!.params.reason).toBe(
+      'canceled',
+    );
     expect(fs.readFileSync(target, 'utf8')).toContain('TODO');
   });
 
@@ -418,7 +464,14 @@ describe('参考 Agent：Plan 模式（P2-7）', () => {
     const run = runFast(ctx, {
       sessionId: 's1',
       prompt: '请修改文件（write edit）',
-      attachments: [{ kind: 'file', path: target, name: 'plan-approve.txt', content: fs.readFileSync(target, 'utf8') }],
+      attachments: [
+        {
+          kind: 'file',
+          path: target,
+          name: 'plan-approve.txt',
+          content: fs.readFileSync(target, 'utf8'),
+        },
+      ],
       planMode: true,
     });
 
@@ -429,6 +482,8 @@ describe('参考 Agent：Plan 模式（P2-7）', () => {
     await run;
 
     expect(fs.readFileSync(target, 'utf8')).toContain('DONE');
-    expect(ctx.events.find((e) => e.method === EVENTS.SessionEnded)!.params.reason).toBe('completed');
+    expect(ctx.events.find((e) => e.method === EVENTS.SessionEnded)!.params.reason).toBe(
+      'completed',
+    );
   });
 });

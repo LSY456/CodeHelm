@@ -52,7 +52,9 @@ describe('端点推导', () => {
   it('空 base 回落缺省端点，末尾斜杠被归一化', () => {
     expect(normalizeModelBaseUrl('')).toBe(DEFAULT_MODEL_BASE_URL);
     expect(normalizeModelBaseUrl('   ')).toBe(DEFAULT_MODEL_BASE_URL);
-    expect(normalizeModelBaseUrl('https://api.deepseek.com/v1///')).toBe('https://api.deepseek.com/v1');
+    expect(normalizeModelBaseUrl('https://api.deepseek.com/v1///')).toBe(
+      'https://api.deepseek.com/v1',
+    );
   });
 
   it('官方端点判定按 host，空值（=用缺省端点）也算官方', () => {
@@ -97,7 +99,7 @@ describe('响应解析', () => {
           { id: ' deepseek-v4-pro ' },
           { id: 'deepseek-flash' },
         ],
-      })
+      }),
     ).toEqual(['deepseek-flash', 'deepseek-v4-pro']);
   });
 
@@ -128,7 +130,11 @@ describe('是否值得发一次在线请求', () => {
 
 describe('在线缓存新鲜度', () => {
   const now = 1_700_000_000_000;
-  const cache = { baseURL: 'https://api.deepseek.com/v1', fetchedAt: now - 1000, models: ['deepseek-flash'] };
+  const cache = {
+    baseURL: 'https://api.deepseek.com/v1',
+    fetchedAt: now - 1000,
+    models: ['deepseek-flash'],
+  };
 
   it('TTL 内且同一 base → 命中', () => {
     expect(isModelCatalogCacheFresh(cache, 'https://api.deepseek.com/v1', now)).toBe(true);
@@ -211,19 +217,26 @@ describe('组装下拉列表', () => {
 
 describe('来源提示文案', () => {
   it('在线 / 缓存 / 快照三种来源各自说清数据从哪来', () => {
-    const live = buildModelCatalog({ live: ['a'], meta: meta({ source: 'live', endpointHost: 'api.deepseek.com' }) });
+    const live = buildModelCatalog({
+      live: ['a'],
+      meta: meta({ source: 'live', endpointHost: 'api.deepseek.com' }),
+    });
     expect(live.hint).toContain('已从 api.deepseek.com 在线更新');
 
     const cached = buildModelCatalog({ live: ['a'], meta: meta({ source: 'cache' }) });
     expect(cached.hint).toContain('在线缓存');
 
-    const builtin = buildModelCatalog({ meta: meta({ source: 'builtin', hasApiKey: false, failure: 'no-key' }) });
+    const builtin = buildModelCatalog({
+      meta: meta({ source: 'builtin', hasApiKey: false, failure: 'no-key' }),
+    });
     expect(builtin.hint).toContain('未能获取在线模型列表：未配置 API Key');
     expect(builtin.hint).toContain(BUILTIN_AS_OF);
   });
 
   it('失败原因按状态码给确定说法，并附上细节', () => {
-    expect(describeFetchFailure('unauthorized', 'HTTP 401')).toBe('API Key 无效或无权限（HTTP 401）');
+    expect(describeFetchFailure('unauthorized', 'HTTP 401')).toBe(
+      'API Key 无效或无权限（HTTP 401）',
+    );
     expect(describeFetchFailure('not-found')).toBe('端点未提供模型列表接口');
     expect(describeFetchFailure('timeout')).toContain('超时');
     // 不做"请检查配置"这类不区分的猜测式提示

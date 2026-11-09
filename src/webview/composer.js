@@ -8,7 +8,11 @@
  * 图片相关状态（暂存 / 已发缩略图 / 在途 clientId）也归本模块，`addUser` 渲染回显 chip 时
  * 通过 `state.sentImagePreviews` 读缩略图（同一个共享 state 对象，见 panelCore.js 的说明）。
  */
-import { IMAGE_MIME_TYPES, MAX_IMAGES_PER_MESSAGE, MAX_IMAGE_BYTES } from '../../shared/protocol.ts';
+import {
+  IMAGE_MIME_TYPES,
+  MAX_IMAGES_PER_MESSAGE,
+  MAX_IMAGE_BYTES,
+} from '../../shared/protocol.ts';
 
 /**
  * 处理前的源文件上限。它**不是**协议限额，只是"别把一张 80MB 的原图读进内存再解码"的护栏；
@@ -112,7 +116,7 @@ export function createComposer(ctx) {
     const mimeType = String(file.type || '').toLowerCase();
     // IMAGE_MIME_TYPES 是字面量元组，它的 includes 只接受那四个字面量；而这里的值来自运行时
     // 的 File.type，是普通 string。按 readonly string[] 的视角判断才符合实际用法。
-    if (!/** @type {readonly string[]} */ (IMAGE_MIME_TYPES).includes(mimeType)) {
+    if (!(/** @type {readonly string[]} */ (IMAGE_MIME_TYPES).includes(mimeType))) {
       return `不支持的图片格式：${file.name || mimeType || '未知'}（仅支持 ${IMAGE_MIME_TYPES.join(' / ')}）`;
     }
     if (file.size > MAX_SOURCE_IMAGE_BYTES) {
@@ -137,7 +141,12 @@ export function createComposer(ctx) {
         const longEdge = Math.max(img.naturalWidth || 0, img.naturalHeight || 0);
         const scaled =
           longEdge > IMAGE_LONG_EDGE || originalBytes > MAX_IMAGE_BYTES
-            ? drawScaled(img, IMAGE_LONG_EDGE, mimeType, mimeType === 'image/jpeg' ? 0.85 : undefined)
+            ? drawScaled(
+                img,
+                IMAGE_LONG_EDGE,
+                mimeType,
+                mimeType === 'image/jpeg' ? 0.85 : undefined,
+              )
             : null;
         // 只在**确实变小**时才采用：小图重编码后可能反而更大（PNG 尤其），那就白折腾一趟。
         if (scaled && bytesOfBase64(base64Of(scaled)) < originalBytes) outUrl = scaled;
@@ -192,7 +201,8 @@ export function createComposer(ctx) {
       const pic = document.createElement('img');
       pic.src = img.previewUrl; // data: URL —— CSP 的 img-src data: 已放行
       pic.alt = img.name;
-      const sizeText = img.sizeBytes >= 1024 ? `${(img.sizeBytes / 1024).toFixed(0)} KB` : `${img.sizeBytes} B`;
+      const sizeText =
+        img.sizeBytes >= 1024 ? `${(img.sizeBytes / 1024).toFixed(0)} KB` : `${img.sizeBytes} B`;
       pic.title = `${img.name}（${sizeText}）`;
       const del = el('button', 'image-remove', '×');
       del.type = 'button';

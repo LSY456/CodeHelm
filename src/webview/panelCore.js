@@ -25,6 +25,9 @@
  * @param {new () => T} [type] 期望的元素类型
  * @returns {T | null} 找不到时为 null（与 getElementById 一致，调用处本来就在判空）
  */
+// `type` 是类型令牌：只在 JSDoc 的 `@param {new () => T}` 上生效，让
+// `$('input', HTMLTextAreaElement)` 能推断出返回类型；实现体不消费它。
+// eslint-disable-next-line @typescript-eslint/no-unused-vars -- 见上两行
 const $ = (id, type) => /** @type {any} */ (document.getElementById(id));
 
 export function createPanel() {
@@ -274,7 +277,11 @@ export function createPanel() {
   function reportDiag(level, method, message) {
     vscode.postMessage({
       kind: 'ui.diag',
-      diag: { level, method: method ? String(method) : undefined, message: message ? String(message) : undefined },
+      diag: {
+        level,
+        method: method ? String(method) : undefined,
+        message: message ? String(message) : undefined,
+      },
     });
   }
 
@@ -289,5 +296,20 @@ export function createPanel() {
   // 因此它们互相调用时（只发生在事件回调 / 启动阶段，不发生在模块构造期）拿到的是完整集。
   const api = {};
 
-  return { vscode, $, dom, state, api, el, fmtDuration, nearBottom, scrollBottom, syncEmptyState, addMessage, copyText, addCopyAction, reportDiag };
+  return {
+    vscode,
+    $,
+    dom,
+    state,
+    api,
+    el,
+    fmtDuration,
+    nearBottom,
+    scrollBottom,
+    syncEmptyState,
+    addMessage,
+    copyText,
+    addCopyAction,
+    reportDiag,
+  };
 }

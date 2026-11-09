@@ -64,7 +64,9 @@ function checkUsesRef(file, lineNo, rawValue, comment) {
   }
   pinned.push({ file, line: lineNo, repo, sha: ref, comment });
   if (!comment) {
-    warnings.push(`${file}:${lineNo}  ${repo} 已 pin 到 SHA 但没有 \`# vX.Y.Z\` 注释，日后无法判断该升到哪一版`);
+    warnings.push(
+      `${file}:${lineNo}  ${repo} 已 pin 到 SHA 但没有 \`# vX.Y.Z\` 注释，日后无法判断该升到哪一版`,
+    );
   }
 }
 
@@ -104,7 +106,10 @@ function main() {
     console.error(`✗ 找不到工作流目录：${WORKFLOW_DIR}`);
     process.exit(1);
   }
-  const files = fs.readdirSync(WORKFLOW_DIR).filter((f) => /\.ya?ml$/.test(f)).sort();
+  const files = fs
+    .readdirSync(WORKFLOW_DIR)
+    .filter((f) => /\.ya?ml$/.test(f))
+    .sort();
   if (files.length === 0) {
     console.error(`✗ ${WORKFLOW_DIR} 下没有工作流文件`);
     process.exit(1);

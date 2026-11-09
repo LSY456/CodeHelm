@@ -59,7 +59,12 @@ function errMsg(e) {
 }
 
 function makeModel(t) {
-  return createModel({ provider: t.provider, baseURL: t.baseURL, apiKey: t.apiKey, model: t.model });
+  return createModel({
+    provider: t.provider,
+    baseURL: t.baseURL,
+    apiKey: t.apiKey,
+    model: t.model,
+  });
 }
 
 /** 软探针统一报告：不硬失败，按 parsed 打印 ok / 提示，异常打印并吞掉。 */
@@ -128,7 +133,7 @@ async function runToolProbe(t) {
       { role: 'system', content: TOOL_SYSTEM },
       { role: 'user', content: TOOL_USER },
     ],
-    { temperature: 0 }
+    { temperature: 0 },
   );
   const calls = parseToolCalls(res.content);
   return {
@@ -156,7 +161,7 @@ async function main() {
   const targets = resolveTargets();
   if (targets.length === 0) {
     console.log(
-      '[smokeReal] 未设置 DSH_OPENAI_API_KEY / DSH_ANTHROPIC_API_KEY，跳过真实连通（诚实跳过，不视为失败）。'
+      '[smokeReal] 未设置 DSH_OPENAI_API_KEY / DSH_ANTHROPIC_API_KEY，跳过真实连通（诚实跳过，不视为失败）。',
     );
     console.log('[smokeReal] 用法：设置上述环境变量后 node scripts/smokeReal.js');
     return;
@@ -169,12 +174,12 @@ async function main() {
       const r = await runOne(t);
       if (r.ok) {
         console.log(
-          `[smokeReal] 连通 ok     ${t.name}  正文${r.contentLength}字/思维链${r.reasoningLength}字/流块 content ${r.contentChunks} + reasoning ${r.reasoningChunks}`
+          `[smokeReal] 连通 ok     ${t.name}  正文${r.contentLength}字/思维链${r.reasoningLength}字/流块 content ${r.contentChunks} + reasoning ${r.reasoningChunks}`,
         );
       } else {
         failures++;
         console.error(
-          `[smokeReal] 连通 FAIL   ${t.name}  正文为空或流式未触发（content=${r.contentLength}字, chunks=${r.contentChunks}）`
+          `[smokeReal] 连通 FAIL   ${t.name}  正文为空或流式未触发（content=${r.contentLength}字, chunks=${r.contentChunks}）`,
         );
       }
     } catch (e) {

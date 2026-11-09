@@ -81,7 +81,9 @@ describe('空态建议池', () => {
     const demo = demoSuggestions(SUGGESTION_POOL);
     expect(demo).toHaveLength(1);
     expect(demo[0].prompt).toContain('danger');
-    expect(SUGGESTION_POOL.filter((i) => !i.demoOnly).some((i) => i.key === demo[0].key)).toBe(false);
+    expect(SUGGESTION_POOL.filter((i) => !i.demoOnly).some((i) => i.key === demo[0].key)).toBe(
+      false,
+    );
   });
 
   it('边界：空池 / 非法 count 不抛错', () => {

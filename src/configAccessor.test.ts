@@ -25,7 +25,7 @@ function makeConfig(init: Record<string, unknown> = {}) {
   const map = new Map(Object.entries(init));
   const updates: Array<[string, unknown]> = [];
   const config: ConfigSectionLike = {
-    get: <T,>(key: string, def: T): T => (map.has(key) ? (map.get(key) as T) : def),
+    get: <T>(key: string, def: T): T => (map.has(key) ? (map.get(key) as T) : def),
     update: async (key, value) => {
       updates.push([key, value]);
       if (value === undefined) map.delete(key);
@@ -93,7 +93,7 @@ describe('ConfigAccessor：面板配置读写（非凭据项）', () => {
   it('getPanelConfig 读取当前值并带默认', () => {
     const acc = new ConfigAccessor(
       makeSecrets().secrets,
-      makeConfig({ 'model.baseURL': 'https://api.deepseek.com/v1', preset: 'coder' }).config
+      makeConfig({ 'model.baseURL': 'https://api.deepseek.com/v1', preset: 'coder' }).config,
     );
     expect(acc.getPanelConfig()).toEqual({
       baseURL: 'https://api.deepseek.com/v1',
@@ -136,7 +136,7 @@ describe('ConfigAccessor：Agent 预算（此前的"死配置"——用户改不
   it('已配置时原样读出（用户显式设过的值不被缺省覆盖）', () => {
     const cfg = new ConfigAccessor(
       makeSecrets().secrets,
-      makeConfig({ 'agent.maxToolRounds': 12, 'agent.maxContextTokens': 128_000 }).config
+      makeConfig({ 'agent.maxToolRounds': 12, 'agent.maxContextTokens': 128_000 }).config,
     ).getPanelConfig();
     expect(cfg.maxToolRounds).toBe(12);
     expect(cfg.maxContextTokens).toBe(128_000);
@@ -187,7 +187,7 @@ describe('ConfigAccessor：采样参数（批次 2）', () => {
   it('配置后原样读出，不被缺省或面板逻辑改写', () => {
     const cfg = new ConfigAccessor(
       makeSecrets().secrets,
-      makeConfig({ 'model.temperature': 0.7, 'model.maxTokens': 8192 }).config
+      makeConfig({ 'model.temperature': 0.7, 'model.maxTokens': 8192 }).config,
     ).getPanelConfig();
     expect(cfg.temperature).toBe(0.7);
     expect(cfg.maxTokens).toBe(8192);

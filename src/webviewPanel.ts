@@ -69,7 +69,6 @@ import {
   type ModelCatalogMeta,
   type ModelFetchFailure,
   type ModelOption,
-  MODEL_CATALOG_TTL_MS,
   buildModelCatalog,
   endpointHostOf,
   isModelCatalogCacheFresh,
@@ -81,7 +80,12 @@ import {
 } from './modelCatalog';
 import { fetchModelIds } from './modelCatalogFetch';
 import { formatRollbackReport } from './rollbackReport';
-import { DEFAULT_MAX_SESSIONS, FileMemento, SessionHistoryStore, SessionSummary } from './sessionHistory';
+import {
+  DEFAULT_MAX_SESSIONS,
+  FileMemento,
+  SessionHistoryStore,
+  SessionSummary,
+} from './sessionHistory';
 import { openTrustManagement } from './trustCommands';
 import { resolveWorkspaceRoot } from './workspaceRoot';
 import { resolveTrustGate, TrustGate } from './workspaceTrust';
@@ -207,12 +211,14 @@ export class WebviewPanelHost {
     private readonly diff: DshDiffManager,
     private readonly configAccessor: ConfigAccessor,
     /** P0-1：发消息前冲刷脏文档快照，确保 daemon 看到的是此刻的缓冲区 */
-    private readonly dirty?: DirtyTracker
+    private readonly dirty?: DirtyTracker,
   ) {
     this.history = new SessionHistoryStore(new FileMemento(this.resolveHistoryFile()), Date.now, {
       // 保留条数每次裁剪时现读配置：用户在设置里改动后立刻生效，无需重开面板
       maxSessions: () =>
-        vscode.workspace.getConfiguration('dsh').get<number>('history.maxSessions', DEFAULT_MAX_SESSIONS),
+        vscode.workspace
+          .getConfiguration('dsh')
+          .get<number>('history.maxSessions', DEFAULT_MAX_SESSIONS),
     });
 
     // 订阅 daemon 事件：补丁事件先交给 Diff 管理器，再登记挂起项、回写历史并广播给所有 surface
@@ -265,8 +271,8 @@ export class WebviewPanelHost {
       vscode.window.registerWebviewViewProvider(
         VIEW_ID,
         { resolveWebviewView: (view) => this.resolveWebviewView(view) },
-        { webviewOptions: { retainContextWhenHidden: true } }
-      )
+        { webviewOptions: { retainContextWhenHidden: true } },
+      ),
     );
   }
 
@@ -277,7 +283,9 @@ export class WebviewPanelHost {
       localResourceRoots: [vscode.Uri.joinPath(this.context.extensionUri, 'out', 'media')],
     };
     view.webview.html = this.getHtml(view.webview);
-    view.webview.onDidReceiveMessage((msg: FromWebview) => void this.handleMessage(msg, view.webview));
+    view.webview.onDidReceiveMessage(
+      (msg: FromWebview) => void this.handleMessage(msg, view.webview),
+    );
     view.onDidDispose(() => {
       this.readyWebviews.delete(view.webview);
       if (this.view === view) this.view = undefined;
@@ -359,7 +367,9 @@ export class WebviewPanelHost {
    */
   private getCatalogCache(): ModelCatalogCache | undefined {
     if (this.catalogCache === undefined) {
-      const raw = this.context.globalState.get<ModelCatalogCache>(WebviewPanelHost.CATALOG_STATE_KEY);
+      const raw = this.context.globalState.get<ModelCatalogCache>(
+        WebviewPanelHost.CATALOG_STATE_KEY,
+      );
       if (raw && typeof raw === 'object' && Array.isArray(raw.models)) this.catalogCache = raw;
     }
     return this.catalogCache;
@@ -392,7 +402,7 @@ export class WebviewPanelHost {
   private buildCatalogPayload(
     currentModel: string,
     live: string[] | undefined,
-    meta: ModelCatalogMeta
+    meta: ModelCatalogMeta,
   ): { models: ModelOption[]; modelsHint: string } {
     const { models, hint } = buildModelCatalog({ current: currentModel, live, meta });
     return { models, modelsHint: hint };
@@ -405,12 +415,15 @@ export class WebviewPanelHost {
   private modelCatalogPayload(
     currentModel: string,
     baseURL: string,
-    hasApiKey: boolean
+    hasApiKey: boolean,
   ): { models: ModelOption[]; modelsHint: string } {
     const endpoints = modelEndpointCandidates(baseURL);
     const cache = this.getCatalogCache();
     const fresh = isModelCatalogCacheFresh(cache, baseURL, Date.now());
-    const canFetch = shouldAttemptModelFetch({ hasApiKey, officialBase: isOfficialDeepSeekEndpoint(baseURL) });
+    const canFetch = shouldAttemptModelFetch({
+      hasApiKey,
+      officialBase: isOfficialDeepSeekEndpoint(baseURL),
+    });
     return this.buildCatalogPayload(currentModel, fresh ? cache?.models : undefined, {
       source: fresh ? 'cache' : 'builtin',
       endpointHost: endpointHostOf(endpoints[0]),
@@ -427,16 +440,19 @@ export class WebviewPanelHost {
    */
   private refreshModelCatalog(
     config: { baseURL: string; model: string },
-    hasApiKey: boolean
+    hasApiKey: boolean,
   ): Promise<void> {
     // 多个 surface 同时打开设置时只打一次网络
     if (this.catalogRefresh) return this.catalogRefresh;
 
     const baseURL = normalizeModelBaseUrl(config.baseURL);
-    if (isModelCatalogCacheFresh(this.getCatalogCache(), baseURL, Date.now())) return Promise.resolve();
+    if (isModelCatalogCacheFresh(this.getCatalogCache(), baseURL, Date.now()))
+      return Promise.resolve();
 
     const endpointHost = endpointHostOf(modelEndpointCandidates(baseURL)[0]);
-    if (!shouldAttemptModelFetch({ hasApiKey, officialBase: isOfficialDeepSeekEndpoint(baseURL) })) {
+    if (
+      !shouldAttemptModelFetch({ hasApiKey, officialBase: isOfficialDeepSeekEndpoint(baseURL) })
+    ) {
       // 没配 Key + 官方端点：/models 必然 401，不发。把原因直接说给用户听。
       this.pushCatalog(config.model, undefined, {
         source: 'builtin',
@@ -447,14 +463,20 @@ export class WebviewPanelHost {
       return Promise.resolve();
     }
 
-    this.catalogRefresh = this.runCatalogRefresh(config.model, baseURL, endpointHost).finally(() => {
-      this.catalogRefresh = undefined;
-    });
+    this.catalogRefresh = this.runCatalogRefresh(config.model, baseURL, endpointHost).finally(
+      () => {
+        this.catalogRefresh = undefined;
+      },
+    );
     return this.catalogRefresh;
   }
 
   /** 真正发请求的那一段：成功写缓存；失败只记日志 + 把具体原因推给面板（下次打开会重试）。 */
-  private async runCatalogRefresh(currentModel: string, baseURL: string, endpointHost: string): Promise<void> {
+  private async runCatalogRefresh(
+    currentModel: string,
+    baseURL: string,
+    endpointHost: string,
+  ): Promise<void> {
     const candidates = modelEndpointCandidates(baseURL);
     const apiKey = await this.configAccessor.getApiKey().catch(() => '');
     const result = await fetchModelIds({ candidates, apiKey });
@@ -462,7 +484,12 @@ export class WebviewPanelHost {
 
     if (result.ok) {
       const fetchedAt = Date.now();
-      await this.writeCatalogCache({ baseURL, fetchedAt, models: result.ids, endpoint: result.endpoint });
+      await this.writeCatalogCache({
+        baseURL,
+        fetchedAt,
+        models: result.ids,
+        endpoint: result.endpoint,
+      });
       this.pushCatalog(currentModel, result.ids, {
         source: 'live',
         endpointHost: host,
@@ -475,7 +502,7 @@ export class WebviewPanelHost {
 
     const failure: ModelFetchFailure = result.failure ?? 'network';
     logger.info(
-      `在线模型列表获取失败：${describeFetchFailure(failure, result.detail)}（端点 ${host || endpointHost}）`
+      `在线模型列表获取失败：${describeFetchFailure(failure, result.detail)}（端点 ${host || endpointHost}）`,
     );
     this.pushCatalog(currentModel, undefined, {
       source: 'builtin',
@@ -487,7 +514,11 @@ export class WebviewPanelHost {
   }
 
   /** 推送出口：只换下拉选项与来源说明，不动用户此刻的选择（保留逻辑在 webview 侧）。 */
-  private pushCatalog(currentModel: string, live: string[] | undefined, meta: ModelCatalogMeta): void {
+  private pushCatalog(
+    currentModel: string,
+    live: string[] | undefined,
+    meta: ModelCatalogMeta,
+  ): void {
     this.post({
       kind: 'event',
       method: 'settings.models',
@@ -523,7 +554,9 @@ export class WebviewPanelHost {
     }
     if (this.balanceRefreshInFlight) {
       // 在飞的那次收尾后按当前配置再来一次；在飞那次的结果会被 epoch 检查丢弃
-      return force ? this.balanceRefreshInFlight.then(() => this.refreshBalance()) : this.balanceRefreshInFlight;
+      return force
+        ? this.balanceRefreshInFlight.then(() => this.refreshBalance())
+        : this.balanceRefreshInFlight;
     }
     if (this.balancePayload !== undefined && Date.now() - this.balanceAttemptAt < BALANCE_TTL_MS) {
       // 命中 TTL 也仍然重推一次：新开的 surface 要能立刻拿到，而不是等下一次刷新
@@ -564,12 +597,14 @@ export class WebviewPanelHost {
       // 失败**保留上一次已知值**：一次网络抖动就显示"没有余额"，比显示一个稍旧的数字更误导。
       // 具体原因进 `dsh` 输出通道；界面上的数字旁边始终带"更新于"，新旧可自行判断。
       logger.info(
-        `API 余额获取失败：${result.detail}（${describeBalanceEndpoint(balanceEndpointCandidates(baseURL)[0])}）`
+        `API 余额获取失败：${result.detail}（${describeBalanceEndpoint(balanceEndpointCandidates(baseURL)[0])}）`,
       );
       return;
     }
 
-    this.pushBalance(buildBalancePayload(result.info, new Date(this.balanceAttemptAt).toLocaleTimeString()));
+    this.pushBalance(
+      buildBalancePayload(result.info, new Date(this.balanceAttemptAt).toLocaleTimeString()),
+    );
   }
 
   /**
@@ -617,7 +652,9 @@ export class WebviewPanelHost {
     });
     this.panel = panel;
     panel.webview.html = this.getHtml(panel.webview);
-    panel.webview.onDidReceiveMessage((msg: FromWebview) => void this.handleMessage(msg, panel.webview));
+    panel.webview.onDidReceiveMessage(
+      (msg: FromWebview) => void this.handleMessage(msg, panel.webview),
+    );
     panel.onDidDispose(() => {
       this.readyWebviews.delete(panel.webview);
       if (this.panel === panel) this.panel = undefined;
@@ -657,14 +694,17 @@ export class WebviewPanelHost {
         '编辑器里有未保存改动的文件会被跳过（不会覆盖你正在编辑的内容）。\n' +
         '此操作不可撤销。',
       { modal: true },
-      '回滚'
+      '回滚',
     );
     if (pick !== '回滚') return;
 
     try {
-      const report = await this.daemon.client.request<SessionRollbackResult>(METHODS.SessionRollback, {
-        sessionId,
-      });
+      const report = await this.daemon.client.request<SessionRollbackResult>(
+        METHODS.SessionRollback,
+        {
+          sessionId,
+        },
+      );
       const ws = resolveWorkspaceRoot(vscode.workspace.workspaceFolders);
       const summary = formatRollbackReport(report, { workspaceRoot: ws.ok ? ws.root : undefined });
       // 明细也落日志：面板可能已经关掉，而"哪些文件没回滚成"是需要事后查的
@@ -672,7 +712,9 @@ export class WebviewPanelHost {
       this.post({
         kind: 'event',
         method: 'notice',
-        params: { text: summary.detail ? `${summary.headline}\n${summary.detail}` : summary.headline },
+        params: {
+          text: summary.detail ? `${summary.headline}\n${summary.detail}` : summary.headline,
+        },
       });
       void vscode.window.showInformationMessage(summary.headline);
     } catch (err) {
@@ -724,14 +766,16 @@ export class WebviewPanelHost {
     if (!sessionId || !this.daemon.client.isOpen) return false;
     this.beginReplay(sessionId, 'switch');
     try {
-      const resumed = await this.daemon.client.request<SessionResumeResult>(METHODS.SessionResume, { sessionId });
+      const resumed = await this.daemon.client.request<SessionResumeResult>(METHODS.SessionResume, {
+        sessionId,
+      });
       this.daemon.setSessionId(resumed.sessionId);
       return true;
     } catch (err) {
       const code = (err as { code?: number } | null)?.code;
       if (code === ERROR_CODES.NotFound) return false;
       void vscode.window.showErrorMessage(
-        `切换会话失败: ${err instanceof Error ? err.message : String(err)}`
+        `切换会话失败: ${err instanceof Error ? err.message : String(err)}`,
       );
       return false;
     } finally {
@@ -786,7 +830,7 @@ export class WebviewPanelHost {
           await this.newSession();
         } catch (err) {
           void vscode.window.showErrorMessage(
-            `新建会话失败: ${err instanceof Error ? err.message : String(err)}`
+            `新建会话失败: ${err instanceof Error ? err.message : String(err)}`,
           );
         }
         return;
@@ -808,7 +852,9 @@ export class WebviewPanelHost {
         // 一个与按钮文字完全无关的破坏性操作。
         const target = msg.sessionId;
         if (!target || target !== this.daemon.getSessionId()) {
-          void vscode.window.showWarningMessage('该会话已不是当前会话，无法回滚。请先切回该会话再操作。');
+          void vscode.window.showWarningMessage(
+            '该会话已不是当前会话，无法回滚。请先切回该会话再操作。',
+          );
           return;
         }
         // 走**既有**回滚通路：模态确认 / 跳过脏文档 / 写入指纹比对三道保护一律沿用，
@@ -829,13 +875,21 @@ export class WebviewPanelHost {
           const code = (err as { code?: number } | null)?.code;
           if (code === ERROR_CODES.Expired) {
             // 审批已过期：通知 Webview 将卡片标记为过期并置灰
-            this.post({ kind: 'event', method: 'approval.expired', params: { approvalId: msg.approvalId } });
+            this.post({
+              kind: 'event',
+              method: 'approval.expired',
+              params: { approvalId: msg.approvalId },
+            });
             void vscode.window.showWarningMessage('审批已过期，按拒绝处理');
           } else if (code === ERROR_CODES.NotFound) {
-            this.post({ kind: 'event', method: 'approval.expired', params: { approvalId: msg.approvalId } });
+            this.post({
+              kind: 'event',
+              method: 'approval.expired',
+              params: { approvalId: msg.approvalId },
+            });
           } else {
             void vscode.window.showErrorMessage(
-              `审批回传失败: ${err instanceof Error ? err.message : String(err)}`
+              `审批回传失败: ${err instanceof Error ? err.message : String(err)}`,
             );
           }
         } finally {
@@ -861,7 +915,7 @@ export class WebviewPanelHost {
             this.post({ kind: 'event', method: 'plan.expired', params: { planId: msg.planId } });
           } else {
             void vscode.window.showErrorMessage(
-              `计划回传失败: ${err instanceof Error ? err.message : String(err)}`
+              `计划回传失败: ${err instanceof Error ? err.message : String(err)}`,
             );
           }
         } finally {
@@ -891,7 +945,11 @@ export class WebviewPanelHost {
         this.post({
           kind: 'event',
           method: 'settings.loaded',
-          params: { config, hasApiKey, ...this.modelCatalogPayload(config.model, config.baseURL, hasApiKey) },
+          params: {
+            config,
+            hasApiKey,
+            ...this.modelCatalogPayload(config.model, config.baseURL, hasApiKey),
+          },
         });
         // 在线列表在后台刷新（面板先渲染，拿到新列表再推 settings.models）：
         // 用户打开设置面板，不该为了一个下拉等一次网络往返。
@@ -924,7 +982,7 @@ export class WebviewPanelHost {
         // 前端渲染诊断（单条事件抛错 / 收到未知事件）。只记日志：
         // 它的价值在于"把静默失败变成可查的线索"，不该反过来打扰用户。
         logger[msg.diag?.level === 'debug' ? 'debug' : 'warn'](
-          `[webview] ${msg.diag?.method ?? '(unknown)'}: ${msg.diag?.message ?? '未知事件'}`
+          `[webview] ${msg.diag?.method ?? '(unknown)'}: ${msg.diag?.message ?? '未知事件'}`,
         );
         return;
       case 'daemon.restart':
@@ -936,9 +994,17 @@ export class WebviewPanelHost {
           const result = (await this.daemon.client.request(METHODS.TrustList, {})) as {
             rules: unknown[];
           };
-          this.post({ kind: 'event', method: 'trust.loaded', params: { rules: result?.rules ?? [] } });
+          this.post({
+            kind: 'event',
+            method: 'trust.loaded',
+            params: { rules: result?.rules ?? [] },
+          });
         } catch (err) {
-          this.post({ kind: 'event', method: 'trust.loaded', params: { rules: [], error: String(err) } });
+          this.post({
+            kind: 'event',
+            method: 'trust.loaded',
+            params: { rules: [], error: String(err) },
+          });
         }
         return;
       }
@@ -985,8 +1051,14 @@ export class WebviewPanelHost {
    */
   private async postMemoryList(): Promise<void> {
     try {
-      const result = (await this.daemon.client.request(METHODS.MemoryList, {})) as { entries?: unknown[] };
-      this.post({ kind: 'event', method: 'memory.loaded', params: { entries: result?.entries ?? [] } });
+      const result = (await this.daemon.client.request(METHODS.MemoryList, {})) as {
+        entries?: unknown[];
+      };
+      this.post({
+        kind: 'event',
+        method: 'memory.loaded',
+        params: { entries: result?.entries ?? [] },
+      });
     } catch (err) {
       // daemon 不可用（受限模式 / 未连接）时给空列表并附原因：面板照常显示「暂无」，
       // 但排障时能从日志里看到是"取不到"而不是"真的没有"。
@@ -1032,13 +1104,17 @@ export class WebviewPanelHost {
    * 「受限模式」横幅就没有别的撤下时机（用户信任工作区后要能立刻恢复正常观感）。
    */
   notifyTrustChange(): void {
-    this.post({ kind: 'event', method: 'trust.info', params: resolveTrustGate(vscode.workspace.isTrusted) });
+    this.post({
+      kind: 'event',
+      method: 'trust.info',
+      params: resolveTrustGate(vscode.workspace.isTrusted),
+    });
   }
 
   private async doSend(
     prompt: string,
     planMode = false,
-    images?: ImageAttachmentInput[]
+    images?: ImageAttachmentInput[],
   ): Promise<void> {
     // 图片先过校验。越限时**拒绝整条消息**而不是"丢掉那张继续发"：这类消息里的图片
     // 往往就是提问本身（"看这个报错截图"），少发一张会让模型对着一张根本不存在的图作答，
@@ -1067,7 +1143,7 @@ export class WebviewPanelHost {
       void vscode.window.showErrorMessage(
         gate.blocked
           ? `${gate.statusLabel}：${gate.statusDetail}`
-          : 'daemon 未连接，请检查状态栏或运行 “dsh: 查看 Daemon 状态”'
+          : 'daemon 未连接，请检查状态栏或运行 “dsh: 查看 Daemon 状态”',
       );
       return;
     }
@@ -1078,7 +1154,9 @@ export class WebviewPanelHost {
       try {
         attachments = await captureContext();
       } catch (err) {
-        logger.warn(`上下文捕获失败，按无附件发送: ${err instanceof Error ? err.message : String(err)}`);
+        logger.warn(
+          `上下文捕获失败，按无附件发送: ${err instanceof Error ? err.message : String(err)}`,
+        );
       }
       // 面板粘的图片排在**最前**：它是用户主动给的、直接对应问题本身，
       // 而自动捕获的上下文只是背景。顺序也决定 daemon 侧 [图片 N] 标记的位置。
@@ -1086,17 +1164,26 @@ export class WebviewPanelHost {
       this.post({
         kind: 'event',
         method: 'user.message',
-        params: { text: prompt, attachments: summarizeAttachments(attachments), planMode: planMode || undefined },
+        params: {
+          text: prompt,
+          attachments: summarizeAttachments(attachments),
+          planMode: planMode || undefined,
+        },
       });
       const sessionId = this.daemon.getSessionId();
       if (sessionId) this.history.appendUser(sessionId, prompt);
       // P0-1：把"此刻的未保存缓冲区"推给 daemon，再发消息——否则 Agent 读到的磁盘内容
       // 可能落后于用户刚刚敲下的改动（去抖窗口内尚未同步）。
       await this.dirty?.syncNow();
-      await this.daemon.client.request(METHODS.SessionSend, { sessionId, prompt, attachments, planMode });
+      await this.daemon.client.request(METHODS.SessionSend, {
+        sessionId,
+        prompt,
+        attachments,
+        planMode,
+      });
     } catch (err) {
       void vscode.window.showErrorMessage(
-        `发送失败: ${err instanceof Error ? err.message : String(err)}`
+        `发送失败: ${err instanceof Error ? err.message : String(err)}`,
       );
       this.post({
         kind: 'event',
@@ -1149,7 +1236,9 @@ function summarizeAttachments(attachments: Attachment[]): { label: string; image
   for (const a of attachments) {
     switch (a.kind) {
       case 'file':
-        chips.push({ label: (a.name || '文件') + (a.contentOmitted ? '（大文件，按需读取）' : '') });
+        chips.push({
+          label: (a.name || '文件') + (a.contentOmitted ? '（大文件，按需读取）' : ''),
+        });
         break;
       case 'selection':
         chips.push({
@@ -1213,7 +1302,8 @@ function requireCryptoRandom(): string {
   // 轻量随机 nonce（CSP 用），无需引入 crypto 依赖
   let s = '';
   const bytes = new Uint8Array(16);
-  const crypto = (globalThis as { crypto?: { getRandomValues?(a: Uint8Array): Uint8Array } }).crypto;
+  const crypto = (globalThis as { crypto?: { getRandomValues?(a: Uint8Array): Uint8Array } })
+    .crypto;
   if (crypto?.getRandomValues) {
     crypto.getRandomValues(bytes);
   } else {

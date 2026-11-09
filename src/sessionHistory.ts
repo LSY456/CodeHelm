@@ -65,7 +65,7 @@ export class FileMemento implements MementoLike {
 
   private load(): Record<string, unknown> {
     if (this.cache !== null) return this.cache;
-    let obj: Record<string, unknown> = {};
+    let obj: Record<string, unknown>;
     try {
       const parsed = JSON.parse(fs.readFileSync(this.file, 'utf8'));
       obj = parsed && typeof parsed === 'object' ? parsed : {};
@@ -134,7 +134,7 @@ export class SessionHistoryStore {
   constructor(
     private readonly memento: MementoLike,
     private readonly now: () => number = Date.now,
-    private readonly opts: SessionHistoryOptions = {}
+    private readonly opts: SessionHistoryOptions = {},
   ) {
     this.load();
     // 读取时就裁一次：文件可能来自旧版本（那时上限更长）或被手工改过，

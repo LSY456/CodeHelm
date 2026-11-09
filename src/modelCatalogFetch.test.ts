@@ -42,7 +42,10 @@ describe('在线拉取模型列表', () => {
     const r = await fetchModelIds({
       candidates: ['https://api.deepseek.com/models'],
       apiKey: 'sk-test',
-      fetchImpl: fakeFetch({ 'https://api.deepseek.com/models': jsonResponse(200, LIST_OK) }, calls),
+      fetchImpl: fakeFetch(
+        { 'https://api.deepseek.com/models': jsonResponse(200, LIST_OK) },
+        calls,
+      ),
     });
 
     expect(r.ok).toBe(true);
@@ -58,7 +61,7 @@ describe('在线拉取模型列表', () => {
       candidates: ['http://127.0.0.1:11434/v1/models'],
       fetchImpl: fakeFetch(
         { 'http://127.0.0.1:11434/v1/models': jsonResponse(200, { data: ['llama3'] }) },
-        calls
+        calls,
       ),
     });
     expect(calls[0].headers.Authorization).toBeUndefined();
@@ -74,7 +77,7 @@ describe('在线拉取模型列表', () => {
           'https://api.deepseek.com/v1/models': jsonResponse(404, { error: 'not found' }),
           'https://api.deepseek.com/models': jsonResponse(200, LIST_OK),
         },
-        calls
+        calls,
       ),
     });
 
@@ -90,11 +93,17 @@ describe('在线拉取模型列表', () => {
       apiKey: 'sk-bad',
       fetchImpl: fakeFetch(
         { 'https://api.deepseek.com/v1/models': jsonResponse(401, { error: 'invalid key' }) },
-        calls
+        calls,
       ),
     });
 
-    expect(r).toEqual({ ok: false, ids: [], endpoint: 'https://api.deepseek.com/v1/models', failure: 'unauthorized', detail: 'HTTP 401' });
+    expect(r).toEqual({
+      ok: false,
+      ids: [],
+      endpoint: 'https://api.deepseek.com/v1/models',
+      failure: 'unauthorized',
+      detail: 'HTTP 401',
+    });
     expect(calls).toHaveLength(1);
   });
 
@@ -110,8 +119,11 @@ describe('在线拉取模型列表', () => {
     const r = await fetchModelIds({
       candidates: ['https://gw/v1/models', 'https://gw/models'],
       fetchImpl: fakeFetch(
-        { 'https://gw/v1/models': jsonResponse(404, {}), 'https://gw/models': jsonResponse(404, {}) },
-        []
+        {
+          'https://gw/v1/models': jsonResponse(404, {}),
+          'https://gw/models': jsonResponse(404, {}),
+        },
+        [],
       ),
     });
     expect(r.failure).toBe('not-found');
@@ -125,7 +137,11 @@ describe('在线拉取模型列表', () => {
         });
       });
 
-    const r = await fetchModelIds({ candidates: ['https://gw/models'], timeoutMs: 10, fetchImpl: hang });
+    const r = await fetchModelIds({
+      candidates: ['https://gw/models'],
+      timeoutMs: 10,
+      fetchImpl: hang,
+    });
     expect(r.failure).toBe('timeout');
     expect(MODEL_FETCH_TIMEOUT_MS).toBeGreaterThan(0);
   });
@@ -150,7 +166,12 @@ describe('在线拉取模型列表', () => {
       candidates: ['https://gw/models'],
       fetchImpl: fakeFetch({ 'https://gw/models': jsonResponse(200, { hello: 'world' }) }, []),
     });
-    expect(r).toEqual({ ok: false, ids: [], endpoint: 'https://gw/models', failure: 'bad-payload' });
+    expect(r).toEqual({
+      ok: false,
+      ids: [],
+      endpoint: 'https://gw/models',
+      failure: 'bad-payload',
+    });
 
     const broken: ModelListResponse = {
       ok: true,

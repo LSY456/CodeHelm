@@ -159,17 +159,19 @@ export interface SandboxDetection {
  */
 export function detectSandbox(
   workspaceRoot: string,
-  opts: { hasBwrap?: () => boolean; platform?: NodeJS.Platform } = {}
+  opts: { hasBwrap?: () => boolean; platform?: NodeJS.Platform } = {},
 ): SandboxDetection {
   const platform = opts.platform ?? process.platform;
   if (platform !== 'linux') {
     return {
       sandbox: new ProcessSandbox({ workspaceRoot }),
-      warnings: ['当前平台无可用的 OS 级沙箱后端，命令执行已降级为应用层加固（cwd 约束 + 环境最小化 + 进程树终止）'],
+      warnings: [
+        '当前平台无可用的 OS 级沙箱后端，命令执行已降级为应用层加固（cwd 约束 + 环境最小化 + 进程树终止）',
+      ],
     };
   }
 
-  let has = false;
+  let has: boolean;
   try {
     has = opts.hasBwrap ? opts.hasBwrap() : detectBwrapViaCls();
   } catch {
@@ -184,12 +186,15 @@ export function detectSandbox(
   }
   return {
     sandbox: new ProcessSandbox({ workspaceRoot }),
-    warnings: ['未检测到 bubblewrap（bwrap），命令执行已降级为应用层加固（cwd 约束 + 环境最小化 + 进程树终止）'],
+    warnings: [
+      '未检测到 bubblewrap（bwrap），命令执行已降级为应用层加固（cwd 约束 + 环境最小化 + 进程树终止）',
+    ],
   };
 }
 
 function detectBwrapViaCls(): boolean {
   // 延迟 require，避免测试环境无 child_process 场景被加载
+  // eslint-disable-next-line @typescript-eslint/no-require-imports -- 见上：必须延迟到调用时
   const cp = require('child_process') as typeof import('child_process');
   const r = cp.spawnSync('bwrap', ['--version'], { stdio: 'pipe', windowsHide: true });
   return (r.status ?? 1) === 0;

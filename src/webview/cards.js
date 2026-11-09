@@ -130,7 +130,11 @@ export function createCards(ctx) {
         entry.badge.className = 'badge ok';
         // 记忆的结论是「已记住」，不是「已接受」—— 后者在这个语境里等于没说清发生了什么
         const isMemory = entry.data && entry.data.tool === 'remember';
-        entry.badge.textContent = isMemory ? '已记住' : outcome === 'trusted' ? '已接受并记住' : '已接受';
+        entry.badge.textContent = isMemory
+          ? '已记住'
+          : outcome === 'trusted'
+            ? '已接受并记住'
+            : '已接受';
       }
     }
     // 结论已经落到标题行的徽标上，正文（命令 + 按钮）随之折叠
@@ -162,7 +166,11 @@ export function createCards(ctx) {
     const card = el('div', 'card approval risk-' + (isMemory ? 'low' : p.risk || 'medium'));
     const title = el('div', 'card-title');
     title.appendChild(el('b', '', isMemory ? '🧠 建议记住' : '⚠ 工具审批'));
-    const badge = el('span', isMemory ? 'badge' : 'badge warn', isMemory ? '偏好' : p.risk || 'medium');
+    const badge = el(
+      'span',
+      isMemory ? 'badge' : 'badge warn',
+      isMemory ? '偏好' : p.risk || 'medium',
+    );
     title.appendChild(badge);
     title.appendChild(el('code', 'card-sub', p.tool));
     card.appendChild(title);
@@ -174,7 +182,7 @@ export function createCards(ctx) {
     body.appendChild(
       isMemory
         ? el('pre', 'code-block', String((p.input && p.input.text) || ''))
-        : el('pre', 'code-block', JSON.stringify(p.input ?? {}, null, 2))
+        : el('pre', 'code-block', JSON.stringify(p.input ?? {}, null, 2)),
     );
 
     const countdown = el('div', 'countdown', '');
@@ -405,7 +413,11 @@ export function createCards(ctx) {
       collapseEntry(entry);
     }
     const kind =
-      action === 'accept' ? 'patch.accept' : action === 'reject' ? 'patch.reject' : 'patch.applyEdited';
+      action === 'accept'
+        ? 'patch.accept'
+        : action === 'reject'
+          ? 'patch.reject'
+          : 'patch.applyEdited';
     vscode.postMessage({ kind, patchId });
     updatePendingBar();
   }
@@ -430,7 +442,9 @@ export function createCards(ctx) {
     btnDiff.type = btnReject.type = btnAccept.type = btnEdit.type = 'button';
     // 只读审查入口：决策后仍然有用（回看改了哪儿），故豁免于"决策后收按钮"
     btnDiff.dataset.keep = '1';
-    btnDiff.addEventListener('click', () => vscode.postMessage({ kind: 'patch.openDiff', patchId: p.patchId }));
+    btnDiff.addEventListener('click', () =>
+      vscode.postMessage({ kind: 'patch.openDiff', patchId: p.patchId }),
+    );
     btnReject.addEventListener('click', () => decidePatch(p.patchId, 'reject'));
     btnAccept.addEventListener('click', () => decidePatch(p.patchId, 'accept'));
     // P2 编辑后应用：第一次点击打开 Diff（可编辑）并切换文案，第二次点击回传编辑后内容
@@ -611,28 +625,33 @@ export function createCards(ctx) {
       if (more) pendingLabel.appendChild(el('small', '', more));
       pendingActions.append(
         mkButton('不同意', 'danger', () => decidePlan(id, false)),
-        mkButton('批准并执行', 'primary', () => decidePlan(id, true))
+        mkButton('批准并执行', 'primary', () => decidePlan(id, true)),
       );
     } else if (openA.length) {
       const entry = openA[0];
       const d = entry.data;
       const isMemory = d.tool === 'remember';
-      pendingLabel.appendChild(el('b', '', isMemory ? '等待你确认要记住的内容' : '等待你批准工具：' + d.tool));
+      pendingLabel.appendChild(
+        el('b', '', isMemory ? '等待你确认要记住的内容' : '等待你批准工具：' + d.tool),
+      );
       // 待办条只放得下一行：记忆直接把那句话摊出来，用户不必展开卡片才知道要记什么
-      if (isMemory) pendingLabel.appendChild(el('small', '', String((d.input && d.input.text) || '')));
+      if (isMemory)
+        pendingLabel.appendChild(el('small', '', String((d.input && d.input.text) || '')));
       else if (d.reason) pendingLabel.appendChild(el('small', '', d.reason));
       if (more) pendingLabel.appendChild(el('small', '', more));
       const id = d.approvalId;
       if (isMemory) {
         pendingActions.append(
           mkButton('不记住', 'danger', () => decideApproval(id, false, false)),
-          mkButton('记住', 'primary', () => decideApproval(id, true, false))
+          mkButton('记住', 'primary', () => decideApproval(id, true, false)),
         );
       } else {
         pendingActions.append(
           mkButton('拒绝', 'danger', () => decideApproval(id, false, false)),
           mkButton('接受', 'ok-btn', () => decideApproval(id, true, false)),
-          mkButton(trustButtonLabel(d.trustKind, true), 'ok-btn', () => decideApproval(id, true, true))
+          mkButton(trustButtonLabel(d.trustKind, true), 'ok-btn', () =>
+            decideApproval(id, true, true),
+          ),
         );
       }
     } else {
@@ -643,9 +662,11 @@ export function createCards(ctx) {
       if (more) pendingLabel.appendChild(el('small', '', more));
       const id = d.patchId;
       pendingActions.append(
-        mkButton('打开 Diff', '', () => vscode.postMessage({ kind: 'patch.openDiff', patchId: id })),
+        mkButton('打开 Diff', '', () =>
+          vscode.postMessage({ kind: 'patch.openDiff', patchId: id }),
+        ),
         mkButton('拒绝', 'danger', () => decidePatch(id, 'reject')),
-        mkButton('应用', 'primary', () => decidePatch(id, 'accept'))
+        mkButton('应用', 'primary', () => decidePatch(id, 'accept')),
       );
     }
 

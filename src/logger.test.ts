@@ -15,7 +15,16 @@ const h = vi.hoisted(() => {
   const lines: string[] = [];
   let showArgs: unknown[] = [];
   const config: Record<string, string> = { 'log.level': 'info' };
-  return { lines, config, get showArgs() { return showArgs; }, setShowArgs(a: unknown[]) { showArgs = a; } };
+  return {
+    lines,
+    config,
+    get showArgs() {
+      return showArgs;
+    },
+    setShowArgs(a: unknown[]) {
+      showArgs = a;
+    },
+  };
 });
 
 vi.mock('vscode', () => ({
@@ -80,11 +89,11 @@ describe('logger：级别与格式', () => {
     logger.warn('三');
     logger.error('四');
     expect(h.lines).toHaveLength(3);
-    expect(h.lines.map((l) => l.includes('] [INFO] ') || l.includes('] [WARN] ') || l.includes('] [ERROR] '))).toEqual([
-      true,
-      true,
-      true,
-    ]);
+    expect(
+      h.lines.map(
+        (l) => l.includes('] [INFO] ') || l.includes('] [WARN] ') || l.includes('] [ERROR] '),
+      ),
+    ).toEqual([true, true, true]);
   });
 
   it('配置里写着 debug 时，init 后立刻可见 debug', async () => {

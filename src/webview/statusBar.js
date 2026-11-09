@@ -116,7 +116,9 @@ export function createStatusBar(ctx) {
 
     // mock 专属入口（关键字"咒语"演示）不混在真实模型的主路径里。
     // querySelectorAll 的静态类型只到 Element，hidden 是 HTMLElement 上的属性，故收窄一次。
-    const demoNodes = /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll('[data-demo-only]'));
+    const demoNodes = /** @type {NodeListOf<HTMLElement>} */ (
+      document.querySelectorAll('[data-demo-only]')
+    );
     for (const node of demoNodes) {
       node.hidden = !isMock;
     }
@@ -188,7 +190,9 @@ export function createStatusBar(ctx) {
     btnSend.disabled = r;
     btnCancel.hidden = !r;
     btnSend.textContent = r ? '处理中…' : '发送';
-    composerHint.textContent = r ? 'Esc 停止当前回答' : 'Enter 发送 · Shift+Enter 换行 · 可粘贴截图';
+    composerHint.textContent = r
+      ? 'Esc 停止当前回答'
+      : 'Enter 发送 · Shift+Enter 换行 · 可粘贴截图';
   }
 
   // -------------------------------------------------------------------------

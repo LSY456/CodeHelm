@@ -8,13 +8,7 @@
  * 排障信息（原始枚举、`detail` 原文）不进状态栏正文，留在 tooltip 与 OutputChannel。
  */
 export type DaemonState =
-  | 'stopped'
-  | 'starting'
-  | 'connecting'
-  | 'connected'
-  | 'error'
-  | 'disabled'
-  | 'restricted';
+  'stopped' | 'starting' | 'connecting' | 'connected' | 'error' | 'disabled' | 'restricted';
 
 export const DAEMON_STATE_LABEL: Record<DaemonState, string> = {
   connected: '已连接',

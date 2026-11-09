@@ -32,7 +32,10 @@ export class DshClient {
 
   private ws: WebSocket | null = null;
   private nextId = 1;
-  private pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }>();
+  private pending = new Map<
+    number,
+    { resolve: (v: unknown) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }
+  >();
 
   private eventListeners = new Set<Listener<JsonRpcNotification>>();
   private openListeners = new Set<Listener<void>>();
@@ -168,7 +171,12 @@ export class DshClient {
    * 心跳（P1.2）：周期性 ping，连续失败超过阈值判定链路死亡，
    * 由调用方决定是否关闭并重连（通过 onDead 回调）。
    */
-  startHeartbeat(opts: { intervalMs?: number; timeoutMs?: number; maxMisses?: number; onDead: () => void }): void {
+  startHeartbeat(opts: {
+    intervalMs?: number;
+    timeoutMs?: number;
+    maxMisses?: number;
+    onDead: () => void;
+  }): void {
     this.stopHeartbeat();
     const intervalMs = opts.intervalMs ?? 15_000;
     const timeoutMs = opts.timeoutMs ?? 3000;

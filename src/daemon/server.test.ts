@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { createConnectionRuntime, resolveAgentDecision, resolveAgentMode, RuntimeConfig, withChangedFiles } from './server';
+import {
+  createConnectionRuntime,
+  resolveAgentDecision,
+  resolveAgentMode,
+  RuntimeConfig,
+  withChangedFiles,
+} from './server';
 import { DEFAULT_APPROVAL_TTL_MS } from './sessionManager';
 
 /**

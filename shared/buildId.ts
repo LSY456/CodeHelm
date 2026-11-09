@@ -46,7 +46,10 @@ export function readBuildId(startDir?: string): string {
  * - 任一侧指纹缺失/开发态（'dev'）=> 不视为陈旧（避免误杀开发环境进程）
  * - 两侧都有且不等 => 陈旧
  */
-export function isStaleDaemon(currentBuildId: string, reportedBuildId: string | undefined): boolean {
+export function isStaleDaemon(
+  currentBuildId: string,
+  reportedBuildId: string | undefined,
+): boolean {
   if (!reportedBuildId) return false;
   if (!currentBuildId || currentBuildId === DEV_BUILD_ID) return false;
   if (reportedBuildId === DEV_BUILD_ID) return false;

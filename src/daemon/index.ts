@@ -109,10 +109,15 @@ async function main(): Promise<void> {
     port: args.port,
     onPort: (port) => {
       console.log(`DSH_DAEMON_PORT=${port}`);
-      console.log(`[dsh-daemon] listening on ws://127.0.0.1:${port} (workspace: ${args.workspace}, preset: ${args.preset})`);
+      console.log(
+        `[dsh-daemon] listening on ws://127.0.0.1:${port} (workspace: ${args.workspace}, preset: ${args.preset})`,
+      );
       if (args.portFile) {
         fs.mkdirSync(path.dirname(args.portFile), { recursive: true });
-        fs.writeFileSync(args.portFile, JSON.stringify({ port, pid: process.pid, workspace: args.workspace }, null, 2));
+        fs.writeFileSync(
+          args.portFile,
+          JSON.stringify({ port, pid: process.pid, workspace: args.workspace }, null, 2),
+        );
       }
     },
   });

@@ -16,4 +16,6 @@ declare const __DSH_PKG_VERSION__: string | undefined;
 export const FALLBACK_VERSION = '0.0.0-dev';
 
 export const VSD_DSH_VERSION: string =
-  typeof __DSH_PKG_VERSION__ === 'string' && __DSH_PKG_VERSION__ ? __DSH_PKG_VERSION__ : FALLBACK_VERSION;
+  typeof __DSH_PKG_VERSION__ === 'string' && __DSH_PKG_VERSION__
+    ? __DSH_PKG_VERSION__
+    : FALLBACK_VERSION;

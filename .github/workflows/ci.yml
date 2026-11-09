@@ -104,6 +104,14 @@ jobs:
       - name: Workflow guard（pin SHA / permissions / 触发方式）
         run: npm run check:workflows
 
+      # ESLint：抓 tsc 看不见的语义陷阱（无意义赋值、未使用的导入、可疑的相等比较）
+      - name: Lint
+        run: npm run lint
+
+      # 格式门禁：只检查不写入。排版一旦放松，后续每个 PR 的 diff 都会掺进无关的空白改动
+      - name: Format check（Prettier）
+        run: npm run format:check
+
       - name: Type check
         run: npm run typecheck
 

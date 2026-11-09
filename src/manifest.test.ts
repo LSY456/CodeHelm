@@ -29,7 +29,13 @@ const pkg = JSON.parse(readFileSync(path.join(process.cwd(), 'package.json'), 'u
     configuration: {
       properties: Record<
         string,
-        { scope?: string; default?: unknown; minimum?: number; description?: string; deprecationMessage?: string }
+        {
+          scope?: string;
+          default?: unknown;
+          minimum?: number;
+          description?: string;
+          deprecationMessage?: string;
+        }
       >;
     };
     commands: { command: string; title: string; enablement?: string }[];

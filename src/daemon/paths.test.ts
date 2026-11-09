@@ -128,7 +128,9 @@ describe('assertPathInside canonical 护栏（防符号链接/联结逃逸）', 
     // "先把目录列出来"上，最后没有轮次留给结论，会话以 completed 静默收场。
     expect(assertPathInside(root, '.')).toBe(fs.realpathSync(root));
     expect(assertPathInside(root, './')).toBe(fs.realpathSync(root));
-    expect(assertPathInside(root, 'inside.txt')).toBe(fs.realpathSync(path.join(root, 'inside.txt')));
+    expect(assertPathInside(root, 'inside.txt')).toBe(
+      fs.realpathSync(path.join(root, 'inside.txt')),
+    );
     expect(assertPathInside(root, 'src')).toBe(path.join(fs.realpathSync(root), 'src'));
   });
 

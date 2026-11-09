@@ -79,7 +79,7 @@ describe('FakeChatModel', () => {
   it('按 responder 流式输出；含 toolcall 时生成 fenced 块', async () => {
     const model = new FakeChatModel(
       () => ({ reasoning: 'R1', toolcall: { tool: 'read_file', input: { path: '/a' } } }),
-      2
+      2,
     );
     const chunks: string[] = [];
     const res = await model.chat([], { onChunk: (c) => chunks.push(`${c.type}:${c.text}`) });
@@ -93,28 +93,39 @@ describe('FakeChatModel', () => {
 
 describe('AnthropicModel', () => {
   it('解析 Anthropic SSE：thinking_delta 归 reasoning、text_delta 归 content，并携带正确头与端点', async () => {
-    const calls: Array<{ url: string; headers: Record<string, string>; body: Record<string, unknown> }> = [];
-    vi.stubGlobal('fetch', async (url: string, init: { headers: Record<string, string>; body: string }) => {
-      calls.push({ url, headers: init.headers, body: JSON.parse(init.body) });
-      return {
-        ok: true,
-        body: sseChunks([
-          'event: message_start',
-          'data: {"type":"message_start","message":{"id":"m1","content":[]}}',
-          'event: content_block_delta',
-          'data: {"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"推理"}}',
-          'event: content_block_delta',
-          'data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"你好"}}',
-          'event: content_block_delta',
-          'data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"世界"}}',
-          'event: message_stop',
-          'data: {"type":"message_stop"}',
-        ]),
-        text: async () => '',
-      };
-    });
+    const calls: Array<{
+      url: string;
+      headers: Record<string, string>;
+      body: Record<string, unknown>;
+    }> = [];
+    vi.stubGlobal(
+      'fetch',
+      async (url: string, init: { headers: Record<string, string>; body: string }) => {
+        calls.push({ url, headers: init.headers, body: JSON.parse(init.body) });
+        return {
+          ok: true,
+          body: sseChunks([
+            'event: message_start',
+            'data: {"type":"message_start","message":{"id":"m1","content":[]}}',
+            'event: content_block_delta',
+            'data: {"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"推理"}}',
+            'event: content_block_delta',
+            'data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"你好"}}',
+            'event: content_block_delta',
+            'data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"世界"}}',
+            'event: message_stop',
+            'data: {"type":"message_stop"}',
+          ]),
+          text: async () => '',
+        };
+      },
+    );
 
-    const model = new AnthropicModel({ baseURL: 'https://a.example', apiKey: 'ak', model: 'claude-x' });
+    const model = new AnthropicModel({
+      baseURL: 'https://a.example',
+      apiKey: 'ak',
+      model: 'claude-x',
+    });
     const chunks: string[] = [];
     const res = await model.chat([{ role: 'user', content: 'hi' }], {
       onChunk: (c) => chunks.push(`${c.type}:${c.text}`),
@@ -205,10 +216,12 @@ describe('provider 与 baseURL 解耦（P1-3）', () => {
   };
 
   it('anthropic + 出厂缺省 base（DeepSeek）→ 换成 Anthropic 官方端点', () => {
-    expect(resolveProviderBaseURL('anthropic', 'https://api.deepseek.com/v1')).toBe('https://api.anthropic.com');
+    expect(resolveProviderBaseURL('anthropic', 'https://api.deepseek.com/v1')).toBe(
+      'https://api.anthropic.com',
+    );
     // 尾部斜杠、前后空白都不该影响判定
     expect(resolveProviderBaseURL('anthropic', '  https://api.deepseek.com/v1/  ')).toBe(
-      'https://api.anthropic.com'
+      'https://api.anthropic.com',
     );
   });
 
@@ -221,13 +234,17 @@ describe('provider 与 baseURL 解耦（P1-3）', () => {
   it('用户显式填了别的地址 → 一律照用（含 DeepSeek 的 anthropic 兼容入口）', () => {
     // 判据是"等不等于出厂缺省值"，不是"域名像不像" —— 否则这条会被误替换
     expect(resolveProviderBaseURL('anthropic', 'https://api.deepseek.com/anthropic')).toBe(
-      'https://api.deepseek.com/anthropic'
+      'https://api.deepseek.com/anthropic',
     );
-    expect(resolveProviderBaseURL('anthropic', 'https://my.gateway.local/v1')).toBe('https://my.gateway.local/v1');
+    expect(resolveProviderBaseURL('anthropic', 'https://my.gateway.local/v1')).toBe(
+      'https://my.gateway.local/v1',
+    );
   });
 
   it('openai / auto 不动 base（未填时交回模型层回落 DeepSeek）', () => {
-    expect(resolveProviderBaseURL('openai', 'https://api.deepseek.com/v1')).toBe('https://api.deepseek.com/v1');
+    expect(resolveProviderBaseURL('openai', 'https://api.deepseek.com/v1')).toBe(
+      'https://api.deepseek.com/v1',
+    );
     expect(resolveProviderBaseURL('auto', 'https://x/v1')).toBe('https://x/v1');
     expect(resolveProviderBaseURL('auto', '')).toBeUndefined();
     expect(resolveProviderBaseURL(undefined, undefined)).toBeUndefined();
@@ -265,10 +282,23 @@ describe('原生 function calling：OpenAI tool_calls', () => {
     });
     const model = new OpenAICompatibleModel({ apiKey: 'k' });
     await model.chat([{ role: 'user', content: 'hi' }], {
-      tools: [{ name: 'read_file', description: '读取文件', parameters: { type: 'object', properties: {} } }],
+      tools: [
+        {
+          name: 'read_file',
+          description: '读取文件',
+          parameters: { type: 'object', properties: {} },
+        },
+      ],
     });
     expect(body.tools).toEqual([
-      { type: 'function', function: { name: 'read_file', description: '读取文件', parameters: { type: 'object', properties: {} } } },
+      {
+        type: 'function',
+        function: {
+          name: 'read_file',
+          description: '读取文件',
+          parameters: { type: 'object', properties: {} },
+        },
+      },
     ]);
     expect(body.tool_choice).toBe('auto');
   });
@@ -317,7 +347,11 @@ describe('原生 function calling：OpenAI tool_calls', () => {
     const model = new OpenAICompatibleModel({ apiKey: 'k' });
     await model.chat([
       { role: 'user', content: 'hi' },
-      { role: 'assistant', content: '', toolCalls: [{ tool: 'read_file', input: { path: '/a' }, id: 'call_1' }] },
+      {
+        role: 'assistant',
+        content: '',
+        toolCalls: [{ tool: 'read_file', input: { path: '/a' }, id: 'call_1' }],
+      },
       { role: 'tool', content: 'tool=read_file\nTODO', toolCallId: 'call_1' },
     ]);
     expect(body.messages).toEqual([
@@ -325,7 +359,13 @@ describe('原生 function calling：OpenAI tool_calls', () => {
       {
         role: 'assistant',
         content: null,
-        tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'read_file', arguments: '{"path":"/a"}' } }],
+        tool_calls: [
+          {
+            id: 'call_1',
+            type: 'function',
+            function: { name: 'read_file', arguments: '{"path":"/a"}' },
+          },
+        ],
       },
       { role: 'tool', tool_call_id: 'call_1', content: 'tool=read_file\nTODO' },
     ]);
@@ -341,10 +381,20 @@ describe('原生 function calling：Anthropic tool_use', () => {
     });
     const model = new AnthropicModel({ apiKey: 'ak' });
     await model.chat([{ role: 'user', content: 'hi' }], {
-      tools: [{ name: 'read_file', description: '读取文件', parameters: { type: 'object', properties: {} } }],
+      tools: [
+        {
+          name: 'read_file',
+          description: '读取文件',
+          parameters: { type: 'object', properties: {} },
+        },
+      ],
     });
     expect(body.tools).toEqual([
-      { name: 'read_file', description: '读取文件', input_schema: { type: 'object', properties: {} } },
+      {
+        name: 'read_file',
+        description: '读取文件',
+        input_schema: { type: 'object', properties: {} },
+      },
     ]);
   });
 
@@ -398,13 +448,23 @@ describe('原生 function calling：Anthropic tool_use', () => {
     const model = new AnthropicModel({ apiKey: 'ak' });
     await model.chat([
       { role: 'user', content: 'hi' },
-      { role: 'assistant', content: '', toolCalls: [{ tool: 'read_file', input: { path: '/a' }, id: 'toolu_1' }] },
+      {
+        role: 'assistant',
+        content: '',
+        toolCalls: [{ tool: 'read_file', input: { path: '/a' }, id: 'toolu_1' }],
+      },
       { role: 'tool', content: 'tool=read_file\nTODO', toolCallId: 'toolu_1' },
     ]);
     expect(body.messages).toEqual([
       { role: 'user', content: 'hi' },
-      { role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_1', name: 'read_file', input: { path: '/a' } }] },
-      { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_1', content: 'tool=read_file\nTODO' }] },
+      {
+        role: 'assistant',
+        content: [{ type: 'tool_use', id: 'toolu_1', name: 'read_file', input: { path: '/a' } }],
+      },
+      {
+        role: 'user',
+        content: [{ type: 'tool_result', tool_use_id: 'toolu_1', content: 'tool=read_file\nTODO' }],
+      },
     ]);
   });
 });
@@ -413,6 +473,8 @@ describe('模型请求空闲超时（P0-3）', () => {
   /** 构造一个"静默流"：永不产出任何增量，直到 signal abort 才结束。 */
   function silentUntilAbort(signal?: AbortSignal): AsyncIterable<Uint8Array> {
     return {
+      // 故意的：这是「永不产出增量」的静默流，没有 yield 正是它的语义
+      // eslint-disable-next-line require-yield -- 见上
       async *[Symbol.asyncIterator]() {
         if (!signal) {
           await new Promise(() => {}); // 无 signal：真永久挂起
@@ -434,7 +496,7 @@ describe('模型请求空闲超时（P0-3）', () => {
     });
     const model = new OpenAICompatibleModel({ apiKey: 'k' });
     await expect(
-      model.chat([{ role: 'user', content: 'x' }], { idleTimeoutMs: 40 })
+      model.chat([{ role: 'user', content: 'x' }], { idleTimeoutMs: 40 }),
     ).rejects.toThrow(/空闲超时/);
     expect(captured?.aborted).toBe(true);
   });
@@ -447,7 +509,7 @@ describe('模型请求空闲超时（P0-3）', () => {
     }));
     const model = new AnthropicModel({ apiKey: 'k' });
     await expect(
-      model.chat([{ role: 'user', content: 'x' }], { idleTimeoutMs: 40 })
+      model.chat([{ role: 'user', content: 'x' }], { idleTimeoutMs: 40 }),
     ).rejects.toThrow(/空闲超时/);
   });
 
@@ -495,7 +557,10 @@ describe('模型请求空闲超时（P0-3）', () => {
     }));
     const ctrl = new AbortController();
     const model = new OpenAICompatibleModel({ apiKey: 'k' });
-    const p = model.chat([{ role: 'user', content: 'x' }], { signal: ctrl.signal, idleTimeoutMs: 5000 });
+    const p = model.chat([{ role: 'user', content: 'x' }], {
+      signal: ctrl.signal,
+      idleTimeoutMs: 5000,
+    });
     setTimeout(() => ctrl.abort(), 20);
     await expect(p).rejects.toThrow(/已取消/);
   });
@@ -507,7 +572,7 @@ describe('describeHttpError：HTTP 失败要给出可执行的原因', () => {
     // 而上游 402 是账号没钱，与配置无关 —— 实测把用户带偏过。
     const msg = describeHttpError(
       402,
-      '{"error":{"message":"Insufficient Balance","type":"unknown_error","code":"invalid_request_error"}}'
+      '{"error":{"message":"Insufficient Balance","type":"unknown_error","code":"invalid_request_error"}}',
     ).message;
     expect(msg).toContain('HTTP 402');
     expect(msg).toContain('余额不足');
@@ -573,7 +638,11 @@ describe('采样参数可配（批次 2）', () => {
 
   it('Anthropic：max_tokens 必填故未配置时回落 4096；温度钳制到 0–1', async () => {
     const calls = capture();
-    const model = new AnthropicModel({ baseURL: 'https://a.example', apiKey: 'ak', model: 'claude-x' });
+    const model = new AnthropicModel({
+      baseURL: 'https://a.example',
+      apiKey: 'ak',
+      model: 'claude-x',
+    });
 
     await model.chat([{ role: 'user', content: 'x' }]);
     expect(calls[0].max_tokens).toBe(4096);
@@ -627,7 +696,7 @@ describe('多模态消息序列化（批次 6）', () => {
           { type: 'image', mimeType: 'image/png', dataBase64: PNG },
           { type: 'text', text: 'a' },
           { type: 'text', text: 'b' },
-        ])
+        ]),
       ).toBe('a\nb');
     });
 
@@ -681,7 +750,8 @@ describe('多模态消息序列化（批次 6）', () => {
   });
 
   describe('Anthropic', () => {
-    const anthropic = () => new AnthropicModel({ baseURL: 'https://a.example', apiKey: 'ak', model: 'claude-x' });
+    const anthropic = () =>
+      new AnthropicModel({ baseURL: 'https://a.example', apiKey: 'ak', model: 'claude-x' });
 
     it('图文混排 -> text 块 + base64 source 块（media_type 逐字传递）', async () => {
       const calls = capture();
