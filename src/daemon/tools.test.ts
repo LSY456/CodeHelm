@@ -63,7 +63,9 @@ describe('路径护栏', () => {
   it('allowedDirs 进一步收紧', () => {
     const allowed = path.join(root, 'sub');
     expect(() => resolveTarget(root, [allowed], path.join(root, 'a.txt'))).toThrow();
-    expect(resolveTarget(root, [allowed], path.join(root, 'sub'))).toBe(fs.realpathSync(path.join(root, 'sub')));
+    expect(resolveTarget(root, [allowed], path.join(root, 'sub'))).toBe(
+      fs.realpathSync(path.join(root, 'sub')),
+    );
   });
 });
 
@@ -132,7 +134,7 @@ describe('行号范围精读（sliceLines / readFileRange）', () => {
     const target = path.join(root, 'range.txt');
     fs.writeFileSync(target, lines.join('\n'), 'utf8');
     expect(readFileRange(root, [], target, { startLine: 2, endLine: 3 })).toEqual(
-      sliceLines(lines, { startLine: 2, endLine: 3 })
+      sliceLines(lines, { startLine: 2, endLine: 3 }),
     );
   });
 });
@@ -184,7 +186,11 @@ describe('grep / glob 只读搜索', () => {
   let base: string;
   beforeAll(() => {
     base = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-search-'));
-    fs.writeFileSync(path.join(base, 'src.ts'), 'function foo() {}\nexport const bar = foo;\nconst baz = 1;\n', 'utf8');
+    fs.writeFileSync(
+      path.join(base, 'src.ts'),
+      'function foo() {}\nexport const bar = foo;\nconst baz = 1;\n',
+      'utf8',
+    );
     fs.writeFileSync(path.join(base, 'lib.ts'), 'foo is used here\nother line\n', 'utf8');
     fs.writeFileSync(path.join(base, 'readme.md'), 'a foo doc\n', 'utf8');
     fs.mkdirSync(path.join(base, 'node_modules', 'dep'), { recursive: true });
@@ -217,7 +223,10 @@ describe('grep / glob 只读搜索', () => {
 
   it('grep：include 文件名过滤（*.ts）只搜匹配文件', () => {
     const res = grepFiles(base, [], 'foo', { include: '*.ts' });
-    expect([...new Set(res.matches.map((m) => path.basename(m.file)))].sort()).toEqual(['lib.ts', 'src.ts']);
+    expect([...new Set(res.matches.map((m) => path.basename(m.file)))].sort()).toEqual([
+      'lib.ts',
+      'src.ts',
+    ]);
   });
 
   it('grep：pattern 按正则解析（| 多选一），不再是字面量匹配', () => {
@@ -252,7 +261,9 @@ describe('grep / glob 只读搜索', () => {
   });
 
   it('grep：越界搜索目录抛 PathError；空 pattern 抛错', () => {
-    expect(() => grepFiles(base, [], 'foo', { dir: path.join(base, '..', 'x') })).toThrow(PathError);
+    expect(() => grepFiles(base, [], 'foo', { dir: path.join(base, '..', 'x') })).toThrow(
+      PathError,
+    );
     expect(() => grepFiles(base, [], '')).toThrow();
   });
 
@@ -456,7 +467,11 @@ describe('walkFiles 预算与去重（P1-2：别让一次搜索卡死事件循�
     fs.writeFileSync(path.join(cycle, 'a.txt'), 'x', 'utf8');
     try {
       // 指向自身的 junction：没有 visited 去重的话这里会无限递归
-      fs.symlinkSync(cycle, path.join(cycle, 'loop'), process.platform === 'win32' ? 'junction' : 'dir');
+      fs.symlinkSync(
+        cycle,
+        path.join(cycle, 'loop'),
+        process.platform === 'win32' ? 'junction' : 'dir',
+      );
     } catch {
       fs.rmSync(cycle, { recursive: true, force: true });
       return; // 环境不允许建链接（无权限）时跳过，不制造假失败

@@ -23,7 +23,10 @@ interface FakeDiag {
 const h = vi.hoisted(() => {
   const state = {
     /** 可被子用例改写的配置读数 */
-    config: { 'context.maxFileBytes': 200_000, 'context.gitStatus': true } as Record<string, unknown>,
+    config: { 'context.maxFileBytes': 200_000, 'context.gitStatus': true } as Record<
+      string,
+      unknown
+    >,
     folders: [{ uri: { fsPath: '/repo' } }] as Array<{ uri: { fsPath: string } }> | undefined,
     editor: null as unknown,
     fileDiags: [] as FakeDiag[],
@@ -67,7 +70,7 @@ vi.mock('child_process', () => ({
     file: string,
     args: string[],
     _opts: unknown,
-    cb: (err: Error | null, stdout?: string) => void
+    cb: (err: Error | null, stdout?: string) => void,
   ) => {
     h.execCalls.push({ file, args });
     // 回调异步触发：真实 execFile 不会同步回调，这里保持同形以免测试掩盖时序差
@@ -84,7 +87,10 @@ import { captureContext } from './contextCapture';
 import { Attachment } from '../shared/protocol';
 
 /** 造一个最小可用的编辑器假体：只实现 captureContext 真正读到的字段。 */
-function makeEditor(text: string, opts?: { selStart?: number; selEnd?: number; selectionText?: string }) {
+function makeEditor(
+  text: string,
+  opts?: { selStart?: number; selEnd?: number; selectionText?: string },
+) {
   const selStart = opts?.selStart ?? 0;
   const selEnd = opts?.selEnd ?? 0;
   return {
@@ -176,7 +182,13 @@ describe('contextCapture：诊断', () => {
     h.fileDiags = [diag(0), diag(1), diag(2), diag(3), noSource];
     const list = await captureContext();
     const d = list.find((a) => a.kind === 'diagnostics') as Attachment;
-    expect(d.diagnostics?.map((x) => x.severity)).toEqual(['error', 'warning', 'info', 'hint', 'error']);
+    expect(d.diagnostics?.map((x) => x.severity)).toEqual([
+      'error',
+      'warning',
+      'info',
+      'hint',
+      'error',
+    ]);
     expect(d.diagnostics?.[0].range).toEqual({ startLine: 1, startCol: 1, endLine: 1, endCol: 5 });
     expect(d.diagnostics?.[4].source).toBeUndefined();
   });
@@ -194,12 +206,21 @@ describe('contextCapture：诊断', () => {
 
   it('工作区摘要：每个有诊断的文件一条统计 + 至多 3 条错误明细', async () => {
     h.config['context.gitStatus'] = false;
-    h.wsDiags.set('file:///repo/b.ts', [diag(0, 'e1'), diag(0, 'e2'), diag(0, 'e3'), diag(0, 'e4'), diag(1)]);
+    h.wsDiags.set('file:///repo/b.ts', [
+      diag(0, 'e1'),
+      diag(0, 'e2'),
+      diag(0, 'e3'),
+      diag(0, 'e4'),
+      diag(1),
+    ]);
     const list = await captureContext();
     const d = list.find((a) => a.kind === 'diagnostics') as Attachment;
     // 1 条统计 + 前 3 条错误；第 4 条错误与那条警告不单独展开
     expect(d.diagnostics).toHaveLength(4);
-    expect(d.diagnostics?.[0]).toMatchObject({ source: 'workspace-summary', message: '5 条诊断（4 错误 / 1 警告）' });
+    expect(d.diagnostics?.[0]).toMatchObject({
+      source: 'workspace-summary',
+      message: '5 条诊断（4 错误 / 1 警告）',
+    });
     expect(d.diagnostics?.slice(1).map((x) => x.message)).toEqual(['e1', 'e2', 'e3']);
   });
 

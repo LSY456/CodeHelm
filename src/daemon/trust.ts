@@ -112,7 +112,7 @@ export class TrustStore {
       fs.writeFileSync(
         this.opts.file,
         JSON.stringify({ rules: [...this.rules.values()] }, null, 2),
-        { encoding: 'utf8', mode: 0o600 }
+        { encoding: 'utf8', mode: 0o600 },
       );
     } catch (e) {
       // 落盘失败不应阻断审批链（规则仅本次进程内生效）；违规命令仍走审批

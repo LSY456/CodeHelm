@@ -72,13 +72,13 @@ describe('renderWebviewHtml', () => {
 
   it('模板里有没被替换的占位符（新增忘同步 / 名字拼错）时抛错，而不是静默渲染出无样式的界面', () => {
     expect(() =>
-      renderWebviewHtml('<style nonce="__NONCE__">__CSS__</style><b>__CSSS__</b>', PARTS)
+      renderWebviewHtml('<style nonce="__NONCE__">__CSS__</style><b>__CSSS__</b>', PARTS),
     ).toThrow(/__CSSS__/);
   });
 
   it('注释里提到的占位符名字不算漏替换（注释不进运行时产物）', () => {
     expect(() =>
-      renderWebviewHtml('<!-- 说明：__CSS__ 由调用方注入 --><i>__NONCE__</i>', PARTS)
+      renderWebviewHtml('<!-- 说明：__CSS__ 由调用方注入 --><i>__NONCE__</i>', PARTS),
     ).not.toThrow();
   });
 });

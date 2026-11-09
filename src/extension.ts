@@ -52,12 +52,12 @@ export function activate(context: vscode.ExtensionContext): DshApi {
       delete: (k) => context.secrets.delete(k),
     },
     {
-      get: <T,>(k: string, d: T): T => vscode.workspace.getConfiguration('dsh').get<T>(k, d),
+      get: <T>(k: string, d: T): T => vscode.workspace.getConfiguration('dsh').get<T>(k, d),
       update: (k, v) =>
         Promise.resolve(
-          vscode.workspace.getConfiguration('dsh').update(k, v, vscode.ConfigurationTarget.Global)
+          vscode.workspace.getConfiguration('dsh').update(k, v, vscode.ConfigurationTarget.Global),
         ),
-    }
+    },
   );
 
   const daemon = new DaemonManager({
@@ -122,7 +122,7 @@ export function activate(context: vscode.ExtensionContext): DshApi {
         await panel.newSession();
       } catch (err) {
         void vscode.window.showErrorMessage(
-          `新建会话失败: ${err instanceof Error ? err.message : String(err)}`
+          `新建会话失败: ${err instanceof Error ? err.message : String(err)}`,
         );
       }
     }),
@@ -148,23 +148,27 @@ export function activate(context: vscode.ExtensionContext): DshApi {
         { location: vscode.ProgressLocation.Notification, title: 'dsh: 重启 daemon…' },
         async () => {
           await daemon.restart();
-        }
+        },
       );
       const s = daemon.getStatus();
       if (s.status === 'connected') {
         void vscode.window.showInformationMessage(`dsh daemon 已连接: ${s.detail}`);
       } else {
-        void vscode.window.showErrorMessage(`dsh daemon ${daemonStateLabel(s.status)}: ${s.detail}`);
+        void vscode.window.showErrorMessage(
+          `dsh daemon ${daemonStateLabel(s.status)}: ${s.detail}`,
+        );
       }
     }),
     vscode.commands.registerCommand('dsh.daemon.status', () => {
       const s = daemon.getStatus();
-      void vscode.window.showInformationMessage(`dsh daemon: ${daemonStateLabel(s.status)}\n${s.detail}`);
+      void vscode.window.showInformationMessage(
+        `dsh daemon: ${daemonStateLabel(s.status)}\n${s.detail}`,
+      );
     }),
     // 受限模式的唯一出口：状态栏 / 面板横幅 / 命令面板三处都走它。
     // package.json 里带 enablement: !isWorkspaceTrusted —— 已信任时不该出现在命令面板。
     vscode.commands.registerCommand('dsh.trustWorkspace', () => openTrustManagement()),
-    statusBar
+    statusBar,
   );
 
   // ---- 调试辅助：在输出面板打印当前捕获的上下文
@@ -177,7 +181,7 @@ export function activate(context: vscode.ExtensionContext): DshApi {
       debugOutput.show(true);
       const attachments = await captureContext();
       debugOutput.appendLine(JSON.stringify(attachments, null, 2));
-    })
+    }),
   );
 
   // ---- Diff 提供器
@@ -192,7 +196,7 @@ export function activate(context: vscode.ExtensionContext): DshApi {
       panel.notifyTrustChange();
       applyTrustAppearance();
       void daemon.start();
-    })
+    }),
   );
 
   // ---- 启动 daemon（探测 / 拉起 / 连接；未受信任时由 DaemonManager 拦为 restricted）

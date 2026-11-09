@@ -118,18 +118,22 @@ npm install
 # 2. 构建（扩展宿主 + daemon + webview 静态资源）
 npm run build          # 或 npm run watch 增量
 
-# 3. 验证协议闭环（不依赖 VSCode）
+# 3. 静态检查与格式（不依赖 VSCode）
+npm run lint                # ESLint：tsc 看不见的语义问题（无用赋值、未使用导入、可疑相等比较）
+npm run format:check        # Prettier 只查不写；要改写文件用 `npm run format`
+
+# 4. 验证协议闭环（不依赖 VSCode）
 npm test                    # 单元测试（vitest；用例数不硬编码，以实际输出为准）
 npm run smoke               # 端到端冒烟：安全握手/补丁/审批/取消/并发/续跑/真实 Agent 流水线
 npm run smoke:protocol      # 协议「第二实现」：用 Python 参考 daemon 跑通同一份协议
                             #（缺 Python 3 时优雅跳过；`npm run smoke:protocol -- --require` 则判失败）
 
-# 4. 配置真实模型（可选）：打开面板 → 设置，只需填 API Key（SecretStorage 安全存储）；
+# 5. 配置真实模型（可选）：打开面板 → 设置，只需填 API Key（SecretStorage 安全存储）；
 #    模型名从下拉里选（列表自动跟随 DeepSeek 官方更新，无需手写）；
 #    或直接配置 dsh.model.model / dsh.model.baseURL（旧 dsh.apiKey 明文配置会自动回迁到
 #    SecretStorage 并清除，不再落盘 settings.json）
 
-# 5. 在 VSCode 中按 F5 启动 Extension Development Host
+# 6. 在 VSCode 中按 F5 启动 Extension Development Host
 ```
 
 启动后：
@@ -202,6 +206,8 @@ vscode-dsh/
 ├── esbuild.js              # 构建：extension + daemon + media
 ├── tsconfig.json           # 类型检查：src/**/*.ts + shared/**/*.ts
 ├── tsconfig.web.json       # 类型检查：webview 与 scripts 的纯 JS（只查不产出）
+├── eslint.config.mjs       # ESLint（flat config）：语义规则；格式类规则整体交给 Prettier
+├── .prettierrc.json        # 排版基准（printWidth 100、单引号、endOfLine auto 以兼容 CRLF）
 ├── shared/protocol.ts      # ★ 协议契约（两端共享，真实 daemon 必须兼容）
 ├── shared/version.ts       # 单一版本来源（扩展宿主与 daemon 共用）
 ├── src/
@@ -240,7 +246,7 @@ vscode-dsh/
 │   ├── smokeReal.js        # 真实 endpoint 连通冒烟（可选，需 apiKey，不参与 CI）
 │   └── runIntegrationTests.js  # @vscode/test-electron 集成测试入口
 ├── *.test.ts               # vitest 单元测试（协议/路径/状态机/Agent/模型/工具/轨迹）
-├── .github/workflows/ci.yml # CI：typecheck（含 webview 侧）/build/unit/smoke/协议第二实现 + VSIX 构件
+├── .github/workflows/ci.yml # CI：lint/格式/typecheck（含 webview 侧）/build/unit/smoke/协议第二实现 + VSIX 构件
 ├── PROTOCOL.md             # 协议规范
 ├── CHANGELOG.md            # 变更日志
 ├── CONTRIBUTING.md         # 贡献指南

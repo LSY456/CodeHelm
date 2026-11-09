@@ -288,12 +288,14 @@ describe('applyPatchDecision × P2-6 快照记录', () => {
 
 describe('describePatchOutcome', () => {
   it('三条通路的文案各自可辨', () => {
-    expect(describePatchOutcome({ applied: true, appliedInEditor: false }, '/a.ts')).toBe('已写入 /a.ts');
+    expect(describePatchOutcome({ applied: true, appliedInEditor: false }, '/a.ts')).toBe(
+      '已写入 /a.ts',
+    );
     const editor = describePatchOutcome({ applied: false, appliedInEditor: true }, '/a.ts');
     expect(editor).toContain('编辑器缓冲区');
     expect(editor).toContain('未落盘');
-    expect(describePatchOutcome({ applied: false, appliedInEditor: false, error: 'boom' }, '/a.ts')).toBe(
-      '写入失败：boom'
-    );
+    expect(
+      describePatchOutcome({ applied: false, appliedInEditor: false, error: 'boom' }, '/a.ts'),
+    ).toBe('写入失败：boom');
   });
 });

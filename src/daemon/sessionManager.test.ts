@@ -423,7 +423,12 @@ describe('SessionManager.prune：空闲会话回收（P1-1 内存有界）', () 
 
 describe('Plan 挂起项（P2-7：计划与审批同构，但语义上独立）', () => {
   function makePlan(id: string) {
-    return { sessionId: 's1', planId: id, plan: '## 计划\n1. 改 a.ts', expiresAt: Date.now() + 60_000 };
+    return {
+      sessionId: 's1',
+      planId: id,
+      plan: '## 计划\n1. 改 a.ts',
+      expiresAt: Date.now() + 60_000,
+    };
   }
 
   it('登记后进入 pending_plan，批准后回到 running', async () => {

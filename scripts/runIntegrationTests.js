@@ -35,7 +35,13 @@ function detectLocalVSCode() {
 
 async function main() {
   const extensionDevelopmentPath = path.resolve(__dirname, '..');
-  const extensionTestsPath = path.resolve(extensionDevelopmentPath, 'out', 'test', 'integration', 'index.js');
+  const extensionTestsPath = path.resolve(
+    extensionDevelopmentPath,
+    'out',
+    'test',
+    'integration',
+    'index.js',
+  );
   if (!fs.existsSync(extensionTestsPath)) {
     throw new Error(`未找到集成测试入口: ${extensionTestsPath}（请先 npm run build）`);
   }
@@ -57,7 +63,7 @@ async function main() {
     console.log('[integration] 未检测到本机 VSCode，将下载 stable 版本');
   }
 
-  let exitCode = 1;
+  let exitCode;
   try {
     exitCode = await runTests(opts);
   } finally {

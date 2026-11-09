@@ -25,7 +25,12 @@ import {
 const OFFICIAL = {
   is_available: true,
   balance_infos: [
-    { currency: 'CNY', total_balance: '110.00', granted_balance: '10.00', topped_up_balance: '100.00' },
+    {
+      currency: 'CNY',
+      total_balance: '110.00',
+      granted_balance: '10.00',
+      topped_up_balance: '100.00',
+    },
   ],
 };
 
@@ -85,7 +90,9 @@ describe('端点推导', () => {
   });
 
   it('自定义网关不猜它的站点根', () => {
-    expect(balanceEndpointCandidates('https://gw.local')).toEqual(['https://gw.local/user/balance']);
+    expect(balanceEndpointCandidates('https://gw.local')).toEqual([
+      'https://gw.local/user/balance',
+    ]);
   });
 });
 
@@ -127,7 +134,13 @@ describe('是否见底', () => {
 });
 
 describe('展示文案', () => {
-  const cny = { currency: 'CNY', total: '110.00', granted: '10.00', toppedUp: '100.00', isAvailable: true };
+  const cny = {
+    currency: 'CNY',
+    total: '110.00',
+    granted: '10.00',
+    toppedUp: '100.00',
+    isAvailable: true,
+  };
 
   it('金额原样透出，不换算不四舍五入；币种按符号（未知币种写代码）', () => {
     expect(formatBalanceText(cny)).toBe('余额 ¥110.00');
@@ -156,7 +169,11 @@ describe('展示文案', () => {
   });
 
   it('载荷：可用 + 不足标记由同一个出口给出', () => {
-    expect(buildBalancePayload(cny)).toMatchObject({ available: true, text: '余额 ¥110.00', insufficient: false });
+    expect(buildBalancePayload(cny)).toMatchObject({
+      available: true,
+      text: '余额 ¥110.00',
+      insufficient: false,
+    });
     expect(buildBalancePayload({ ...cny, total: '0.00' })).toMatchObject({ insufficient: true });
   });
 });
@@ -219,7 +236,14 @@ describe('拉取余额', () => {
           reject(Object.assign(new Error('aborted'), { name: 'AbortError' }));
         });
       });
-    expect(await fetchBalance({ candidates: ['https://gw/balance'], apiKey: 'k', timeoutMs: 10, fetchImpl: hang })).toEqual({
+    expect(
+      await fetchBalance({
+        candidates: ['https://gw/balance'],
+        apiKey: 'k',
+        timeoutMs: 10,
+        fetchImpl: hang,
+      }),
+    ).toEqual({
       ok: false,
       detail: '请求超时',
     });
@@ -227,7 +251,9 @@ describe('拉取余额', () => {
     const boom: BalanceFetchLike = async () => {
       throw new Error('ENOTFOUND');
     };
-    expect(await fetchBalance({ candidates: ['https://gw/balance'], apiKey: 'k', fetchImpl: boom })).toEqual({
+    expect(
+      await fetchBalance({ candidates: ['https://gw/balance'], apiKey: 'k', fetchImpl: boom }),
+    ).toEqual({
       ok: false,
       detail: '网络不可达',
     });
@@ -239,7 +265,13 @@ describe('拉取余额', () => {
         throw new Error('bad json');
       },
     };
-    expect(await fetchBalance({ candidates: ['https://gw/balance'], apiKey: 'k', fetchImpl: async () => brokenJson })).toEqual({
+    expect(
+      await fetchBalance({
+        candidates: ['https://gw/balance'],
+        apiKey: 'k',
+        fetchImpl: async () => brokenJson,
+      }),
+    ).toEqual({
       ok: false,
       detail: '返回内容无法解析',
     });
@@ -249,7 +281,7 @@ describe('拉取余额', () => {
         candidates: ['https://gw/balance'],
         apiKey: 'k',
         fetchImpl: async () => jsonResponse(200, { hello: 'world' }),
-      })
+      }),
     ).toEqual({ ok: false, detail: '返回内容不含余额字段' });
   });
 });

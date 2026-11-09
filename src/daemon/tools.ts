@@ -62,7 +62,7 @@ export function readTextFile(
   root: string,
   allowedDirs: string[],
   filePath: string,
-  maxBytes = 200 * 1024
+  maxBytes = 200 * 1024,
 ): ReadTextResult {
   const resolved = resolveTarget(root, allowedDirs, filePath);
   const raw = fs.readFileSync(resolved, 'utf8');
@@ -99,7 +99,7 @@ function clampLine(n: number, totalLines: number): number {
  */
 export function sliceLines(
   lines: string[],
-  opts: { startLine?: number; endLine?: number; maxLines?: number } = {}
+  opts: { startLine?: number; endLine?: number; maxLines?: number } = {},
 ): FileRangeResult {
   const totalLines = lines.length;
   const max = opts.maxLines ?? DEFAULT_RANGE_LINES;
@@ -126,7 +126,7 @@ export function readFileRange(
   root: string,
   allowedDirs: string[],
   filePath: string,
-  opts: { startLine?: number; endLine?: number; maxLines?: number } = {}
+  opts: { startLine?: number; endLine?: number; maxLines?: number } = {},
 ): FileRangeResult {
   const resolved = resolveTarget(root, allowedDirs, filePath);
   const lines = readLines(resolved, MAX_RANGE_FILE_BYTES);
@@ -245,7 +245,12 @@ export interface WalkState {
 }
 
 export function createWalkState(limits: WalkLimits = DEFAULT_WALK_LIMITS): WalkState {
-  return { visited: new Set(), entries: 0, exhausted: false, deadline: Date.now() + limits.timeBudgetMs };
+  return {
+    visited: new Set(),
+    entries: 0,
+    exhausted: false,
+    deadline: Date.now() + limits.timeBudgetMs,
+  };
 }
 
 /**
@@ -260,10 +265,14 @@ export function* walkFiles(
   rootCanon: string,
   limits: WalkLimits = DEFAULT_WALK_LIMITS,
   state: WalkState = createWalkState(limits),
-  depth = 0
+  depth = 0,
 ): Generator<string> {
   if (state.exhausted) return;
-  if (depth > limits.maxDepth || state.entries >= limits.maxEntries || Date.now() > state.deadline) {
+  if (
+    depth > limits.maxDepth ||
+    state.entries >= limits.maxEntries ||
+    Date.now() > state.deadline
+  ) {
     state.exhausted = true;
     return;
   }
@@ -328,7 +337,7 @@ export function grepFiles(
   root: string,
   allowedDirs: string[],
   pattern: string,
-  opts: { dir?: string; include?: string; maxResults?: number } = {}
+  opts: { dir?: string; include?: string; maxResults?: number } = {},
 ): GrepResult {
   const needle = String(pattern ?? '');
   if (!needle) throw new Error('grep 需要非空 pattern');
@@ -368,7 +377,7 @@ export function globFiles(
   root: string,
   allowedDirs: string[],
   pattern: string,
-  opts: { dir?: string; maxResults?: number } = {}
+  opts: { dir?: string; maxResults?: number } = {},
 ): GlobResult {
   const pat = String(pattern ?? '');
   if (!pat) throw new Error('glob 需要非空 pattern');
@@ -392,7 +401,12 @@ export function globFiles(
   return { files, truncated, walkExhausted: walk.exhausted };
 }
 
-export function writeTextFile(root: string, allowedDirs: string[], filePath: string, content: string): void {
+export function writeTextFile(
+  root: string,
+  allowedDirs: string[],
+  filePath: string,
+  content: string,
+): void {
   const resolved = resolveTarget(root, allowedDirs, filePath);
   fs.mkdirSync(path.dirname(resolved), { recursive: true, mode: 0o755 });
   fs.writeFileSync(resolved, content, { encoding: 'utf8', mode: 0o644 });
@@ -414,7 +428,11 @@ export function deleteFile(root: string, allowedDirs: string[], filePath: string
 }
 
 /** 读取文件旧内容（用于补丁 diff；文件不存在时返回 undefined），仍受 canonical 路径护栏约束。 */
-export function tryReadFile(root: string, allowedDirs: string[], filePath: string): string | undefined {
+export function tryReadFile(
+  root: string,
+  allowedDirs: string[],
+  filePath: string,
+): string | undefined {
   const resolved = resolveTarget(root, allowedDirs, filePath);
   try {
     return fs.readFileSync(resolved, 'utf8');
@@ -440,7 +458,7 @@ export function checkPatchConflict(
   root: string,
   allowedDirs: string[],
   filePath: string,
-  expectedOldContent: string | undefined
+  expectedOldContent: string | undefined,
 ): { ok: true } | { ok: false; conflict: true; currentContent: string | undefined } {
   const current = tryReadFile(root, allowedDirs, filePath);
   if (current === expectedOldContent) return { ok: true };
@@ -471,7 +489,7 @@ export const DEFAULT_DENY_PATTERNS: RegExp[] = [
   /:\|\s*;\s*\}/,
   // 磁盘格式化 / 直接写块设备
   /\bmkfs(\.[a-z0-9]+)?\b(\s+[^\s]*)?/i,
-  /\bdd\s+if=.*of=\/dev\/(sd|hd|nvme|xvd|disk)/si,
+  /\bdd\s+if=.*of=\/dev\/(sd|hd|nvme|xvd|disk)/is,
   />\s*\/dev\/(sd|hd|nvme|xvd|disk)/,
   // 关机 / 重启 / 挂起
   /\b(shutdown|reboot|halt|poweroff)\b/i,
@@ -490,7 +508,10 @@ export interface CommandDecision {
   reason?: string;
 }
 
-export function evaluateCommandPolicy(command: string, policy: CommandPolicy = {}): CommandDecision {
+export function evaluateCommandPolicy(
+  command: string,
+  policy: CommandPolicy = {},
+): CommandDecision {
   const trimmed = (command ?? '').trim();
   if (!trimmed) return { allowed: false, reason: '命令为空' };
 
@@ -503,7 +524,10 @@ export function evaluateCommandPolicy(command: string, policy: CommandPolicy = {
   if (policy.allowPrefixes?.length) {
     const matched = policy.allowPrefixes.some((prefix) => trimmed.startsWith(prefix));
     if (!matched) {
-      return { allowed: false, reason: `命令不在白名单前缀内（${policy.allowPrefixes.join(', ')}）` };
+      return {
+        allowed: false,
+        reason: `命令不在白名单前缀内（${policy.allowPrefixes.join(', ')}）`,
+      };
     }
   }
   return { allowed: true };
@@ -653,13 +677,13 @@ export function riskReason(level: RiskLevel, command: string): string {
 
 export type CommandRunner = (
   spec: SandboxedCommand,
-  timeoutMs: number
+  timeoutMs: number,
 ) => Promise<{ exitCode: number | null; stdout: string; stderr: string }>;
 
 export async function executeCommand(
   command: string,
   cwd: string,
-  opts: { timeoutMs?: number; runner?: CommandRunner; sandbox?: CommandSandbox } = {}
+  opts: { timeoutMs?: number; runner?: CommandRunner; sandbox?: CommandSandbox } = {},
 ): Promise<CommandRunResult> {
   const t0 = Date.now();
   const timeoutMs = opts.timeoutMs ?? 30_000;
@@ -671,12 +695,20 @@ export async function executeCommand(
     const output = [stdout, stderr].filter(Boolean).join('\n').slice(-8000) || '(无输出)';
     return { ok: exitCode === 0, output, durationMs: Date.now() - t0 };
   } catch (e) {
-    return { ok: false, output: `命令执行异常：${e instanceof Error ? e.message : String(e)}`, durationMs: Date.now() - t0 };
+    return {
+      ok: false,
+      output: `命令执行异常：${e instanceof Error ? e.message : String(e)}`,
+      durationMs: Date.now() - t0,
+    };
   }
 }
 
-function defaultRunner(spec: SandboxedCommand, timeoutMs: number): Promise<{ exitCode: number | null; stdout: string; stderr: string }> {
+function defaultRunner(
+  spec: SandboxedCommand,
+  timeoutMs: number,
+): Promise<{ exitCode: number | null; stdout: string; stderr: string }> {
   // 延迟 require 避免测试环境无 child_process 场景也被加载
+  // eslint-disable-next-line @typescript-eslint/no-require-imports -- 见上：必须延迟到调用时
   const cp = require('child_process') as typeof import('child_process');
   const spawnOpts: import('child_process').SpawnOptions = {
     cwd: spec.cwd,
@@ -728,11 +760,12 @@ function defaultRunner(spec: SandboxedCommand, timeoutMs: number): Promise<{ exi
 /** 终止整棵进程树：Windows 走 taskkill /T /F，POSIX 用负 pid 杀进程组。 */
 function killTree(
   cp: typeof import('child_process'),
-  child: import('child_process').ChildProcess
+  child: import('child_process').ChildProcess,
 ): void {
   try {
     if (process.platform === 'win32') {
-      if (child.pid) cp.execFileSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true });
+      if (child.pid)
+        cp.execFileSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true });
     } else if (child.pid) {
       process.kill(-child.pid, 'SIGKILL');
     }

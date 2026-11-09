@@ -171,12 +171,18 @@ export function createHistory(ctx) {
   function renderTrust(rules) {
     trustListEl.textContent = '';
     if (!rules || rules.length === 0) {
-      trustListEl.appendChild(el('div', 'muted trust-empty', '暂无信任命令——审批卡点「接受并记住」来添加'));
+      trustListEl.appendChild(
+        el('div', 'muted trust-empty', '暂无信任命令——审批卡点「接受并记住」来添加'),
+      );
       return;
     }
     for (const r of rules) {
       const row = el('div', 'trust-row');
-      const kind = el('span', 'badge' + (r.kind === 'exact' ? ' warn' : ''), r.kind === 'exact' ? '精确' : '前缀');
+      const kind = el(
+        'span',
+        'badge' + (r.kind === 'exact' ? ' warn' : ''),
+        r.kind === 'exact' ? '精确' : '前缀',
+      );
       const pat = el('code', 'trust-pattern', r.pattern);
       const time = el('span', 'muted trust-time', new Date(r.createdAt).toLocaleString());
       row.appendChild(kind);
@@ -197,7 +203,7 @@ export function createHistory(ctx) {
     memoryListEl.textContent = '';
     if (!Array.isArray(entries) || entries.length === 0) {
       memoryListEl.appendChild(
-        el('div', 'muted trust-empty', '暂无长期记忆——对话里说「记住……」并确认后才会出现')
+        el('div', 'muted trust-empty', '暂无长期记忆——对话里说「记住……」并确认后才会出现'),
       );
       return;
     }

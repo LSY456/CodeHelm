@@ -84,7 +84,7 @@ export class DshDiffManager implements vscode.FileSystemProvider {
       vscode.commands.registerCommand('dsh.diff.applyEdited', (arg?: unknown) => {
         const patchId = this.resolvePatchId(arg);
         if (patchId) void this.applyEdited(patchId);
-      })
+      }),
     );
   }
 
@@ -128,15 +128,14 @@ export class DshDiffManager implements vscode.FileSystemProvider {
     const newUri = this.makeUri(patchId, 'new');
     const title = `dsh 补丁: ${path.basename(record.filePath)}`;
     try {
-      await vscode.commands.executeCommand(
-        'vscode.diff',
-        oldUri,
-        newUri,
-        title,
-        { preview: true, viewColumn: vscode.ViewColumn.Beside }
-      );
+      await vscode.commands.executeCommand('vscode.diff', oldUri, newUri, title, {
+        preview: true,
+        viewColumn: vscode.ViewColumn.Beside,
+      });
     } catch (err) {
-      void vscode.window.showErrorMessage(`打开 Diff 失败: ${err instanceof Error ? err.message : String(err)}`);
+      void vscode.window.showErrorMessage(
+        `打开 Diff 失败: ${err instanceof Error ? err.message : String(err)}`,
+      );
     }
   }
 
@@ -157,7 +156,9 @@ export class DshDiffManager implements vscode.FileSystemProvider {
     // 改走编辑器缓冲区：两边重新对齐，且改动保持"未保存"态，用户可自行复核后再保存。
     let applyInEditor = false;
     if (accept) {
-      const doc = vscode.workspace.textDocuments.find((d) => sameFile(d.uri.fsPath, record.filePath));
+      const doc = vscode.workspace.textDocuments.find((d) =>
+        sameFile(d.uri.fsPath, record.filePath),
+      );
       if (doc && doc.isDirty) {
         const finalContent = content ?? record.newContent;
         if (doc.getText() !== (record.oldContent ?? '')) {
@@ -165,12 +166,14 @@ export class DshDiffManager implements vscode.FileSystemProvider {
           // 仍照常回执：applyInEditor 为 false，daemon 会因"目标是脏文档"而拒绝落盘并给出原因，
           // Agent 因此不会一直挂着等 TTL 超时。
           void vscode.window.showWarningMessage(
-            `dsh: ${path.basename(record.filePath)} 在审阅期间已被修改，未自动应用，请重新发起修改。`
+            `dsh: ${path.basename(record.filePath)} 在审阅期间已被修改，未自动应用，请重新发起修改。`,
           );
         } else if (await applyToDocument(doc, finalContent)) {
           applyInEditor = true;
         } else {
-          void vscode.window.showErrorMessage(`dsh: 无法写入编辑器缓冲区 ${path.basename(record.filePath)}`);
+          void vscode.window.showErrorMessage(
+            `dsh: 无法写入编辑器缓冲区 ${path.basename(record.filePath)}`,
+          );
           return;
         }
       }
@@ -186,10 +189,12 @@ export class DshDiffManager implements vscode.FileSystemProvider {
       });
       void vscode.window.setStatusBarMessage(
         `dsh: 已${accept ? (applyInEditor ? '应用到编辑器（未保存）' : '应用') : '拒绝'}补丁 ${path.basename(record.filePath)}`,
-        4000
+        4000,
       );
     } catch (err) {
-      void vscode.window.showErrorMessage(`回传补丁决策失败: ${err instanceof Error ? err.message : String(err)}`);
+      void vscode.window.showErrorMessage(
+        `回传补丁决策失败: ${err instanceof Error ? err.message : String(err)}`,
+      );
     }
   }
 
@@ -202,7 +207,7 @@ export class DshDiffManager implements vscode.FileSystemProvider {
     }
     const newUri = this.makeUri(patchId, 'new');
     const editor = vscode.window.visibleTextEditors.find(
-      (e) => e.document.uri.toString() === newUri.toString()
+      (e) => e.document.uri.toString() === newUri.toString(),
     );
     const content = editor ? editor.document.getText() : this.edited.get(patchId);
     if (typeof content !== 'string') {
@@ -309,7 +314,7 @@ export class DshDiffManager implements vscode.FileSystemProvider {
 
   private makeUri(patchId: string, side: 'old' | 'new'): vscode.Uri {
     return vscode.Uri.parse(
-      `${SCHEME}://pending/${encodeURIComponent(patchId)}?side=${side}&patchId=${encodeURIComponent(patchId)}`
+      `${SCHEME}://pending/${encodeURIComponent(patchId)}?side=${side}&patchId=${encodeURIComponent(patchId)}`,
     );
   }
 }

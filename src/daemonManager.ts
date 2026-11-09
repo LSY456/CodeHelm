@@ -135,7 +135,10 @@ export function splitCommandLine(cmd: string): string[] {
 export function readProcessCommandLine(pid: number): string | undefined {
   try {
     if (process.platform === 'linux') {
-      const text = fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8').replace(/\u0000/g, ' ').trim();
+      // /proc/<pid>/cmdline 用 NUL 分隔参数，不换成空格会拼成一条
+      // eslint-disable-next-line no-control-regex -- 这里就是要匹配 NUL
+      const nul = /\u0000/g;
+      const text = fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8').replace(nul, ' ').trim();
       return text || undefined;
     }
     if (process.platform === 'win32') {
@@ -147,7 +150,7 @@ export function readProcessCommandLine(pid: number): string | undefined {
           '-Command',
           `(Get-CimInstance Win32_Process -Filter "ProcessId=${pid}").CommandLine`,
         ],
-        { encoding: 'utf8', windowsHide: true, timeout: 3000 }
+        { encoding: 'utf8', windowsHide: true, timeout: 3000 },
       );
       const text = String(out).trim();
       return text || undefined;
@@ -175,7 +178,10 @@ export function readProcessCommandLine(pid: number): string | undefined {
  * 而"陈旧 daemon"恰恰就是那种跑在旧目录里的进程 —— 只比完整路径会漏掉它。
  * 配合"pid 取自我们自己写的端口文件"这一前提，`daemon/index.js` 已足以排除无关进程。
  */
-export function isDshDaemonCommandLine(cmdline: string | undefined, extensionPath: string): boolean {
+export function isDshDaemonCommandLine(
+  cmdline: string | undefined,
+  extensionPath: string,
+): boolean {
   if (!cmdline) return false;
   const norm = cmdline.replace(/\\/g, '/').toLowerCase();
   const ext = extensionPath.replace(/\\/g, '/').toLowerCase().replace(/\/+$/, '');
@@ -325,12 +331,10 @@ export class DaemonManager {
     // 复用同一个 DshClient 实例（事件监听者保持不变），仅更新连接地址与令牌
     this.client.url = `ws://127.0.0.1:${port}`;
     this.client.setToken(this.token);
-    void this.client
-      .connect()
-      .catch((err: Error) => {
-        this.setStatus('error', `连接失败: ${err.message}`);
-        this.scheduleReconnect();
-      });
+    void this.client.connect().catch((err: Error) => {
+      this.setStatus('error', `连接失败: ${err.message}`);
+      this.scheduleReconnect();
+    });
   }
 
   private async handshake(): Promise<void> {
@@ -362,7 +366,10 @@ export class DaemonManager {
           maxWriteFailures: cfg.get<number>('agent.maxWriteFailures', DEFAULT_MAX_WRITE_FAILURES),
           // 宿主侧硬约束（本批次）：单轮工具调用上限 / 整场累计 token 预算。
           // 同样**不进面板** —— 理由同上一条，用户不知道这两个数该填多少。
-          maxToolCallsPerRound: cfg.get<number>('agent.maxToolCallsPerRound', DEFAULT_MAX_TOOL_CALLS_PER_ROUND),
+          maxToolCallsPerRound: cfg.get<number>(
+            'agent.maxToolCallsPerRound',
+            DEFAULT_MAX_TOOL_CALLS_PER_ROUND,
+          ),
           maxSessionTokens: cfg.get<number>('agent.maxSessionTokens', DEFAULT_MAX_SESSION_TOKENS),
         },
         capabilities: {
@@ -426,7 +433,7 @@ export class DaemonManager {
       // 构建指纹（buildId）每次构建变化，比对不一致 => 回收旧进程并重新拉起。
       if (isStaleDaemon(readBuildId(), result.buildId)) {
         logger.warn(
-          `复用 daemon 构建过旧（报告 ${result.buildId}，期望 ${readBuildId()}），回收并重启`
+          `复用 daemon 构建过旧（报告 ${result.buildId}，期望 ${readBuildId()}），回收并重启`,
         );
         this.setStatus('starting', '回收陈旧 daemon，正在重启…');
         await this.recycleStaleDaemon();
@@ -436,7 +443,7 @@ export class DaemonManager {
 
       this.setStatus(
         'connected',
-        `已连接 daemon v${result.daemonVersion}（协议 ${result.protocolVersion}，会话 ${this.sessionId || '—'}）`
+        `已连接 daemon v${result.daemonVersion}（协议 ${result.protocolVersion}，会话 ${this.sessionId || '—'}）`,
       );
       // 心跳（P1.2）：连续 3 次 ping 失败判定链路死亡并重连
       this.client.startHeartbeat({
@@ -466,7 +473,10 @@ export class DaemonManager {
       const mode = vscode.workspace.getConfiguration('dsh').get<string>('daemon.mode', 'auto');
       void this.resolveDaemon(mode)
         .then(({ port }) => {
-          this.setStatus('connecting', `重连 ws://127.0.0.1:${port}（第 ${this.reconnectAttempt} 次）…`);
+          this.setStatus(
+            'connecting',
+            `重连 ws://127.0.0.1:${port}（第 ${this.reconnectAttempt} 次）…`,
+          );
           this.connectTo(port);
         })
         .catch((err: Error) => {
@@ -524,7 +534,10 @@ export class DaemonManager {
     }
   }
 
-  private async spawnBundled(token: string, workspaceRoot: string): Promise<{ port: number; token: string }> {
+  private async spawnBundled(
+    token: string,
+    workspaceRoot: string,
+  ): Promise<{ port: number; token: string }> {
     const daemonScript = path.join(this.opts.extensionPath, 'out', 'daemon', 'index.js');
     if (!fs.existsSync(daemonScript)) {
       throw new Error(`未找到内置 daemon: ${daemonScript}（请先运行 npm run build）`);
@@ -538,7 +551,7 @@ export class DaemonManager {
           env: { ...process.env, DSH_DAEMON_TOKEN: token },
           stdio: ['ignore', 'pipe', 'pipe'],
           windowsHide: true,
-        }
+        },
       );
       this.child = child;
       let stdout = '';
@@ -579,7 +592,7 @@ export class DaemonManager {
   private async spawnExternal(
     template: string,
     token: string,
-    workspaceRoot: string
+    workspaceRoot: string,
   ): Promise<{ port: number; token: string }> {
     const portFile = path.join(workspaceRoot, PORT_FILE_REL);
     // 三处都必须是 replaceAll：同一占位符可能在模板里出现多次（如既给 --port-file 又给日志路径），
@@ -680,7 +693,7 @@ export class DaemonManager {
       if (!isDshDaemonCommandLine(cmdline, this.opts.extensionPath)) {
         logger.warn(
           `跳过回收 pid=${pid}：无法确认为 dsh daemon 进程` +
-            (cmdline ? `（实际命令行：${cmdline.slice(0, 200)}）` : '（读不到该进程的命令行）')
+            (cmdline ? `（实际命令行：${cmdline.slice(0, 200)}）` : '（读不到该进程的命令行）'),
         );
       } else {
         try {
@@ -688,7 +701,9 @@ export class DaemonManager {
           process.kill(pid);
           logger.info(`已结束陈旧 daemon 进程 pid=${pid}`);
         } catch (e) {
-          logger.warn(`结束陈旧 daemon 失败（可能已退出）: ${e instanceof Error ? e.message : String(e)}`);
+          logger.warn(
+            `结束陈旧 daemon 失败（可能已退出）: ${e instanceof Error ? e.message : String(e)}`,
+          );
         }
       }
     }

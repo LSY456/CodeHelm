@@ -54,7 +54,10 @@ const renderer = {
     let highlighted;
     if (known) {
       try {
-        highlighted = hljs.highlight(String(text), { language: langClean, ignoreIllegals: true }).value;
+        highlighted = hljs.highlight(String(text), {
+          language: langClean,
+          ignoreIllegals: true,
+        }).value;
       } catch {
         highlighted = escapeHtml(String(text));
       }

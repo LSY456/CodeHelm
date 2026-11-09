@@ -37,7 +37,7 @@ export interface ConfigSectionLike {
 export class ConfigAccessor {
   constructor(
     private readonly secrets: SecretStore,
-    private readonly config: ConfigSectionLike
+    private readonly config: ConfigSectionLike,
   ) {}
 
   /** 是否已配置 apiKey（面板 UI 用，不泄露 key 本身）。 */
@@ -109,17 +109,22 @@ export class ConfigAccessor {
     temperature?: number;
     maxTokens?: number;
   }): Promise<void> {
-    if (values.baseURL !== undefined) await this.config.update('model.baseURL', values.baseURL || '');
+    if (values.baseURL !== undefined)
+      await this.config.update('model.baseURL', values.baseURL || '');
     if (values.model !== undefined) await this.config.update('model.model', values.model || '');
     if (values.preset !== undefined) await this.config.update('preset', values.preset || 'default');
-    if (values.provider !== undefined) await this.config.update('model.provider', values.provider || 'auto');
+    if (values.provider !== undefined)
+      await this.config.update('model.provider', values.provider || 'auto');
     if (values.maxToolRounds !== undefined) {
-      await this.config.update('agent.maxToolRounds', clampInt(values.maxToolRounds, 1, 50, DEFAULT_MAX_TOOL_ROUNDS));
+      await this.config.update(
+        'agent.maxToolRounds',
+        clampInt(values.maxToolRounds, 1, 50, DEFAULT_MAX_TOOL_ROUNDS),
+      );
     }
     if (values.maxContextTokens !== undefined) {
       await this.config.update(
         'agent.maxContextTokens',
-        clampInt(values.maxContextTokens, 4_000, 1_000_000, DEFAULT_MAX_CONTEXT_TOKENS)
+        clampInt(values.maxContextTokens, 4_000, 1_000_000, DEFAULT_MAX_CONTEXT_TOKENS),
       );
     }
     // 采样参数：temperature 是小数，不能走 clampInt（会把 0.2 四舍五入成 0）；
@@ -129,7 +134,11 @@ export class ConfigAccessor {
       if (t !== undefined) await this.config.update('model.temperature', t);
     }
     if (values.maxTokens !== undefined) {
-      const m = clampNumber(values.maxTokens, MAX_OUTPUT_TOKENS_RANGE.min, MAX_OUTPUT_TOKENS_RANGE.max);
+      const m = clampNumber(
+        values.maxTokens,
+        MAX_OUTPUT_TOKENS_RANGE.min,
+        MAX_OUTPUT_TOKENS_RANGE.max,
+      );
       if (m !== undefined) await this.config.update('model.maxTokens', Math.round(m));
     }
   }

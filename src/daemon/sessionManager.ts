@@ -122,7 +122,7 @@ export class Session {
   constructor(
     readonly id: string,
     readonly workspaceRoot: string,
-    private readonly maxBuffer = 2000
+    private readonly maxBuffer = 2000,
   ) {}
 
   // ------------------------------------------------------------------ 事件
@@ -252,7 +252,10 @@ export class Session {
 
   // ------------------------------------------------------------------ 审批
 
-  registerApproval(params: EventApprovalRequest, ttlMs = DEFAULT_APPROVAL_TTL_MS): Promise<boolean> {
+  registerApproval(
+    params: EventApprovalRequest,
+    ttlMs = DEFAULT_APPROVAL_TTL_MS,
+  ): Promise<boolean> {
     this.approvalSnapshot = {
       approvalId: params.approvalId,
       expiresAt: params.expiresAt ?? Date.now() + ttlMs,
@@ -262,7 +265,11 @@ export class Session {
       reason: params.reason,
     };
     this.state = 'pending_approval';
-    return this.registerPending('approval', this.approvalSnapshot.approvalId, this.approvalSnapshot.expiresAt);
+    return this.registerPending(
+      'approval',
+      this.approvalSnapshot.approvalId,
+      this.approvalSnapshot.expiresAt,
+    );
   }
 
   registerPatch(params: EventFilePatchPending, ttlMs = DEFAULT_APPROVAL_TTL_MS): Promise<boolean> {
@@ -324,7 +331,7 @@ export class Session {
     patchId: string,
     accept: boolean,
     content?: string,
-    applyInEditor?: boolean
+    applyInEditor?: boolean,
   ): 'ok' | 'expired' | 'not_found' {
     const r = this.respondPending('patch', patchId, accept);
     if (r === 'ok') {
@@ -383,17 +390,20 @@ export class Session {
         id,
         expiresAt,
         resolve,
-        timer: setTimeout(() => {
-          // 到点未响应：自动按拒绝解析；条目保留标记 expired，供 respond 返回 'expired'
-          entry.expired = true;
-          entry.resolve(false);
-          if (kind === 'approval') this.approvalSnapshot = null;
-          else if (kind === 'patch') this.patchSnapshot = null;
-          else this.planSnapshot = null;
-          if (isPendingState(this.state)) {
-            this.state = 'running';
-          }
-        }, Math.max(0, expiresAt - Date.now())),
+        timer: setTimeout(
+          () => {
+            // 到点未响应：自动按拒绝解析；条目保留标记 expired，供 respond 返回 'expired'
+            entry.expired = true;
+            entry.resolve(false);
+            if (kind === 'approval') this.approvalSnapshot = null;
+            else if (kind === 'patch') this.patchSnapshot = null;
+            else this.planSnapshot = null;
+            if (isPendingState(this.state)) {
+              this.state = 'running';
+            }
+          },
+          Math.max(0, expiresAt - Date.now()),
+        ),
       };
       map.set(id, entry);
     });
@@ -409,7 +419,7 @@ export class Session {
   private respondPending(
     kind: PendingKind,
     id: string,
-    accepted: boolean
+    accepted: boolean,
   ): 'ok' | 'expired' | 'not_found' {
     const map = this.pendingMapOf(kind);
     const entry = map.get(id);
@@ -459,7 +469,7 @@ export class SessionManager {
 
   constructor(
     private readonly defaultWorkspaceRoot: string,
-    private readonly retention: { idleTtlMs?: number; maxIdle?: number } = {}
+    private readonly retention: { idleTtlMs?: number; maxIdle?: number } = {},
   ) {}
 
   create(id?: string): Session {

@@ -24,7 +24,7 @@ export interface ModelListResponse {
 
 export type FetchLike = (
   url: string,
-  init: { headers: Record<string, string>; signal?: AbortSignal }
+  init: { headers: Record<string, string>; signal?: AbortSignal },
 ) => Promise<ModelListResponse>;
 
 export interface FetchModelIdsOptions {

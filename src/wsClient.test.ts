@@ -46,7 +46,10 @@ vi.mock('ws', () => {
     sent: string[] = [];
     handlers: Record<string, Handler[]> = {};
 
-    constructor(url: string, opts: { headers?: Record<string, string>; handshakeTimeout?: number }) {
+    constructor(
+      url: string,
+      opts: { headers?: Record<string, string>; handshakeTimeout?: number },
+    ) {
       this.url = url;
       this.opts = opts;
       h.sockets.push(this as never);
@@ -94,7 +97,11 @@ import { METHODS } from '../shared/protocol';
 
 /** 建一个已连上的客户端：连上后返回底层假 socket。 */
 async function connectedClient(opts?: { token?: string; timeoutMs?: number }) {
-  const client = new DshClient({ url: 'ws://127.0.0.1:1/x', token: opts?.token ?? 'tk', timeoutMs: opts?.timeoutMs });
+  const client = new DshClient({
+    url: 'ws://127.0.0.1:1/x',
+    token: opts?.token ?? 'tk',
+    timeoutMs: opts?.timeoutMs,
+  });
   const p = client.connect();
   const sock = h.sockets.at(-1)!;
   sock.fakeOpen();

@@ -4,8 +4,25 @@ import * as os from 'os';
 import * as path from 'path';
 import { EVENTS, ERROR_CODES } from '../../shared/protocol';
 import { AgentCapabilities, AgentContext } from './agent';
-import { ChatCompletionResult, ChatContentPart, ChatMessage, ChatModel, ChatStreamOptions, contentToText, FakeChatModel, FakeTurn, formatToolCallContent } from './model';
-import { applyTokenBudget, CONTEXT_TRIM_NOTICE_PREFIX, estimateTokens, generateTitle, RealAgentConfig, runRealAgent, TITLE_SYSTEM_PROMPT } from './realAgent';
+import {
+  ChatCompletionResult,
+  ChatContentPart,
+  ChatMessage,
+  ChatModel,
+  ChatStreamOptions,
+  contentToText,
+  FakeChatModel,
+  FakeTurn,
+  formatToolCallContent,
+} from './model';
+import {
+  applyTokenBudget,
+  CONTEXT_TRIM_NOTICE_PREFIX,
+  estimateTokens,
+  generateTitle,
+  runRealAgent,
+  TITLE_SYSTEM_PROMPT,
+} from './realAgent';
 import { PLAN_MODE_MARKER } from './planMode';
 
 let root = '';
@@ -53,8 +70,7 @@ function makeCtx(caps?: AgentCapabilities): MockCtx {
     workspaceRoot: root,
     capabilities: caps,
     notify: (method, params) => events.push({ method, params }),
-    waitForUser: (kind) =>
-      new Promise<boolean>((resolve) => waiters.push({ kind, resolve })),
+    waitForUser: (kind) => new Promise<boolean>((resolve) => waiters.push({ kind, resolve })),
     isCanceled: () => canceled,
     onCancel: (fn) => {
       if (canceled) {
@@ -84,7 +100,11 @@ function makeCtx(caps?: AgentCapabilities): MockCtx {
 }
 
 function isTitleRequest(messages: ChatMessage[]): boolean {
-  return messages.length === 2 && messages[0].role === 'system' && messages[0].content === TITLE_SYSTEM_PROMPT;
+  return (
+    messages.length === 2 &&
+    messages[0].role === 'system' &&
+    messages[0].content === TITLE_SYSTEM_PROMPT
+  );
 }
 
 function scripted(turns: FakeTurn[], chunkSize = 4): ChatModel {
@@ -105,7 +125,10 @@ async function waitEvent(ctx: MockCtx, method: string, timeoutMs = 4000) {
   throw new Error('等待事件超时: ' + method);
 }
 
-const baseParams = { prompt: '测试', attachments: [{ kind: 'file' as const, path: file, name: 'a.txt' }] };
+const baseParams = {
+  prompt: '测试',
+  attachments: [{ kind: 'file' as const, path: file, name: 'a.txt' }],
+};
 
 describe('realAgent：只读工具', () => {
   it('read_file 工具：护栏内读取并投影 tool.executed', async () => {
@@ -116,10 +139,14 @@ describe('realAgent：只读工具', () => {
     ]);
     await runRealAgent(ctx, baseParams, { model });
 
-    const te = ctx.events.find((e) => e.method === EVENTS.ToolExecuted && e.params.tool === 'read_file')!;
+    const te = ctx.events.find(
+      (e) => e.method === EVENTS.ToolExecuted && e.params.tool === 'read_file',
+    )!;
     expect(te.params.ok).toBe(true);
     expect(te.params.output).toContain('TODO');
-    expect(ctx.events.some((e) => e.method === EVENTS.SessionEnded && e.params.reason === 'completed')).toBe(true);
+    expect(
+      ctx.events.some((e) => e.method === EVENTS.SessionEnded && e.params.reason === 'completed'),
+    ).toBe(true);
     // 推理与正文均投影为对应事件
     expect(ctx.events.some((e) => e.method === EVENTS.ReasoningDelta)).toBe(true);
     expect(ctx.events.some((e) => e.method === EVENTS.MessageDelta)).toBe(true);
@@ -133,7 +160,9 @@ describe('realAgent：只读工具', () => {
       { content: 'done' },
     ]);
     await runRealAgent(ctx, baseParams, { model });
-    const te = ctx.events.find((e) => e.method === EVENTS.ToolExecuted && e.params.tool === 'read_file')!;
+    const te = ctx.events.find(
+      (e) => e.method === EVENTS.ToolExecuted && e.params.tool === 'read_file',
+    )!;
     expect(te.params.ok).toBe(false);
   });
 });
@@ -148,7 +177,9 @@ describe('realAgent：P0-1 脏文档一致性', () => {
     ]);
     await runRealAgent(ctx, baseParams, { model });
 
-    const te = ctx.events.find((e) => e.method === EVENTS.ToolExecuted && e.params.tool === 'read_file')!;
+    const te = ctx.events.find(
+      (e) => e.method === EVENTS.ToolExecuted && e.params.tool === 'read_file',
+    )!;
     expect(te.params.ok).toBe(true);
     expect(te.params.output).toContain('BUFFER-ONLY');
     expect(te.params.output).not.toContain('TODO'); // 磁盘里的旧内容不该出现
@@ -162,7 +193,9 @@ describe('realAgent：P0-1 脏文档一致性', () => {
       { content: 'ok' },
     ]);
     await runRealAgent(ctx, baseParams, { model });
-    const te = ctx.events.find((e) => e.method === EVENTS.ToolExecuted && e.params.tool === 'read_file')!;
+    const te = ctx.events.find(
+      (e) => e.method === EVENTS.ToolExecuted && e.params.tool === 'read_file',
+    )!;
     expect(te.params.output).toContain('TODO');
     expect(te.params.output).not.toContain('未保存');
   });
@@ -176,7 +209,9 @@ describe('realAgent：P0-1 脏文档一致性', () => {
     ]);
     await runRealAgent(ctx, baseParams, { model });
 
-    const te = ctx.events.find((e) => e.method === EVENTS.ToolExecuted && e.params.tool === 'read_file')!;
+    const te = ctx.events.find(
+      (e) => e.method === EVENTS.ToolExecuted && e.params.tool === 'read_file',
+    )!;
     expect(te.params.ok).toBe(true);
     expect(te.params.output).toContain('2| B2');
     expect(te.params.output).toContain('3| B3');
@@ -294,7 +329,11 @@ describe('realAgent：写入（补丁审批）', () => {
       { toolcall: { tool: 'apply_patch', input: { path: p, search: 'BBB', replace: 'XXX' } } },
       { content: 'done' },
     ]);
-    const run = runRealAgent(ctx, { prompt: 'x', attachments: [{ kind: 'file', path: p }] }, { model });
+    const run = runRealAgent(
+      ctx,
+      { prompt: 'x', attachments: [{ kind: 'file', path: p }] },
+      { model },
+    );
     await waitEvent(ctx, EVENTS.FilePatchPending);
     ctx.waiters[0].resolve(true);
     await run;
@@ -309,7 +348,11 @@ describe('realAgent：写入（补丁审批）', () => {
       { toolcall: { tool: 'write_file', input: { path: p, content: 'AGENT-CONTENT\n' } } },
       { content: 'done' },
     ]);
-    const run = runRealAgent(ctx, { prompt: 'x', attachments: [{ kind: 'file', path: p }] }, { model });
+    const run = runRealAgent(
+      ctx,
+      { prompt: 'x', attachments: [{ kind: 'file', path: p }] },
+      { model },
+    );
 
     await waitEvent(ctx, EVENTS.FilePatchPending);
     // 模拟用户在审阅 Diff 期间从外部改动该文件（编辑器保存 / 另一会话的补丁）
@@ -326,8 +369,8 @@ describe('realAgent：写入（补丁审批）', () => {
     // 冲突须显式告知用户，不得静默
     expect(
       ctx.events.some(
-        (e) => e.method === EVENTS.MessageDelta && String(e.params.delta).includes('乐观锁冲突')
-      )
+        (e) => e.method === EVENTS.MessageDelta && String(e.params.delta).includes('乐观锁冲突'),
+      ),
     ).toBe(true);
   });
 
@@ -339,7 +382,11 @@ describe('realAgent：写入（补丁审批）', () => {
       { toolcall: { tool: 'write_file', input: { path: p, content: 'AGENT-CONTENT\n' } } },
       { content: 'done' },
     ]);
-    const run = runRealAgent(ctx, { prompt: 'x', attachments: [{ kind: 'file', path: p }] }, { model });
+    const run = runRealAgent(
+      ctx,
+      { prompt: 'x', attachments: [{ kind: 'file', path: p }] },
+      { model },
+    );
     await waitEvent(ctx, EVENTS.FilePatchPending);
     ctx.waiters[0].resolve(true);
     await run;
@@ -357,7 +404,11 @@ describe('realAgent：写入（补丁审批）', () => {
       { toolcall: { tool: 'write_file', input: { path: p, content: 'AGENT-CONTENT\n' } } },
       { content: 'done' },
     ]);
-    const run = runRealAgent(ctx, { prompt: 'x', attachments: [{ kind: 'file', path: p }] }, { model });
+    const run = runRealAgent(
+      ctx,
+      { prompt: 'x', attachments: [{ kind: 'file', path: p }] },
+      { model },
+    );
 
     await waitEvent(ctx, EVENTS.FilePatchPending);
     const pending = ctx.events.find((e) => e.method === EVENTS.FilePatchPending)!;
@@ -390,7 +441,9 @@ describe('realAgent：写入（补丁审批）', () => {
       { content: 'done' },
     ]);
     await runRealAgent(ctx, baseParams, { model });
-    const te = ctx.events.find((e) => e.method === EVENTS.ToolExecuted && e.params.tool === 'write_file')!;
+    const te = ctx.events.find(
+      (e) => e.method === EVENTS.ToolExecuted && e.params.tool === 'write_file',
+    )!;
     expect(te.params.ok).toBe(false);
     expect(te.params.output).toContain('禁用');
     expect(ctx.events.some((e) => e.method === EVENTS.FilePatchPending)).toBe(false);
@@ -413,7 +466,9 @@ describe('realAgent：高危命令', () => {
     expect(approval.params.tool).toBe('bash_execute');
     ctx.waiters[0].resolve(true);
     await run;
-    const te = ctx.events.find((e) => e.method === EVENTS.ToolExecuted && e.params.tool === 'bash_execute')!;
+    const te = ctx.events.find(
+      (e) => e.method === EVENTS.ToolExecuted && e.params.tool === 'bash_execute',
+    )!;
     expect(te.params.ok).toBe(true);
     expect(te.params.output).toBe('built ok');
   });
@@ -428,7 +483,9 @@ describe('realAgent：高危命令', () => {
     await waitEvent(ctx, EVENTS.ApprovalRequest);
     ctx.waiters[0].resolve(false);
     await run;
-    const te = ctx.events.find((e) => e.method === EVENTS.ToolExecuted && e.params.tool === 'bash_execute')!;
+    const te = ctx.events.find(
+      (e) => e.method === EVENTS.ToolExecuted && e.params.tool === 'bash_execute',
+    )!;
     expect(te.params.ok).toBe(false);
     expect(te.params.output).toContain('拒绝');
   });
@@ -444,7 +501,9 @@ describe('realAgent：高危命令', () => {
       commandPolicy: { denyPatterns: [/rm\s+-rf/] },
     });
     expect(ctx.events.some((e) => e.method === EVENTS.ApprovalRequest)).toBe(false);
-    const te = ctx.events.find((e) => e.method === EVENTS.ToolExecuted && e.params.tool === 'bash_execute')!;
+    const te = ctx.events.find(
+      (e) => e.method === EVENTS.ToolExecuted && e.params.tool === 'bash_execute',
+    )!;
     expect(te.params.ok).toBe(false);
     expect(te.params.output).toContain('拒绝');
   });
@@ -457,7 +516,9 @@ describe('realAgent：高危命令', () => {
     ]);
     await runRealAgent(ctx, baseParams, { model });
     expect(ctx.events.some((e) => e.method === EVENTS.ApprovalRequest)).toBe(false);
-    const te = ctx.events.find((e) => e.method === EVENTS.ToolExecuted && e.params.tool === 'bash_execute')!;
+    const te = ctx.events.find(
+      (e) => e.method === EVENTS.ToolExecuted && e.params.tool === 'bash_execute',
+    )!;
     expect(te.params.ok).toBe(false);
   });
 });
@@ -471,7 +532,11 @@ describe('realAgent：取消', () => {
     const ended = ctx.events.find((e) => e.method === EVENTS.SessionEnded)!;
     expect(ended.params.reason).toBe('canceled');
     // 模型正文未被流式输出（仅取消提示）
-    expect(ctx.events.some((e) => e.method === EVENTS.MessageDelta && e.params.delta.includes('不应输出'))).toBe(false);
+    expect(
+      ctx.events.some(
+        (e) => e.method === EVENTS.MessageDelta && e.params.delta.includes('不应输出'),
+      ),
+    ).toBe(false);
   });
 
   it('P0-3 取消可中断在途请求：模型永不吐增量时取消能及时收尾（不等 onChunk）', async () => {
@@ -482,7 +547,8 @@ describe('realAgent：取消', () => {
     let aborted = false;
     const hangingModel: ChatModel = {
       chat: (messages: ChatMessage[], opts: ChatStreamOptions = {}) => {
-        if (isTitleRequest(messages)) return Promise.resolve<ChatCompletionResult>({ reasoning: '', content: '测试标题' });
+        if (isTitleRequest(messages))
+          return Promise.resolve<ChatCompletionResult>({ reasoning: '', content: '测试标题' });
         return new Promise<never>((_resolve, reject) => {
           const sig = opts.signal;
           if (!sig) return; // 永不 resolve（无 signal 时就是永久挂起）
@@ -536,19 +602,26 @@ describe('realAgent：原生 function calling', () => {
       if (isTitleRequest(messages)) return { content: '测试标题' };
       seen.push(messages.map((m) => ({ ...m })));
       if (seen.length === 1) {
-        return { reasoning: '原生调用', toolCalls: [{ tool: 'read_file', input: { path: target }, id: 'call_1' }] };
+        return {
+          reasoning: '原生调用',
+          toolCalls: [{ tool: 'read_file', input: { path: target }, id: 'call_1' }],
+        };
       }
       return { content: '读取完成' };
     });
 
     await runRealAgent(ctx, baseParams, { model });
 
-    const te = ctx.events.find((e) => e.method === EVENTS.ToolExecuted && e.params.tool === 'read_file')!;
+    const te = ctx.events.find(
+      (e) => e.method === EVENTS.ToolExecuted && e.params.tool === 'read_file',
+    )!;
     expect(te.params.ok).toBe(true);
     expect(te.params.output).toContain('NATIVE-READ');
     // 第二轮模型收到的 assistant 消息带 toolCalls、tool 消息带 toolCallId
     const round2 = seen[1];
-    expect(round2.some((m) => m.role === 'assistant' && m.toolCalls?.[0]?.id === 'call_1')).toBe(true);
+    expect(round2.some((m) => m.role === 'assistant' && m.toolCalls?.[0]?.id === 'call_1')).toBe(
+      true,
+    );
     expect(round2.some((m) => m.role === 'tool' && m.toolCallId === 'call_1')).toBe(true);
   });
 
@@ -561,7 +634,9 @@ describe('realAgent：原生 function calling', () => {
       { content: 'done' },
     ]);
     await runRealAgent(ctx, baseParams, { model });
-    const te = ctx.events.find((e) => e.method === EVENTS.ToolExecuted && e.params.tool === 'read_file')!;
+    const te = ctx.events.find(
+      (e) => e.method === EVENTS.ToolExecuted && e.params.tool === 'read_file',
+    )!;
     expect(te.params.ok).toBe(true);
     expect(te.params.output).toContain('FENCED-READ');
   });
@@ -595,7 +670,11 @@ describe('上下文 token 预算', () => {
     const msgs: ChatMessage[] = [
       { role: 'system', content: 'S' },
       { role: 'user', content: 'U' },
-      { role: 'assistant', content: 'A'.repeat(100), toolCalls: [{ id: 'c1', tool: 'read_file', input: { path: '/x' } }] },
+      {
+        role: 'assistant',
+        content: 'A'.repeat(100),
+        toolCalls: [{ id: 'c1', tool: 'read_file', input: { path: '/x' } }],
+      },
       { role: 'tool', content: 'T'.repeat(100), toolCallId: 'c1' },
       { role: 'assistant', content: 'B'.repeat(50) },
       { role: 'tool', content: 'U'.repeat(50), toolCallId: 'c2' },
@@ -615,7 +694,11 @@ describe('上下文 token 预算', () => {
     const msgs: ChatMessage[] = [
       { role: 'system', content: 'S' },
       { role: 'user', content: 'U' },
-      { role: 'assistant', content: 'A'.repeat(100), toolCalls: [{ id: 'c1', tool: 'read_file', input: { path: '/x' } }] },
+      {
+        role: 'assistant',
+        content: 'A'.repeat(100),
+        toolCalls: [{ id: 'c1', tool: 'read_file', input: { path: '/x' } }],
+      },
       { role: 'tool', content: 'T'.repeat(100), toolCallId: 'c1' },
       { role: 'assistant', content: 'B'.repeat(50) },
       { role: 'tool', content: 'U'.repeat(50), toolCallId: 'c2' },
@@ -631,7 +714,11 @@ describe('上下文 token 预算', () => {
     const msgs: ChatMessage[] = [
       { role: 'system', content: 'S' },
       { role: 'user', content: 'U' },
-      { role: 'assistant', content: 'x', toolCalls: [{ id: 'c1', tool: 'read_file', input: { path: '/x' } }] },
+      {
+        role: 'assistant',
+        content: 'x',
+        toolCalls: [{ id: 'c1', tool: 'read_file', input: { path: '/x' } }],
+      },
       { role: 'tool', content: 'y', toolCallId: 'c1' },
     ];
     // 不计 toolCalls 时恰为 4 token 不超；计入 JSON 后超预算 → 裁剪到 system+user
@@ -655,11 +742,19 @@ describe('上下文 token 预算', () => {
     const msgs: ChatMessage[] = [
       { role: 'system', content: 'S' },
       { role: 'user', content: 'U' },
-      { role: 'assistant', content: 'A'.repeat(400), toolCalls: [{ id: 'c1', tool: 'read_file', input: { path: '/x' } }] },
+      {
+        role: 'assistant',
+        content: 'A'.repeat(400),
+        toolCalls: [{ id: 'c1', tool: 'read_file', input: { path: '/x' } }],
+      },
       { role: 'tool', content: 'T'.repeat(400), toolCallId: 'c1' },
       { role: 'assistant', content: plan, pinned: true },
       { role: 'user', content: note, pinned: true },
-      { role: 'assistant', content: 'B'.repeat(400), toolCalls: [{ id: 'c2', tool: 'read_file', input: { path: '/y' } }] },
+      {
+        role: 'assistant',
+        content: 'B'.repeat(400),
+        toolCalls: [{ id: 'c2', tool: 'read_file', input: { path: '/y' } }],
+      },
       { role: 'tool', content: 'W'.repeat(400), toolCallId: 'c2' },
     ];
     const r = applyTokenBudget(msgs, 200);
@@ -684,8 +779,13 @@ describe('上下文 token 预算', () => {
       contentToText(arr[0].content).split(CONTEXT_TRIM_NOTICE_PREFIX).length - 1;
 
     const first = applyTokenBudget(
-      [{ role: 'system', content: 'S' }, { role: 'user', content: 'U' }, ...round('a'), ...round('b')],
-      200
+      [
+        { role: 'system', content: 'S' },
+        { role: 'user', content: 'U' },
+        ...round('a'),
+        ...round('b'),
+      ],
+      200,
     );
     expect(noticeCount(first)).toBe(1);
     // 明示折进 messages[0]，不新增 system 消息（新增会打破 [2]=assistant 的结构不变量）
@@ -735,7 +835,11 @@ describe('realAgent：上下文预算裁剪', () => {
     expect(seen[2][0].role).toBe('system');
     expect(seen[2][1].role).toBe('user');
     // 裁剪轨迹被记录
-    expect(ctx.events.some((e) => e.method === EVENTS.Trajectory && e.params.detail.includes('上下文裁剪'))).toBe(true);
+    expect(
+      ctx.events.some(
+        (e) => e.method === EVENTS.Trajectory && e.params.detail.includes('上下文裁剪'),
+      ),
+    ).toBe(true);
   });
 
   it('计划批准后裁剪不得丢掉【已批准的计划】与补充意见（批次 11-1）', async () => {
@@ -750,12 +854,12 @@ describe('realAgent：上下文预算裁剪', () => {
         { content: '## 计划\n1. 改 a.txt' },
         { toolcall: { tool: 'write_file', input: { path: file, content: 'NEW' } } },
         { content: '已完成' },
-      ])
+      ]),
     );
     const run = runRealAgent(
       ctx,
       { ...baseParams, planMode: true },
-      { model: rec.model, maxContextTokens: 120, maxToolRounds: 4 }
+      { model: rec.model, maxContextTokens: 120, maxToolRounds: 4 },
     );
 
     await waitEvent(ctx, EVENTS.PlanRequest);
@@ -767,8 +871,10 @@ describe('realAgent：上下文预算裁剪', () => {
     // 计划阶段的裁剪此前没有迹线，11-1 补上（否则用户看不到调研上下文被丢过）
     expect(
       ctx.events.some(
-        (e) => e.method === EVENTS.Trajectory && String(e.params.detail).includes('上下文裁剪（计划阶段）')
-      )
+        (e) =>
+          e.method === EVENTS.Trajectory &&
+          String(e.params.detail).includes('上下文裁剪（计划阶段）'),
+      ),
     ).toBe(true);
 
     const execCall = rec.calls.find((c) => c.tools?.includes('write_file'))!;
@@ -881,7 +987,7 @@ describe('realAgent：工具轮次耗尽必须收束（不得静默结束）', (
   it('轮次耗尽 -> 补一次"不带 tools"的收束请求，最终结论送达且 reason=completed', async () => {
     const ctx = makeCtx();
     const { model, calls } = recordingModel((hasTools) =>
-      hasTools ? keepCalling() : { reasoning: '', content: '最终结论：工作区结构正常，无阻塞项。' }
+      hasTools ? keepCalling() : { reasoning: '', content: '最终结论：工作区结构正常，无阻塞项。' },
     );
 
     await runRealAgent(ctx, baseParams, { model, maxToolRounds: 3 });
@@ -889,12 +995,16 @@ describe('realAgent：工具轮次耗尽必须收束（不得静默结束）', (
     // 3 轮工具（每轮带 tools）+ 1 次收束（不带 tools）
     expect(calls).toEqual([true, true, true, false]);
     expect(deltasOf(ctx)).toContain('最终结论：工作区结构正常');
-    expect(ctx.events.find((e) => e.method === EVENTS.SessionEnded)!.params.reason).toBe('completed');
+    expect(ctx.events.find((e) => e.method === EVENTS.SessionEnded)!.params.reason).toBe(
+      'completed',
+    );
   });
 
   it('收束请求仍没有正文 -> 显式告知用户（不再无声收场）', async () => {
     const ctx = makeCtx();
-    const { model } = recordingModel((hasTools) => (hasTools ? keepCalling() : { reasoning: '', content: '   ' }));
+    const { model } = recordingModel((hasTools) =>
+      hasTools ? keepCalling() : { reasoning: '', content: '   ' },
+    );
 
     await runRealAgent(ctx, baseParams, { model, maxToolRounds: 2 });
 
@@ -916,7 +1026,9 @@ describe('realAgent：工具轮次耗尽必须收束（不得静默结束）', (
 
     await runRealAgent(ctx, baseParams, { model, maxToolRounds: 1 });
 
-    expect(ctx.events.find((e) => e.method === EVENTS.Error)!.params.message).toContain('收束回答失败');
+    expect(ctx.events.find((e) => e.method === EVENTS.Error)!.params.message).toContain(
+      '收束回答失败',
+    );
     expect(ctx.events.find((e) => e.method === EVENTS.SessionEnded)!.params.reason).toBe('error');
     expect(deltasOf(ctx)).toContain('工具调用已达上限（1 轮）');
   });
@@ -937,8 +1049,12 @@ describe('realAgent：工具轮次耗尽必须收束（不得静默结束）', (
     const ctx = makeCtx();
     const { model } = recordingModel((hasTools) =>
       hasTools
-        ? { reasoning: '', content: '', toolCalls: [{ id: 'c1', tool: 'list_dir', input: { path: '.' } }] }
-        : { reasoning: '', content: '结论。' }
+        ? {
+            reasoning: '',
+            content: '',
+            toolCalls: [{ id: 'c1', tool: 'list_dir', input: { path: '.' } }],
+          }
+        : { reasoning: '', content: '结论。' },
     );
 
     await runRealAgent(ctx, baseParams, { model, maxToolRounds: 1 });
@@ -965,7 +1081,9 @@ describe('realAgent：工具轮次耗尽必须收束（不得静默结束）', (
     await runRealAgent(ctx, baseParams, { model, maxToolRounds: 3 });
 
     expect(calls.filter((hasTools) => !hasTools)).toHaveLength(0);
-    expect(ctx.events.find((e) => e.method === EVENTS.SessionEnded)!.params.reason).toBe('canceled');
+    expect(ctx.events.find((e) => e.method === EVENTS.SessionEnded)!.params.reason).toBe(
+      'canceled',
+    );
   });
 });
 
@@ -1014,7 +1132,9 @@ describe('realAgent：工具调用围栏不落进答案区', () => {
     expect(text).not.toContain('```');
     expect(text).not.toContain('"tool"');
     // 工具确实跑了（只吞展示，不影响分派）
-    expect(ctx.events.some((e) => e.method === EVENTS.ToolExecuted && e.params.tool === 'read_file')).toBe(true);
+    expect(
+      ctx.events.some((e) => e.method === EVENTS.ToolExecuted && e.params.tool === 'read_file'),
+    ).toBe(true);
   });
 
   it('收束请求不剥离：那里没有工具，正文里的围栏是内容', async () => {
@@ -1075,10 +1195,16 @@ function recording(inner: ChatModel): {
   model: ChatModel;
   toolSets: Array<string[] | undefined>;
   // content 可能是内容块数组（图片，批次 6）：断言只看结构，所以按联合类型收
-  calls: Array<{ tools?: string[]; messages: Array<{ role: string; content: ChatContentPart[] | string }> }>;
+  calls: Array<{
+    tools?: string[];
+    messages: Array<{ role: string; content: ChatContentPart[] | string }>;
+  }>;
 } {
   const toolSets: Array<string[] | undefined> = [];
-  const calls: Array<{ tools?: string[]; messages: Array<{ role: string; content: ChatContentPart[] | string }> }> = [];
+  const calls: Array<{
+    tools?: string[];
+    messages: Array<{ role: string; content: ChatContentPart[] | string }>;
+  }> = [];
   return {
     toolSets,
     calls,
@@ -1086,7 +1212,10 @@ function recording(inner: ChatModel): {
       chat: (messages, opts) => {
         const tools = opts?.tools?.map((t) => t.name);
         toolSets.push(tools);
-        calls.push({ tools, messages: messages.map((m) => ({ role: m.role, content: m.content })) });
+        calls.push({
+          tools,
+          messages: messages.map((m) => ({ role: m.role, content: m.content })),
+        });
         return inner.chat(messages, opts);
       },
     },
@@ -1124,7 +1253,7 @@ describe('realAgent：Plan 模式（P2-7）', () => {
         { content: '## 计划\n1. 改 a.txt' }, // 调研阶段
         { toolcall: { tool: 'write_file', input: { path: file, content: 'NEW' } } }, // 执行阶段
         { content: '已完成' },
-      ])
+      ]),
     );
     const run = runRealAgent(ctx, { ...baseParams, planMode: true }, { model: rec.model });
 
@@ -1146,7 +1275,9 @@ describe('realAgent：Plan 模式（P2-7）', () => {
     expect(execCall.messages[0].content).not.toContain(PLAN_MODE_MARKER);
     expect(execCall.messages[0].content).toContain('你是 dsh');
     // 调研阶段的上下文要留下（不然执行阶段会把同一批文件再读一遍）
-    expect(execCall.messages.some((m) => contentToText(m.content).startsWith('【已批准的计划】'))).toBe(true);
+    expect(
+      execCall.messages.some((m) => contentToText(m.content).startsWith('【已批准的计划】')),
+    ).toBe(true);
   });
 
   it('拒绝计划：一个文件都不碰，按「已取消」收尾而不是谎报已完成', async () => {
@@ -1166,7 +1297,9 @@ describe('realAgent：Plan 模式（P2-7）', () => {
       .map((e) => String(e.params.delta))
       .join('');
     expect(deltas).toContain('没有改动任何文件');
-    expect(ctx.events.find((e) => e.method === EVENTS.SessionEnded)!.params.reason).toBe('canceled');
+    expect(ctx.events.find((e) => e.method === EVENTS.SessionEnded)!.params.reason).toBe(
+      'canceled',
+    );
     expect(fs.readFileSync(file, 'utf8')).toBe(original);
   });
 
@@ -1174,7 +1307,11 @@ describe('realAgent：Plan 模式（P2-7）', () => {
     const ctx = makeCtx();
     ctx.getPlanNote = () => '第 2 步不要动 b.ts';
     const rec = recording(
-      scripted([{ content: '## 计划' }, { toolcall: { tool: 'write_file', input: { path: file, content: 'X' } } }, { content: 'ok' }])
+      scripted([
+        { content: '## 计划' },
+        { toolcall: { tool: 'write_file', input: { path: file, content: 'X' } } },
+        { content: 'ok' },
+      ]),
     );
     const run = runRealAgent(ctx, { ...baseParams, planMode: true }, { model: rec.model });
 
@@ -1254,10 +1391,16 @@ describe('realAgent：图片输入（P2-4）', () => {
     return { model, calls };
   }
 
-  const userParts = (messages: ChatMessage[]): ChatContentPart[] => messages[1].content as ChatContentPart[];
+  const userParts = (messages: ChatMessage[]): ChatContentPart[] =>
+    messages[1].content as ChatContentPart[];
   const textOf = (messages: ChatMessage[]): string => {
     const c = messages[1].content;
-    return typeof c === 'string' ? c : c.filter((p) => p.type === 'text').map((p) => (p.type === 'text' ? p.text : '')).join('\n');
+    return typeof c === 'string'
+      ? c
+      : c
+          .filter((p) => p.type === 'text')
+          .map((p) => (p.type === 'text' ? p.text : ''))
+          .join('\n');
   };
 
   it('图片作为独立内容块到达模型，文本只留 [图片 N] 位置标记（base64 不折进文本）', async () => {
@@ -1266,7 +1409,7 @@ describe('realAgent：图片输入（P2-4）', () => {
     await runRealAgent(
       ctx,
       { prompt: '看这个报错', attachments: [{ kind: 'file', path: file, name: 'a.txt' }, img()] },
-      { model }
+      { model },
     );
 
     expect(calls).toHaveLength(1);
@@ -1294,7 +1437,7 @@ describe('realAgent：图片输入（P2-4）', () => {
           img({ name: 'b.png', clientId: 'b', dataBase64: 'AA==' }),
         ],
       },
-      { model }
+      { model },
     );
 
     const text = textOf(calls[0]);
@@ -1335,7 +1478,11 @@ describe('realAgent：图片输入（P2-4）', () => {
     const { model, calls } = captureModel();
     // 6MB 真内容 + sizeBytes 声明为 1
     const huge = 'A'.repeat(8_000_000);
-    await runRealAgent(ctx, { prompt: '看图', attachments: [img({ dataBase64: huge, sizeBytes: 1 })] }, { model });
+    await runRealAgent(
+      ctx,
+      { prompt: '看图', attachments: [img({ dataBase64: huge, sizeBytes: 1 })] },
+      { model },
+    );
 
     expect(calls).toHaveLength(0);
     expect(ctx.events.find((e) => e.method === EVENTS.SessionEnded)!.params.reason).toBe('error');
@@ -1344,7 +1491,11 @@ describe('realAgent：图片输入（P2-4）', () => {
   it('不合规图片 -> 整条消息明确拒绝：不发 session.started、模型一次都没被调用', async () => {
     const ctx = makeCtx();
     const { model, calls } = captureModel();
-    await runRealAgent(ctx, { prompt: '看图', attachments: [img({ mimeType: 'image/svg+xml' })] }, { model });
+    await runRealAgent(
+      ctx,
+      { prompt: '看图', attachments: [img({ mimeType: 'image/svg+xml' })] },
+      { model },
+    );
 
     // 关键：**不是**丢掉那张继续发。少发一张会让模型对着不存在的图作答，
     // 用户拿到的是一段看起来完全正常的胡话 —— 比直接报错难发现得多。
@@ -1357,7 +1508,10 @@ describe('realAgent：图片输入（P2-4）', () => {
     expect(err!.params.message).toContain('图片附件被拒绝');
 
     // 原因同时进正文（用户看得到），并且以 error 收尾而不是 completed
-    const deltas = ctx.events.filter((e) => e.method === EVENTS.MessageDelta).map((e) => e.params.delta).join('');
+    const deltas = ctx.events
+      .filter((e) => e.method === EVENTS.MessageDelta)
+      .map((e) => e.params.delta)
+      .join('');
     expect(deltas).toContain('不支持');
     expect(ctx.events.find((e) => e.method === EVENTS.SessionEnded)!.params.reason).toBe('error');
   });
@@ -1368,10 +1522,13 @@ describe('realAgent：图片输入（P2-4）', () => {
     await runRealAgent(
       ctx,
       { prompt: '看图', attachments: Array.from({ length: 5 }, () => img()) },
-      { model }
+      { model },
     );
     expect(calls).toHaveLength(0);
-    const deltas = ctx.events.filter((e) => e.method === EVENTS.MessageDelta).map((e) => e.params.delta).join('');
+    const deltas = ctx.events
+      .filter((e) => e.method === EVENTS.MessageDelta)
+      .map((e) => e.params.delta)
+      .join('');
     expect(deltas).toContain('最多');
   });
 
@@ -1385,10 +1542,16 @@ describe('realAgent：图片输入（P2-4）', () => {
         attachments: [
           { kind: 'text', text: '一段纯文本' },
           img(),
-          { kind: 'selection', path: file, name: 'a.txt', range: { startLine: 1, endLine: 2 }, content: 'x' },
+          {
+            kind: 'selection',
+            path: file,
+            name: 'a.txt',
+            range: { startLine: 1, endLine: 2 },
+            content: 'x',
+          },
         ],
       },
-      { model }
+      { model },
     );
 
     expect(calls).toHaveLength(1);
@@ -1412,14 +1575,22 @@ describe('realAgent：图片输入（P2-4）', () => {
         turn++;
         // content 必须给：assistant 消息会带着它回灌，undefined 会让下一轮的 token 估算炸掉
         if (turn <= 2) {
-          return { reasoning: '', content: '我先看看。', toolCalls: [{ tool: 'read_file', input: { path: big }, id: `c${turn}` }] };
+          return {
+            reasoning: '',
+            content: '我先看看。',
+            toolCalls: [{ tool: 'read_file', input: { path: big }, id: `c${turn}` }],
+          };
         }
         opts.onChunk?.({ type: 'content', text: 'done' });
         return { reasoning: '', content: 'done' };
       },
     };
 
-    await runRealAgent(ctx, { prompt: '看图', attachments: [img()] }, { model, maxContextTokens: 100, maxToolRounds: 4 });
+    await runRealAgent(
+      ctx,
+      { prompt: '看图', attachments: [img()] },
+      { model, maxContextTokens: 100, maxToolRounds: 4 },
+    );
 
     expect(seen.length).toBe(3);
     // 每轮都被裁到 system+user，而 user 里那把图还在（图片是"提问本身"，丢了它整轮就没意义）
@@ -1543,7 +1714,9 @@ describe('realAgent：结构化轨迹（P2-8）', () => {
       commandRunner: async () => ({ exitCode: 0, stdout: 'ok', stderr: '' }),
     });
     await waitEvent(ctx, EVENTS.ApprovalRequest);
-    const req = trajs(ctx).find((t) => t.kind === 'approval' && t.detail.includes('approval.request'));
+    const req = trajs(ctx).find(
+      (t) => t.kind === 'approval' && t.detail.includes('approval.request'),
+    );
     expect(req.tool).toBe('bash_execute');
     ctx.waiters[0].resolve(true);
     await run;
@@ -1554,7 +1727,11 @@ describe('realAgent：结构化轨迹（P2-8）', () => {
     // 而不是任何本地推断。第三条是本项的核心回归点：
     //   chmod 的**风险等级是 medium**（MEDIUM_RISK_PATTERNS），**信任粒度却是 exact**
     //   （trust.ts 的 HIGH_RISK_PROGRAMS）。两张表不同源 —— 用 risk 猜必然写错文案。
-    const cases: Array<{ command: string; kind: 'exact' | 'prefix'; risk: 'low' | 'medium' | 'high' }> = [
+    const cases: Array<{
+      command: string;
+      kind: 'exact' | 'prefix';
+      risk: 'low' | 'medium' | 'high';
+    }> = [
       { command: 'npm run build', kind: 'prefix', risk: 'medium' },
       { command: 'rm build.txt', kind: 'exact', risk: 'medium' },
       { command: 'chmod +x a.sh', kind: 'exact', risk: 'medium' },
@@ -1605,7 +1782,10 @@ describe('realAgent：写入类连续失败收敛（批次 11-2）', () => {
   it('连续 3 次写入失败即停：不再请求模型，且如实报「未完成」', async () => {
     const ctx = makeCtx();
     const calls = { n: 0 };
-    const model = counting([outsideWrite, outsideWrite, outsideWrite, { content: '不该被请求到' }], calls);
+    const model = counting(
+      [outsideWrite, outsideWrite, outsideWrite, { content: '不该被请求到' }],
+      calls,
+    );
     await runRealAgent(ctx, baseParams, { model });
 
     // 恰好 3 次：第 4 个脚本回合从未被消费，它就是"没有继续问"的证据。
@@ -1613,17 +1793,27 @@ describe('realAgent：写入类连续失败收敛（批次 11-2）', () => {
     expect(calls.n).toBe(3);
 
     // 修正 A：写入类工具现在与只读分支对等，started / executed / 迹线三样都有
-    expect(ctx.events.filter((e) => e.method === EVENTS.ToolStarted && e.params.tool === 'write_file').length).toBe(3);
-    expect(ctx.events.filter((e) => e.method === EVENTS.ToolExecuted && e.params.tool === 'write_file').length).toBe(3);
+    expect(
+      ctx.events.filter((e) => e.method === EVENTS.ToolStarted && e.params.tool === 'write_file')
+        .length,
+    ).toBe(3);
+    expect(
+      ctx.events.filter((e) => e.method === EVENTS.ToolExecuted && e.params.tool === 'write_file')
+        .length,
+    ).toBe(3);
     const failedSteps = ctx.events.filter(
-      (e) => e.method === EVENTS.Trajectory && e.params.tool === 'write_file' && e.params.ok === false
+      (e) =>
+        e.method === EVENTS.Trajectory && e.params.tool === 'write_file' && e.params.ok === false,
     );
     expect(failedSteps.length).toBe(3);
     expect(failedSteps.every((e) => e.params.errorKind === 'write-failed')).toBe(true);
 
     // 收尾：error 而非 completed（会话确实没完成），文案说清连续 / 阈值 / 未继续尝试
     expect(ctx.events.find((e) => e.method === EVENTS.SessionEnded)!.params.reason).toBe('error');
-    const text = ctx.events.filter((e) => e.method === EVENTS.MessageDelta).map((e) => e.params.delta).join('');
+    const text = ctx.events
+      .filter((e) => e.method === EVENTS.MessageDelta)
+      .map((e) => e.params.delta)
+      .join('');
     expect(text).toContain('连续失败 3 次');
     expect(text).toContain('已停止继续尝试');
     expect(text).not.toContain('已完成');
@@ -1637,19 +1827,26 @@ describe('realAgent：写入类连续失败收敛（批次 11-2）', () => {
       [
         outsideWrite,
         outsideWrite,
-        { toolcall: { tool: 'write_file', input: { path: path.join(root, 'written.txt'), content: 'hello' } } },
+        {
+          toolcall: {
+            tool: 'write_file',
+            input: { path: path.join(root, 'written.txt'), content: 'hello' },
+          },
+        },
         outsideWrite,
         outsideWrite,
         { content: '收尾' },
       ],
-      calls
+      calls,
     );
     await runRealAgent(ctx, baseParams, { model });
 
     // 6 次请求全部发生。若按**累计**口径，第 5 次工具失败时累计 4 >= 3 就会在第 5 轮停机，
     // 这里会变成 5 —— 这条断言就是两种口径的分界线。
     expect(calls.n).toBe(6);
-    expect(ctx.events.some((e) => e.method === EVENTS.SessionEnded && e.params.reason === 'completed')).toBe(true);
+    expect(
+      ctx.events.some((e) => e.method === EVENTS.SessionEnded && e.params.reason === 'completed'),
+    ).toBe(true);
     expect(fs.readFileSync(path.join(root, 'written.txt'), 'utf8')).toBe('hello');
   });
 
@@ -1658,17 +1855,24 @@ describe('realAgent：写入类连续失败收敛（批次 11-2）', () => {
     const outside = path.join(root, '..', 'secret.txt');
     const readOutside: FakeTurn = { toolcall: { tool: 'read_file', input: { path: outside } } };
     const calls = { n: 0 };
-    const model = counting([readOutside, readOutside, readOutside, readOutside, { content: '收尾' }], calls);
+    const model = counting(
+      [readOutside, readOutside, readOutside, readOutside, { content: '收尾' }],
+      calls,
+    );
     await runRealAgent(ctx, baseParams, { model });
 
     expect(calls.n).toBe(5);
-    expect(ctx.events.some((e) => e.method === EVENTS.SessionEnded && e.params.reason === 'completed')).toBe(true);
+    expect(
+      ctx.events.some((e) => e.method === EVENTS.SessionEnded && e.params.reason === 'completed'),
+    ).toBe(true);
   });
 
   it('bash 非零退出不触发：grep 无匹配、tsc 报错都是正常信息', async () => {
     const ctx = makeCtx();
     ctx.isTrusted = () => true; // 免审批，直接跑到命令执行
-    const grep: FakeTurn = { toolcall: { tool: 'bash_execute', input: { command: 'grep zzz a.txt' } } };
+    const grep: FakeTurn = {
+      toolcall: { tool: 'bash_execute', input: { command: 'grep zzz a.txt' } },
+    };
     const calls = { n: 0 };
     // 连续 4 次非零退出。若把 bash 计入熔断，第 3 次就会停机
     const model = counting([grep, grep, grep, grep, { content: '收尾' }], calls);
@@ -1678,24 +1882,34 @@ describe('realAgent：写入类连续失败收敛（批次 11-2）', () => {
     });
 
     expect(calls.n).toBe(5);
-    expect(ctx.events.some((e) => e.method === EVENTS.SessionEnded && e.params.reason === 'completed')).toBe(true);
+    expect(
+      ctx.events.some((e) => e.method === EVENTS.SessionEnded && e.params.reason === 'completed'),
+    ).toBe(true);
   });
 
   it('用户连续拒绝不触发：那是人的决定，不是系统故障', async () => {
     const ctx = makeCtx();
     ctx.waitForUser = () => Promise.resolve(false);
     const rejectedWrite: FakeTurn = {
-      toolcall: { tool: 'write_file', input: { path: path.join(root, 'rejected.txt'), content: 'x' } },
+      toolcall: {
+        tool: 'write_file',
+        input: { path: path.join(root, 'rejected.txt'), content: 'x' },
+      },
     };
     const calls = { n: 0 };
-    const model = counting([rejectedWrite, rejectedWrite, rejectedWrite, { content: '收尾' }], calls);
+    const model = counting(
+      [rejectedWrite, rejectedWrite, rejectedWrite, { content: '收尾' }],
+      calls,
+    );
     await runRealAgent(ctx, baseParams, { model });
 
     expect(calls.n).toBe(4);
-    expect(ctx.events.some((e) => e.method === EVENTS.SessionEnded && e.params.reason === 'completed')).toBe(true);
+    expect(
+      ctx.events.some((e) => e.method === EVENTS.SessionEnded && e.params.reason === 'completed'),
+    ).toBe(true);
     // 但拒绝本身仍然可见：迹线里分类为 approval-denied（可见 ≠ 计入熔断）
     const denied = ctx.events.filter(
-      (e) => e.method === EVENTS.Trajectory && e.params.errorKind === 'approval-denied'
+      (e) => e.method === EVENTS.Trajectory && e.params.errorKind === 'approval-denied',
     );
     expect(denied.length).toBeGreaterThanOrEqual(3);
   });
@@ -1708,7 +1922,9 @@ describe('realAgent：写入类连续失败收敛（批次 11-2）', () => {
       maxWriteFailures: 1,
     });
     expect(n1.n).toBe(1);
-    expect(c1.events.some((e) => e.method === EVENTS.SessionEnded && e.params.reason === 'error')).toBe(true);
+    expect(
+      c1.events.some((e) => e.method === EVENTS.SessionEnded && e.params.reason === 'error'),
+    ).toBe(true);
 
     const c2 = makeCtx();
     const n2 = { n: 0 };
@@ -1717,7 +1933,9 @@ describe('realAgent：写入类连续失败收敛（批次 11-2）', () => {
       maxWriteFailures: 10,
     });
     expect(n2.n).toBe(4);
-    expect(c2.events.some((e) => e.method === EVENTS.SessionEnded && e.params.reason === 'completed')).toBe(true);
+    expect(
+      c2.events.some((e) => e.method === EVENTS.SessionEnded && e.params.reason === 'completed'),
+    ).toBe(true);
   });
 });
 
@@ -1757,7 +1975,9 @@ describe('realAgent：宿主侧硬约束（扇出 / 累计花费 / 413 降级）
     expect(contentToText(toolMsgs[0].content)).not.toContain('未执行');
     expect(contentToText(toolMsgs[2].content)).toContain('未执行');
     expect(
-      ctx.events.some((e) => e.method === EVENTS.Trajectory && String(e.params.detail).includes('超过上限 2'))
+      ctx.events.some(
+        (e) => e.method === EVENTS.Trajectory && String(e.params.detail).includes('超过上限 2'),
+      ),
     ).toBe(true);
   });
 
@@ -1770,7 +1990,11 @@ describe('realAgent：宿主侧硬约束（扇出 / 累计花费 / 413 降级）
         if (isTitleRequest(messages)) return { reasoning: '', content: '测试标题' };
         if (opts?.tools) {
           toolRounds++;
-          return { reasoning: '', content: '', toolCalls: [{ tool: 'read_file', input: { path: file }, id: 'c1' }] };
+          return {
+            reasoning: '',
+            content: '',
+            toolCalls: [{ tool: 'read_file', input: { path: file }, id: 'c1' }],
+          };
         }
         finalAnswers++;
         return { reasoning: '', content: '基于已读内容作答' };
@@ -1783,14 +2007,20 @@ describe('realAgent：宿主侧硬约束（扇出 / 累计花费 / 413 降级）
     expect(toolRounds).toBe(1); // 只发出一次带工具的请求，第二轮被闸门拦下
     expect(finalAnswers).toBe(1); // 收束仍发生：预算到顶也要给用户一段解释
     expect(
-      ctx.events.some((e) => e.method === EVENTS.MessageDelta && String(e.params.delta).includes('已达上限'))
+      ctx.events.some(
+        (e) => e.method === EVENTS.MessageDelta && String(e.params.delta).includes('已达上限'),
+      ),
     ).toBe(true);
     expect(
       ctx.events.some(
-        (e) => e.method === EVENTS.Trajectory && String(e.params.detail).includes('累计 token 预算已达上限')
-      )
+        (e) =>
+          e.method === EVENTS.Trajectory &&
+          String(e.params.detail).includes('累计 token 预算已达上限'),
+      ),
     ).toBe(true);
-    expect(ctx.events.some((e) => e.method === EVENTS.SessionEnded && e.params.reason === 'completed')).toBe(true);
+    expect(
+      ctx.events.some((e) => e.method === EVENTS.SessionEnded && e.params.reason === 'completed'),
+    ).toBe(true);
   });
 
   it('413 降级：预算砍半后重试成功，并留下降级轨迹', async () => {
@@ -1804,7 +2034,11 @@ describe('realAgent：宿主侧硬约束（扇出 / 累计花费 / 413 降级）
         if (isTitleRequest(messages)) return { reasoning: '', content: '测试标题' };
         n++;
         if (n === 1) {
-          return { reasoning: '', content: '', toolCalls: [{ tool: 'read_file', input: { path: huge }, id: 'c1' }] };
+          return {
+            reasoning: '',
+            content: '',
+            toolCalls: [{ tool: 'read_file', input: { path: huge }, id: 'c1' }],
+          };
         }
         if (n === 2) {
           // 上游判定请求体过大：错误上带状态码，模型层据此判定 4xx 不自动重试
@@ -1823,10 +2057,14 @@ describe('realAgent：宿主侧硬约束（扇出 / 累计花费 / 413 降级）
     expect(n).toBe(3); // 原请求 + 被 413 拒绝 + 降级重试
     expect(
       ctx.events.some(
-        (e) => e.method === EVENTS.Trajectory && String(e.params.detail).includes('请求体过大（HTTP 413）')
-      )
+        (e) =>
+          e.method === EVENTS.Trajectory &&
+          String(e.params.detail).includes('请求体过大（HTTP 413）'),
+      ),
     ).toBe(true);
-    expect(ctx.events.some((e) => e.method === EVENTS.SessionEnded && e.params.reason === 'completed')).toBe(true);
+    expect(
+      ctx.events.some((e) => e.method === EVENTS.SessionEnded && e.params.reason === 'completed'),
+    ).toBe(true);
   });
 
   it('413 且已推送过增量：不重试（否则正文会在气泡里重复一遍）', async () => {
@@ -1847,7 +2085,9 @@ describe('realAgent：宿主侧硬约束（扇出 / 累计花费 / 413 降级）
     await runRealAgent(ctx, baseParams, { model });
 
     expect(n).toBe(1); // 没有第二次请求
-    expect(ctx.events.some((e) => e.method === EVENTS.SessionEnded && e.params.reason === 'error')).toBe(true);
+    expect(
+      ctx.events.some((e) => e.method === EVENTS.SessionEnded && e.params.reason === 'error'),
+    ).toBe(true);
   });
 });
 
@@ -1896,7 +2136,9 @@ describe('realAgent：长期记忆', () => {
 
     expect(seen[0].system).toContain('你是 dsh');
     expect(seen[0].system).toContain('本项目用 pnpm');
-    expect(seen[0].system.indexOf('本项目用 pnpm')).toBeGreaterThan(seen[0].system.indexOf('你是 dsh'));
+    expect(seen[0].system.indexOf('本项目用 pnpm')).toBeGreaterThan(
+      seen[0].system.indexOf('你是 dsh'),
+    );
   });
 
   it('没有记忆层时一个字都不加（缺省行为不变）', async () => {
@@ -1912,7 +2154,9 @@ describe('realAgent：长期记忆', () => {
     const withMemory = makeCtx();
     withMemory.saveMemory = () => ({ ok: true, message: 'ok' });
     const seenA: SeenCall[] = [];
-    await runRealAgent(withMemory, baseParams, { model: recordingModel([{ content: '好' }], seenA) });
+    await runRealAgent(withMemory, baseParams, {
+      model: recordingModel([{ content: '好' }], seenA),
+    });
     expect(seenA[0].tools).toContain('remember');
 
     const without = makeCtx();
@@ -1934,7 +2178,7 @@ describe('realAgent：长期记忆', () => {
         { toolcall: { tool: 'remember', input: { text: '用 pnpm 而不是 npm' } } },
         { content: '记住了' },
       ],
-      seen
+      seen,
     );
 
     const task = runRealAgent(ctx, baseParams, { model });
@@ -1947,10 +2191,14 @@ describe('realAgent：长期记忆', () => {
     await task;
 
     expect(saved).toEqual(['用 pnpm 而不是 npm']);
-    const te = ctx.events.find((e) => e.method === EVENTS.ToolExecuted && e.params.tool === 'remember');
+    const te = ctx.events.find(
+      (e) => e.method === EVENTS.ToolExecuted && e.params.tool === 'remember',
+    );
     expect(te?.params.ok).toBe(true);
     expect(String(te?.params.output)).toContain('已记入长期记忆');
-    expect(ctx.events.some((e) => e.method === EVENTS.SessionEnded && e.params.reason === 'completed')).toBe(true);
+    expect(
+      ctx.events.some((e) => e.method === EVENTS.SessionEnded && e.params.reason === 'completed'),
+    ).toBe(true);
   });
 
   it('用户拒绝则不写入，并明确告诉模型不要重复提', async () => {
@@ -1961,11 +2209,8 @@ describe('realAgent：长期记忆', () => {
       return { ok: true, message: 'ok' };
     };
     const model = recordingModel(
-      [
-        { toolcall: { tool: 'remember', input: { text: '这条不该被记住' } } },
-        { content: '好的' },
-      ],
-      []
+      [{ toolcall: { tool: 'remember', input: { text: '这条不该被记住' } } }, { content: '好的' }],
+      [],
     );
 
     const task = runRealAgent(ctx, baseParams, { model });
@@ -1975,7 +2220,9 @@ describe('realAgent：长期记忆', () => {
     await task;
 
     expect(saved).toEqual([]);
-    const te = ctx.events.find((e) => e.method === EVENTS.ToolExecuted && e.params.tool === 'remember');
+    const te = ctx.events.find(
+      (e) => e.method === EVENTS.ToolExecuted && e.params.tool === 'remember',
+    );
     expect(te?.params.ok).toBe(false);
     // 回灌给模型的文本要能劝住"再试一次"
     expect(String(te?.params.output)).toContain('没有同意');

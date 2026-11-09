@@ -53,7 +53,7 @@ export class DirtyTracker implements vscode.Disposable {
       vscode.workspace.onDidOpenTextDocument(onChange),
       // 保存 / 关闭都会让文件离开脏集合，需要立刻把覆盖层里的旧内容撤掉
       vscode.workspace.onDidSaveTextDocument(() => this.schedule()),
-      vscode.workspace.onDidCloseTextDocument(() => this.schedule())
+      vscode.workspace.onDidCloseTextDocument(() => this.schedule()),
     );
   }
 

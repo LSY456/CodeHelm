@@ -45,7 +45,12 @@ import {
 } from '../../shared/protocol';
 import { AgentContext, runFakeAgent } from './agent';
 import { DirtyOverlay } from './dirtyOverlay';
-import { ChatModel, createKeywordFakeModel, createModel as createProviderModel, withRetry } from './model';
+import {
+  ChatModel,
+  createKeywordFakeModel,
+  createModel as createProviderModel,
+  withRetry,
+} from './model';
 import { RealAgentConfig, runRealAgent } from './realAgent';
 import { DEFAULT_APPROVAL_TTL_MS, Session, SessionManager } from './sessionManager';
 import {
@@ -99,7 +104,10 @@ const MAX_READ_BYTES = 1024 * 1024; // file.read 单文件上限 1MB
  *
  * 幂等：发射方自己算过（`changedFiles` 已有值）就不覆盖，以它为准。
  */
-export function withChangedFiles<T extends { changedFiles?: number }>(params: T, count: () => number): T {
+export function withChangedFiles<T extends { changedFiles?: number }>(
+  params: T,
+  count: () => number,
+): T {
   if (!params || typeof params !== 'object') return params;
   if (params.changedFiles !== undefined) return params;
   try {
@@ -212,7 +220,9 @@ export async function startDaemonServer(opts: DaemonServerOptions): Promise<Daem
   // B1 信任记忆：免审批白名单，持久化于 <workspace>/.dsh/trust.json（0600，用户可审阅/删除）
   const trustStore = new TrustStore({ file: path.join(opts.workspaceRoot, '.dsh', 'trust.json') });
   // 长期记忆：跨会话保留的用户偏好，持久化于 <workspace>/.dsh/memory.json（0600，原子写）
-  const memoryStore = new MemoryStore({ file: path.join(opts.workspaceRoot, '.dsh', 'memory.json') });
+  const memoryStore = new MemoryStore({
+    file: path.join(opts.workspaceRoot, '.dsh', 'memory.json'),
+  });
   // P2-6 会话级事务回滚：影子快照落在 <workspace>/.dsh/snapshots/<会话>/（0700 / 0600）
   const snapshots = new SessionSnapshotStore({
     root: path.join(opts.workspaceRoot, '.dsh', 'snapshots'),
@@ -236,7 +246,7 @@ export async function startDaemonServer(opts: DaemonServerOptions): Promise<Daem
         baseURL: rt.baseURL || undefined,
         apiKey: rt.apiKey,
         model: rt.model || undefined,
-      })
+      }),
     );
   }
 
@@ -324,7 +334,7 @@ export async function startDaemonServer(opts: DaemonServerOptions): Promise<Daem
    */
   function resolvePath(
     caps: NormalizedCapabilities,
-    target: string
+    target: string,
   ): { resolved: string } | { error: string } {
     // 双重约束（工作区 + allowedDirs）抽到 serverGuards.resolvePathWithin（P1-17），此处只注入本实例的工作区根
     return resolvePathWithin(opts.workspaceRoot, caps.allowedDirs, target);
@@ -341,7 +351,7 @@ export async function startDaemonServer(opts: DaemonServerOptions): Promise<Daem
    */
   function readEffective(
     conn: Connection,
-    resolved: string
+    resolved: string,
   ): { content: string; dirty: boolean } | undefined {
     const overlay = conn.dirty.get(resolved);
     if (overlay !== undefined) return { content: overlay, dirty: true };
@@ -390,20 +400,33 @@ export async function startDaemonServer(opts: DaemonServerOptions): Promise<Daem
           if (p.model?.idleTimeoutMs !== undefined) rt.idleTimeoutMs = p.model.idleTimeoutMs;
           // Agent 循环预算（P2-2）：区间合法性在扩展侧写入配置时就已收敛，这里只做透传
           if (p.model?.maxToolRounds !== undefined) rt.maxToolRounds = p.model.maxToolRounds;
-          if (p.model?.maxContextTokens !== undefined) rt.maxContextTokens = p.model.maxContextTokens;
+          if (p.model?.maxContextTokens !== undefined)
+            rt.maxContextTokens = p.model.maxContextTokens;
           // 批次 11-2：写入类连续失败阈值。扩展侧写入时已钳制，这里再钳到 [1,20] ——
           // daemon 是安全边界，不采信"上游已经校验过"（协议允许任意客户端接入）。
-          if (p.model?.maxWriteFailures !== undefined && Number.isFinite(p.model.maxWriteFailures)) {
+          if (
+            p.model?.maxWriteFailures !== undefined &&
+            Number.isFinite(p.model.maxWriteFailures)
+          ) {
             rt.maxWriteFailures = Math.min(20, Math.max(1, Math.floor(p.model.maxWriteFailures)));
           }
           // 单轮工具调用上限：同样在 daemon 侧再钳一次（协议对任意客户端开放）。
           // 下限 1：配成 0 等于"一个工具都不许用"，那是误配而不是意图。
-          if (p.model?.maxToolCallsPerRound !== undefined && Number.isFinite(p.model.maxToolCallsPerRound)) {
-            rt.maxToolCallsPerRound = Math.min(50, Math.max(1, Math.floor(p.model.maxToolCallsPerRound)));
+          if (
+            p.model?.maxToolCallsPerRound !== undefined &&
+            Number.isFinite(p.model.maxToolCallsPerRound)
+          ) {
+            rt.maxToolCallsPerRound = Math.min(
+              50,
+              Math.max(1, Math.floor(p.model.maxToolCallsPerRound)),
+            );
           }
           // 累计 token 预算：`<= 0` 是**显式的关闭意图**，必须原样保留，不能被钳成最小值 ——
           // 否则用户关不掉这道闸门，只能被迫接受一个自己没选的数。
-          if (p.model?.maxSessionTokens !== undefined && Number.isFinite(p.model.maxSessionTokens)) {
+          if (
+            p.model?.maxSessionTokens !== undefined &&
+            Number.isFinite(p.model.maxSessionTokens)
+          ) {
             const wanted = Math.floor(p.model.maxSessionTokens);
             rt.maxSessionTokens = wanted <= 0 ? 0 : Math.min(50_000_000, wanted);
           }
@@ -456,11 +479,21 @@ export async function startDaemonServer(opts: DaemonServerOptions): Promise<Daem
           }
           const session = sessions.get(p.sessionId ?? conn.currentSessionId);
           if (!session) {
-            sendError(conn.ws, req.id, ERROR_CODES.NotFound, `session 不存在: ${p.sessionId ?? conn.currentSessionId}`);
+            sendError(
+              conn.ws,
+              req.id,
+              ERROR_CODES.NotFound,
+              `session 不存在: ${p.sessionId ?? conn.currentSessionId}`,
+            );
             return;
           }
           if (!session.canStart()) {
-            sendError(conn.ws, req.id, ERROR_CODES.Busy, `session ${session.id} 正在运行中，请先取消或等待完成`);
+            sendError(
+              conn.ws,
+              req.id,
+              ERROR_CODES.Busy,
+              `session ${session.id} 正在运行中，请先取消或等待完成`,
+            );
             return;
           }
           const maxConcurrency = conn.capabilities.maxConcurrency;
@@ -496,7 +529,9 @@ export async function startDaemonServer(opts: DaemonServerOptions): Promise<Daem
               // 面板自己数 file.patch.result 做不到 —— 「已应用到编辑器缓冲区、尚未落盘」
               // 那条通路它看不到，数出来的会比真能回滚的少。
               if (method === EVENTS.SessionEnded) {
-                withChangedFiles(params as { changedFiles?: number }, () => snapshots.count(session.id));
+                withChangedFiles(params as { changedFiles?: number }, () =>
+                  snapshots.count(session.id),
+                );
               }
               session.emit(method, params);
               // 轨迹持久化（P3.4）：仅 trajectory.record 事件落盘
@@ -506,7 +541,10 @@ export async function startDaemonServer(opts: DaemonServerOptions): Promise<Daem
             },
             waitForUser: (kind, snapshot) => {
               if (kind === 'approval') {
-                return session.registerApproval(snapshot as EventApprovalRequest, conn.approvalTtlMs);
+                return session.registerApproval(
+                  snapshot as EventApprovalRequest,
+                  conn.approvalTtlMs,
+                );
               }
               if (kind === 'plan') {
                 return session.registerPlan(snapshot as EventPlanRequest, conn.approvalTtlMs);
@@ -551,7 +589,9 @@ export async function startDaemonServer(opts: DaemonServerOptions): Promise<Daem
               const eff = readEffective(conn, r.resolved);
               if (!eff) return undefined;
               const cap = maxBytes ?? MAX_READ_BYTES;
-              return eff.content.length > cap ? eff.content.slice(0, cap) + '\n…[truncated]' : eff.content;
+              return eff.content.length > cap
+                ? eff.content.slice(0, cap) + '\n…[truncated]'
+                : eff.content;
             },
             // P0-1：目标是否处于「编辑器未保存」状态（供 agent 给输出加标注）
             isDirty: (target) => {
@@ -625,7 +665,7 @@ export async function startDaemonServer(opts: DaemonServerOptions): Promise<Daem
               conn.ws,
               req.id,
               ERROR_CODES.NotFound,
-              `session 不存在: ${p?.sessionId ?? conn.currentSessionId}`
+              `session 不存在: ${p?.sessionId ?? conn.currentSessionId}`,
             );
             return;
           }
@@ -636,20 +676,20 @@ export async function startDaemonServer(opts: DaemonServerOptions): Promise<Daem
               conn.ws,
               req.id,
               ERROR_CODES.Busy,
-              `session ${session.id} 正在运行中，请先取消或等待本轮结束后再回滚`
+              `session ${session.id} 正在运行中，请先取消或等待本轮结束后再回滚`,
             );
             return;
           }
           // 脏文档判定走**本连接**的覆盖层（与写盘侧同源）：文件此刻在编辑器里有未保存改动
           // 就一律跳过，绝不覆盖用户正在编辑的内容。
           const result: SessionRollbackResult = snapshots.restore(session.id, (resolved) =>
-            conn.dirty.has(resolved)
+            conn.dirty.has(resolved),
           );
           console.log(
             `[rollback] 会话 ${session.id}：还原 ${result.restored.length}、删除 ${result.deleted.length}、` +
               `脏跳过 ${result.skippedDirty.length}、内容已变 ${result.changedAfter.length}、` +
               `不可还原 ${result.unrestorable.length}、失败 ${result.failed.length}` +
-              `${result.unrecorded > 0 ? `、未记录 ${result.unrecorded}` : ''}`
+              `${result.unrecorded > 0 ? `、未记录 ${result.unrecorded}` : ''}`,
           );
           sendResult(conn.ws, req.id, result);
           return;
@@ -755,7 +795,12 @@ export async function startDaemonServer(opts: DaemonServerOptions): Promise<Daem
             return;
           }
           // P0-1：applyInEditor = 客户端已把改动写进编辑器缓冲区，agent 侧据此跳过落盘
-          const r = session.respondPatch(p?.patchId ?? '', !!p?.accept, p?.content, !!p?.applyInEditor);
+          const r = session.respondPatch(
+            p?.patchId ?? '',
+            !!p?.accept,
+            p?.content,
+            !!p?.applyInEditor,
+          );
           const patchErr = pendingRespondError('patch', r, p?.patchId ?? '');
           if (patchErr) {
             sendError(conn.ws, req.id, patchErr.code, patchErr.message);
@@ -784,7 +829,12 @@ export async function startDaemonServer(opts: DaemonServerOptions): Promise<Daem
               dirty: eff.dirty,
             });
           } catch (e) {
-            sendError(conn.ws, req.id, ERROR_CODES.InternalError, `读取失败: ${e instanceof Error ? e.message : String(e)}`);
+            sendError(
+              conn.ws,
+              req.id,
+              ERROR_CODES.InternalError,
+              `读取失败: ${e instanceof Error ? e.message : String(e)}`,
+            );
           }
           return;
         }
@@ -808,7 +858,12 @@ export async function startDaemonServer(opts: DaemonServerOptions): Promise<Daem
           sendError(conn.ws, req.id, ERROR_CODES.MethodNotFound, `Method not found: ${req.method}`);
       }
     } catch (err) {
-      sendError(conn.ws, req.id, ERROR_CODES.InternalError, err instanceof Error ? err.message : String(err));
+      sendError(
+        conn.ws,
+        req.id,
+        ERROR_CODES.InternalError,
+        err instanceof Error ? err.message : String(err),
+      );
     }
   }
 
@@ -823,7 +878,12 @@ export async function startDaemonServer(opts: DaemonServerOptions): Promise<Daem
     if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
   }
 
-  function sendError(ws: WebSocket, id: number | string | null, code: number, message: string): void {
+  function sendError(
+    ws: WebSocket,
+    id: number | string | null,
+    code: number,
+    message: string,
+  ): void {
     const msg: JsonRpcResponse = { jsonrpc: '2.0', id, error: { code, message } };
     if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
   }

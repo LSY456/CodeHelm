@@ -34,7 +34,12 @@ import {
   ToolDefinition,
 } from './model';
 import { TrajectoryMeta } from '../../shared/protocol';
-import { createToolCallFenceFilter, parseToolCalls, ToolCall, ToolCallFenceFilter } from './toolcall';
+import {
+  createToolCallFenceFilter,
+  parseToolCalls,
+  ToolCall,
+  ToolCallFenceFilter,
+} from './toolcall';
 import {
   classifyCommandRisk,
   CommandPolicy,
@@ -146,7 +151,10 @@ const TOOL_DEFINITIONS: ToolDefinition[] = [
           type: 'string',
           description: '文件路径：工作区内绝对路径，或相对工作区的路径（如 src/daemon/tools.ts）',
         },
-        startLine: { type: 'number', description: '起始行（1-based，可选；配合 endLine 精读片段）' },
+        startLine: {
+          type: 'number',
+          description: '起始行（1-based，可选；配合 endLine 精读片段）',
+        },
         endLine: { type: 'number', description: '结束行（1-based 含，可选）' },
       },
       required: ['path'],
@@ -160,7 +168,8 @@ const TOOL_DEFINITIONS: ToolDefinition[] = [
       properties: {
         path: {
           type: 'string',
-          description: '目录路径：相对工作区（如 src、`src/daemon`；`.` 表示工作区根）或绝对路径；缺省为工作区根',
+          description:
+            '目录路径：相对工作区（如 src、`src/daemon`；`.` 表示工作区根）或绝对路径；缺省为工作区根',
         },
       },
     },
@@ -251,7 +260,8 @@ const REMEMBER_TOOL: ToolDefinition = {
     properties: {
       text: {
         type: 'string',
-        description: '一句话说明要记住什么（如「本项目禁用 npm，一律用 pnpm」；不要换行，不超过 200 字）',
+        description:
+          '一句话说明要记住什么（如「本项目禁用 npm，一律用 pnpm」；不要换行，不超过 200 字）',
       },
     },
     required: ['text'],
@@ -260,18 +270,17 @@ const REMEMBER_TOOL: ToolDefinition = {
 
 /** 只读工具的定义子集（计划模式的 tools 参数）。见 `planMode.ts` 的 `READONLY_TOOL_NAMES`。 */
 const READONLY_TOOL_DEFINITIONS: ToolDefinition[] = TOOL_DEFINITIONS.filter((t) =>
-  READONLY_TOOL_NAMES.includes(t.name)
+  READONLY_TOOL_NAMES.includes(t.name),
 );
 
 /** 计划阶段的结局。`ok:false` 时调用方据此收尾（已自行播报原因的不重复播报）。 */
 type PlanPhaseOutcome =
-  | { ok: true; plan: string }
-  | { ok: false; reason: 'canceled' | 'error' | 'empty' };
+  { ok: true; plan: string } | { ok: false; reason: 'canceled' | 'error' | 'empty' };
 
 export async function runRealAgent(
   ctx: AgentContext,
   params: SessionSendParams,
-  config: RealAgentConfig
+  config: RealAgentConfig,
 ): Promise<void> {
   const { prompt, attachments = [] } = params;
   // 缺省值取自协议里的单一来源（此前这里硬写 8，与 shared/protocol 各存一份，属同类漂移隐患）
@@ -312,7 +321,7 @@ export async function runRealAgent(
    */
   const recordModelUsage = (
     sent: ChatMessage[],
-    out: { content?: string; reasoning?: string }
+    out: { content?: string; reasoning?: string },
   ): void => {
     const prompt = estimateMessageTokens(sent);
     const completion = estimateTokens(out.content ?? '') + estimateTokens(out.reasoning ?? '');
@@ -335,7 +344,10 @@ export async function runRealAgent(
       code: ERROR_CODES.InvalidParams,
       message: `图片附件被拒绝：${imageCheck.reason}`,
     });
-    ctx.notify(EVENTS.MessageDelta, { sessionId: ctx.sessionId, delta: `\n\n> ⚠️ ${imageCheck.reason}\n\n` });
+    ctx.notify(EVENTS.MessageDelta, {
+      sessionId: ctx.sessionId,
+      delta: `\n\n> ⚠️ ${imageCheck.reason}\n\n`,
+    });
     ctx.notify(EVENTS.SessionEnded, { sessionId: ctx.sessionId, reason: 'error' });
     trajectory('system', `session 结束：error（图片附件被拒：${imageCheck.reason}）`);
     unsubscribeCancel?.();
@@ -344,10 +356,12 @@ export async function runRealAgent(
   // 用校验后的图片替换原附件（体积换成实测值、非法字段被剔除），非图片附件保持原样与原顺序
   const safeImages = [...imageCheck.images];
   const safeAttachments: Attachment[] = attachments.map((a) =>
-    a.kind === 'image' ? (safeImages.shift() as Attachment) : a
+    a.kind === 'image' ? (safeImages.shift() as Attachment) : a,
   );
 
-  const title = ctx.isCanceled() ? prompt.slice(0, TITLE_MAX) : await generateTitle(config.model, prompt);
+  const title = ctx.isCanceled()
+    ? prompt.slice(0, TITLE_MAX)
+    : await generateTitle(config.model, prompt);
   ctx.notify(EVENTS.SessionStarted, { sessionId: ctx.sessionId, title });
   trajectory('system', `session 开始（real agent）：${prompt.slice(0, 80)}`);
 
@@ -369,9 +383,8 @@ export async function runRealAgent(
    * `remember` 只在确实提供记忆层时才出现：没有落盘实现却给出工具定义，
    * 模型会反复尝试一件做不到的事，用户看到的是"它老想记点什么，但什么也没发生"。
    */
-  const toolDefinitions = typeof ctx.saveMemory === 'function'
-    ? [...TOOL_DEFINITIONS, REMEMBER_TOOL]
-    : TOOL_DEFINITIONS;
+  const toolDefinitions =
+    typeof ctx.saveMemory === 'function' ? [...TOOL_DEFINITIONS, REMEMBER_TOOL] : TOOL_DEFINITIONS;
 
   if (memorySection) {
     // 记忆会静默影响每一句回答，迹线是唯一能事后回答"它当时为什么这么写"的地方
@@ -386,13 +399,17 @@ export async function runRealAgent(
    * 单轮工具调用的执行上限（宿主侧硬约束）。钳到 >= 1：配成 0 等于"一个工具都不许用"，
    * 那是误配而不是意图 —— 想要"只用一轮"应该调 `maxToolRounds`。
    */
-  const maxToolCallsPerRound = Math.max(1, config.maxToolCallsPerRound ?? DEFAULT_MAX_TOOL_CALLS_PER_ROUND);
+  const maxToolCallsPerRound = Math.max(
+    1,
+    config.maxToolCallsPerRound ?? DEFAULT_MAX_TOOL_CALLS_PER_ROUND,
+  );
   /**
    * 整场会话的累计 token 预算。`<= 0` 是**显式的关闭意图**，转成"永不触发的上限"而不是
    * 在主循环里再加一个开关分支 —— 少一个条件就少一处写反的机会。
    */
   const configuredSessionTokens = config.maxSessionTokens ?? DEFAULT_MAX_SESSION_TOKENS;
-  const maxSessionTokens = configuredSessionTokens > 0 ? configuredSessionTokens : Number.POSITIVE_INFINITY;
+  const maxSessionTokens =
+    configuredSessionTokens > 0 ? configuredSessionTokens : Number.POSITIVE_INFINITY;
 
   /**
    * 展示层围栏过滤器（见下方 streamChunk 的说明）。
@@ -505,7 +522,10 @@ export async function runRealAgent(
    * 不在内部 try/catch 里收尾：失败之后怎么办由调用方按自己的语义决定（主循环报错并结束会话、
    * 收束返回 false 让外层报 error）。在这里吞掉只会丢掉"是哪个阶段失败的"这一上下文。
    */
-  async function sendModelRequest(stage: string, tools?: ToolDefinition[]): Promise<ChatCompletionResult> {
+  async function sendModelRequest(
+    stage: string,
+    tools?: ToolDefinition[],
+  ): Promise<ChatCompletionResult> {
     // 最多降级两次（预算 → 1/2 → 1/4）。再往下裁就只剩 system + user，降级已无意义。
     for (let attempt = 0; ; attempt++) {
       pushedSinceRequest = false;
@@ -514,7 +534,7 @@ export async function runRealAgent(
       if (trimmed.length < messages.length) {
         trajectory(
           'system',
-          `上下文裁剪${stage}：${messages.length} → ${trimmed.length} 条消息（预算 ${contextBudget} token）`
+          `上下文裁剪${stage}：${messages.length} → ${trimmed.length} 条消息（预算 ${contextBudget} token）`,
         );
         // 就地收缩：丢弃已裁剪掉的最旧轮次，避免完整历史（含大 tool 输出）随轮次累积占用内存
         messages.length = 0;
@@ -549,7 +569,10 @@ export async function runRealAgent(
         contextBudget = nextBudget;
         // 重试等同一次全新请求：过滤器里的半截缓冲不能带进下一份响应，否则围栏会被拆成两段
         if (fenceFilter) fenceFilter = createToolCallFenceFilter();
-        trajectory('system', `上游判定请求体过大（HTTP 413），上下文预算降为 ${contextBudget} token 后重试`);
+        trajectory(
+          'system',
+          `上游判定请求体过大（HTTP 413），上下文预算降为 ${contextBudget} token 后重试`,
+        );
       }
     }
   }
@@ -566,7 +589,7 @@ export async function runRealAgent(
   const requestFinalAnswer = async (
     // 文案沿用既有的「工具调用已达上限」：它同时用于面板上的兜底告知，
     // 改动会让用户看到一句与历史会话不同、也与既有测试不符的话。
-    stopReason = `工具调用已达上限（${maxRounds} 轮）`
+    stopReason = `工具调用已达上限（${maxRounds} 轮）`,
   ): Promise<boolean> => {
     // 收束请求刻意不提供工具：此时正文里若出现 fenced 块，它是**内容**（用户可能就是在问
     // 工具调用格式），而不是一次调用 —— 所以这里必须关掉过滤器。
@@ -584,7 +607,10 @@ export async function runRealAgent(
       if (ctx.isCanceled() || abort.signal.aborted) return true; // 取消由调用方另行判定
       ctx.notify(EVENTS.MessageDone, { sessionId: ctx.sessionId });
       if (!(result.content ?? '').trim()) {
-        ctx.notify(EVENTS.MessageDelta, { sessionId: ctx.sessionId, delta: exhaustedNotice(stopReason) });
+        ctx.notify(EVENTS.MessageDelta, {
+          sessionId: ctx.sessionId,
+          delta: exhaustedNotice(stopReason),
+        });
       }
       return true;
     } catch (err) {
@@ -595,7 +621,10 @@ export async function runRealAgent(
         code: ERROR_CODES.InternalError,
         message: `收束回答失败：${msg}`,
       });
-      ctx.notify(EVENTS.MessageDelta, { sessionId: ctx.sessionId, delta: exhaustedNotice(stopReason) });
+      ctx.notify(EVENTS.MessageDelta, {
+        sessionId: ctx.sessionId,
+        delta: exhaustedNotice(stopReason),
+      });
       // 返回 false 让调用方以 reason=error 收尾：已经报了 error，却宣称"已完成"是自相矛盾的，
       // 而"会话为什么结束"正是用户最需要看懂的信息。
       return false;
@@ -649,20 +678,24 @@ export async function runRealAgent(
         }
         if (failed) {
           console.error(
-            `[dsh-daemon] 计划阶段模型调用失败（session=${ctx.sessionId}）：${failed.message}`
+            `[dsh-daemon] 计划阶段模型调用失败（session=${ctx.sessionId}）：${failed.message}`,
           );
           ctx.notify(EVENTS.Error, {
             sessionId: ctx.sessionId,
             code: ERROR_CODES.InternalError,
             message: `计划阶段模型调用失败：${failed.message}`,
           });
-          ctx.notify(EVENTS.MessageDelta, { sessionId: ctx.sessionId, delta: '\n\n[计划阶段已中止]' });
+          ctx.notify(EVENTS.MessageDelta, {
+            sessionId: ctx.sessionId,
+            delta: '\n\n[计划阶段已中止]',
+          });
           failure = { ok: false, reason: 'error' };
           break;
         }
         ctx.notify(EVENTS.MessageDone, { sessionId: ctx.sessionId });
 
-        const calls = nativeToolCalls && nativeToolCalls.length > 0 ? nativeToolCalls : parseToolCalls(content);
+        const calls =
+          nativeToolCalls && nativeToolCalls.length > 0 ? nativeToolCalls : parseToolCalls(content);
         if (calls.length === 0) {
           plan = content.trim(); // 不再调工具 => 计划已流式输出完毕
           break;
@@ -672,7 +705,11 @@ export async function runRealAgent(
           if (ctx.isCanceled()) break;
           const toolOutput = await dispatchTool(ctx, call, caps, config, trajectory);
           // 计划阶段只有只读工具，不参与写入失败计数（批次 11-2 只数 write_file / apply_patch）
-          messages.push({ role: 'tool', content: `tool=${call.tool}\n${toolOutput.text}`, toolCallId: call.id });
+          messages.push({
+            role: 'tool',
+            content: `tool=${call.tool}\n${toolOutput.text}`,
+            toolCallId: call.id,
+          });
         }
       }
 
@@ -680,7 +717,7 @@ export async function runRealAgent(
         // 调研预算用尽仍在调工具：收束成一次不带工具定义的请求，逼模型把已知信息写成计划。
         trajectory(
           'system',
-          `计划阶段调研轮次已达上限（${DEFAULT_PLAN_MAX_ROUNDS} 轮），转为直接产出计划`
+          `计划阶段调研轮次已达上限（${DEFAULT_PLAN_MAX_ROUNDS} 轮），转为直接产出计划`,
         );
         messages.push({ role: 'user', content: PLAN_COLLAPSE_INSTRUCTION });
         fenceFilter = null; // 不提供工具时，正文里的围栏是内容而非调用（与 requestFinalAnswer 同理）
@@ -774,8 +811,16 @@ export async function runRealAgent(
     // 批准：计划与补充意见一起回灌，主循环据此执行（工具集恢复为完整清单）。
     // pinned：这两条是**用户的授权事实**，上下文裁剪必须跳过（批次 11-1）—— 计划模式的调研
     // 本身就占满预算，执行几轮后它们会漂到数组头部成为最先被丢的东西，模型随即"忘记"批准内容。
-    messages.push({ role: 'assistant', content: `【已批准的计划】\n${outcome.plan}`, pinned: true });
-    messages.push({ role: 'user', content: planApprovedInstruction(ctx.getPlanNote?.()), pinned: true });
+    messages.push({
+      role: 'assistant',
+      content: `【已批准的计划】\n${outcome.plan}`,
+      pinned: true,
+    });
+    messages.push({
+      role: 'user',
+      content: planApprovedInstruction(ctx.getPlanNote?.()),
+      pinned: true,
+    });
     trajectory('system', '计划已获批准，进入执行阶段');
   }
 
@@ -814,7 +859,6 @@ export async function runRealAgent(
       break;
     }
 
-    let reasoning = '';
     let content = '';
     let nativeToolCalls: ToolCall[] | undefined;
     let streamFailed: Error | null = null;
@@ -824,7 +868,6 @@ export async function runRealAgent(
 
     try {
       const result = await sendModelRequest('', toolDefinitions);
-      reasoning = result.reasoning;
       content = result.content;
       nativeToolCalls = result.toolCalls;
       recordModelUsage(messages, result); // P2-8：主循环每轮的 token 用量
@@ -841,7 +884,7 @@ export async function runRealAgent(
       // 既不落盘也不进会话历史，事后完全无法诊断。这里 console.error 会被 logFile 的 tee
       // 镜像到 <workspace>/.dsh/logs/daemon.log。
       console.error(
-        `[dsh-daemon] 模型调用失败（session=${ctx.sessionId}，第 ${round + 1}/${maxRounds} 轮）：${streamFailed.message}`
+        `[dsh-daemon] 模型调用失败（session=${ctx.sessionId}，第 ${round + 1}/${maxRounds} 轮）：${streamFailed.message}`,
       );
       ctx.notify(EVENTS.Error, {
         sessionId: ctx.sessionId,
@@ -853,7 +896,11 @@ export async function runRealAgent(
       // 曾经这里硬写"请检查 apiKey 与 model 配置"，而上游返回 402 余额不足时，
       // 与配置毫无关系的这句话会把用户引到错误的排查方向。
       ctx.notify(EVENTS.MessageDelta, { sessionId: ctx.sessionId, delta: '\n\n[本轮已中止]' });
-      ctx.notify(EVENTS.SessionEnded, { sessionId: ctx.sessionId, reason: 'error', error: streamFailed.message });
+      ctx.notify(EVENTS.SessionEnded, {
+        sessionId: ctx.sessionId,
+        reason: 'error',
+        error: streamFailed.message,
+      });
       trajectory('system', 'session 错误（模型调用失败）');
       return;
     }
@@ -861,7 +908,8 @@ export async function runRealAgent(
     ctx.notify(EVENTS.MessageDone, { sessionId: ctx.sessionId });
 
     // 原生 function calling 优先；无原生调用时兜底解析 fenced 文本
-    const calls = nativeToolCalls && nativeToolCalls.length > 0 ? nativeToolCalls : parseToolCalls(content);
+    const calls =
+      nativeToolCalls && nativeToolCalls.length > 0 ? nativeToolCalls : parseToolCalls(content);
     if (calls.length === 0) {
       concludedByModel = true; // 无工具调用 => 最终回答已流式输出
       break;
@@ -876,7 +924,11 @@ export async function runRealAgent(
     for (const call of executedCalls) {
       if (ctx.isCanceled()) break;
       const outcome = await dispatchTool(ctx, call, caps, config, trajectory);
-      messages.push({ role: 'tool', content: `tool=${call.tool}\n${outcome.text}`, toolCallId: call.id });
+      messages.push({
+        role: 'tool',
+        content: `tool=${call.tool}\n${outcome.text}`,
+        toolCallId: call.id,
+      });
       // 批次 11-2：写入类成功清零，写入类系统侧失败 +1。
       // 其余（用户拒绝 / 策略拒绝 / 工具禁用 / 只读 / bash）一律不动计数 —— 理由见
       // `isCountableWriteFailure` 的三道过滤。
@@ -900,7 +952,7 @@ export async function runRealAgent(
       }
       trajectory(
         'system',
-        `单轮工具调用数 ${calls.length} 超过上限 ${maxToolCallsPerRound}，仅执行前 ${maxToolCallsPerRound} 个`
+        `单轮工具调用数 ${calls.length} 超过上限 ${maxToolCallsPerRound}，仅执行前 ${maxToolCallsPerRound} 个`,
       );
     }
     // 达阈值即停：跳出轮次循环，并且**不走** requestFinalAnswer ——
@@ -932,7 +984,7 @@ export async function runRealAgent(
     ctx.notify(EVENTS.SessionEnded, { sessionId: ctx.sessionId, reason: 'error' });
     trajectory(
       'system',
-      `session 结束：error（写入类工具连续失败 ${writeFailureStreak} 次，达阈值 ${maxWriteFailures}）`
+      `session 结束：error（写入类工具连续失败 ${writeFailureStreak} 次，达阈值 ${maxWriteFailures}）`,
     );
     return;
   }
@@ -945,7 +997,7 @@ export async function runRealAgent(
     // 收束本身只多花一次请求，却是"会话结束时用户能得到解释"的唯一保证。
     ctx.notify(EVENTS.MessageDelta, { sessionId: ctx.sessionId, delta: tokenBudgetNotice() });
     finalAnswerOk = await requestFinalAnswer(
-      `累计 token 预算已达上限（约 ${sessionTokens} / ${maxSessionTokens}）`
+      `累计 token 预算已达上限（约 ${sessionTokens} / ${maxSessionTokens}）`,
     );
   } else {
     finalAnswerOk = await requestFinalAnswer();
@@ -1013,7 +1065,7 @@ async function dispatchTool(
   call: ToolCall,
   caps: AgentCapabilities,
   config: RealAgentConfig,
-  trajectory: (kind: string, detail: string, meta?: TrajectoryMeta) => void
+  trajectory: (kind: string, detail: string, meta?: TrajectoryMeta) => void,
 ): Promise<ToolOutcome> {
   const { tool, input } = call;
   const sessionId = ctx.sessionId;
@@ -1024,8 +1076,17 @@ async function dispatchTool(
   if (tool === 'read_file' || tool === 'list_dir' || tool === 'grep' || tool === 'glob') {
     if (!toolAllowed(caps, tool)) {
       // P2-8：把"工具被禁用"作为**可分类的失败**记入轨迹，否则统计工具失败率时会漏掉这一类
-      trajectory('tool', `${tool} 被禁用`, { tool, ok: false, durationMs: 0, errorKind: 'tool-disabled' });
-      return { text: disabledTool(ctx, sessionId, caps, tool), ok: false, errorKind: 'tool-disabled' };
+      trajectory('tool', `${tool} 被禁用`, {
+        tool,
+        ok: false,
+        durationMs: 0,
+        errorKind: 'tool-disabled',
+      });
+      return {
+        text: disabledTool(ctx, sessionId, caps, tool),
+        ok: false,
+        errorKind: 'tool-disabled',
+      };
     }
     ctx.notify(EVENTS.ToolStarted, { sessionId, tool, input });
     trajectory('tool', `${tool} ${JSON.stringify(input)}`, { tool });
@@ -1060,7 +1121,7 @@ async function dispatchTool(
         const wantRange = startLine !== undefined || endLine !== undefined;
         const content = await ctx.readFile(
           target,
-          wantRange ? MAX_RANGE_FILE_BYTES : config.maxReadBytes ?? 64 * 1024
+          wantRange ? MAX_RANGE_FILE_BYTES : (config.maxReadBytes ?? 64 * 1024),
         );
         if (content === undefined) throw new Error('无法读取：路径越界或文件不存在');
         output = wantRange
@@ -1071,12 +1132,24 @@ async function dispatchTool(
         // 外层条件已限定为四种只读工具之一，正常不可达；保留以满足穷尽性检查。
         throw new Error(`未知只读工具：${tool}`);
       }
-      ctx.notify(EVENTS.ToolExecuted, { sessionId, tool, ok: true, output, durationMs: Date.now() - start });
+      ctx.notify(EVENTS.ToolExecuted, {
+        sessionId,
+        tool,
+        ok: true,
+        output,
+        durationMs: Date.now() - start,
+      });
       trajectory('tool', `${tool} 完成`, { tool, ok: true, durationMs: Date.now() - start });
       return { text: output, ok: true };
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
-      ctx.notify(EVENTS.ToolExecuted, { sessionId, tool, ok: false, output: msg, durationMs: Date.now() - start });
+      ctx.notify(EVENTS.ToolExecuted, {
+        sessionId,
+        tool,
+        ok: false,
+        output: msg,
+        durationMs: Date.now() - start,
+      });
       trajectory('tool', `${tool} 失败：${msg}`, {
         tool,
         ok: false,
@@ -1092,8 +1165,17 @@ async function dispatchTool(
   if (tool === 'write_file' || tool === 'apply_patch') {
     if (!toolAllowed(caps, tool)) {
       // P2-8：把"工具被禁用"作为**可分类的失败**记入轨迹，否则统计工具失败率时会漏掉这一类
-      trajectory('tool', `${tool} 被禁用`, { tool, ok: false, durationMs: 0, errorKind: 'tool-disabled' });
-      return { text: disabledTool(ctx, sessionId, caps, tool), ok: false, errorKind: 'tool-disabled' };
+      trajectory('tool', `${tool} 被禁用`, {
+        tool,
+        ok: false,
+        durationMs: 0,
+        errorKind: 'tool-disabled',
+      });
+      return {
+        text: disabledTool(ctx, sessionId, caps, tool),
+        ok: false,
+        errorKind: 'tool-disabled',
+      };
     }
     // 批次 11-2 修正 A：写入分支此前**既没有** tool.started / tool.executed，**也没有** 带
     // ok/errorKind 的工具迹线 —— 结果是写入类工具的真失败在面板与迹线里双双不可见，只剩一行
@@ -1114,7 +1196,8 @@ async function dispatchTool(
         const search = String(input.search ?? '');
         const replace = String(input.replace ?? '');
         if (!search) throw new Error('apply_patch 需要 search 字段');
-        if (!oldContent || !oldContent.includes(search)) throw new Error('apply_patch 的 search 未在原文件中找到');
+        if (!oldContent || !oldContent.includes(search))
+          throw new Error('apply_patch 的 search 未在原文件中找到');
         newContent = oldContent.split(search).join(replace);
       }
 
@@ -1128,7 +1211,10 @@ async function dispatchTool(
         description: `Agent 提议${tool === 'write_file' ? '写入' : '修改'} ${path.basename(resolved)}`,
       };
       ctx.notify(EVENTS.FilePatchPending, patchPayload);
-      trajectory('patch', `file.patch.pending ${resolved}`, { tool, durationMs: Date.now() - start });
+      trajectory('patch', `file.patch.pending ${resolved}`, {
+        tool,
+        durationMs: Date.now() - start,
+      });
 
       const accepted = await ctx.waitForUser('patch', patchPayload);
       trajectory('patch', `file.patch.respond ${accepted ? 'accept' : 'reject'}`, {
@@ -1140,7 +1226,12 @@ async function dispatchTool(
 
       // P0-1 / P0-2 / P2 统一落地裁决（脏文档走编辑器、普通文件走乐观锁）
       const result = accepted
-        ? applyPatchDecision(makePatchEnv(ctx), { patchId, resolvedPath: resolved, oldContent, newContent })
+        ? applyPatchDecision(makePatchEnv(ctx), {
+            patchId,
+            resolvedPath: resolved,
+            oldContent,
+            newContent,
+          })
         : { applied: false, appliedInEditor: false };
       ctx.notify(EVENTS.FilePatchResult, {
         sessionId,
@@ -1223,8 +1314,17 @@ async function dispatchTool(
   // "记忆里没有一条是我不认识的东西"。
   if (tool === 'remember') {
     if (!toolAllowed(caps, 'remember')) {
-      trajectory('tool', 'remember 被禁用', { tool, ok: false, durationMs: 0, errorKind: 'tool-disabled' });
-      return { text: disabledTool(ctx, sessionId, caps, 'remember'), ok: false, errorKind: 'tool-disabled' };
+      trajectory('tool', 'remember 被禁用', {
+        tool,
+        ok: false,
+        durationMs: 0,
+        errorKind: 'tool-disabled',
+      });
+      return {
+        text: disabledTool(ctx, sessionId, caps, 'remember'),
+        ok: false,
+        errorKind: 'tool-disabled',
+      };
     }
     if (!ctx.saveMemory) {
       // 工具清单里本来就不会出现它（见 toolDefinitions），这里是协议直连伪造调用的兜底
@@ -1241,7 +1341,8 @@ async function dispatchTool(
       tool: 'remember',
       input: { text },
       risk: 'low',
-      reason: '模型希望把这条内容记入长期记忆：确认后它会写进 .dsh/memory.json，之后每场会话开始都带上。',
+      reason:
+        '模型希望把这条内容记入长期记忆：确认后它会写进 .dsh/memory.json，之后每场会话开始都带上。',
       // 刻意不给 trustKind：记忆没有"同类不再问"的粒度，每一条都必须单独看过
     };
     ctx.notify(EVENTS.ApprovalRequest, memoryApproval);
@@ -1263,7 +1364,11 @@ async function dispatchTool(
         output: rejected,
         durationMs: Date.now() - start,
       });
-      return { text: rejected + '不要把同一条内容再提一次。', ok: false, errorKind: 'approval-denied' };
+      return {
+        text: rejected + '不要把同一条内容再提一次。',
+        ok: false,
+        errorKind: 'approval-denied',
+      };
     }
 
     const saved = ctx.saveMemory(text);
@@ -1294,7 +1399,11 @@ async function dispatchTool(
         durationMs: 0,
         errorKind: 'tool-disabled',
       });
-      return { text: disabledTool(ctx, sessionId, caps, 'bash_execute'), ok: false, errorKind: 'tool-disabled' };
+      return {
+        text: disabledTool(ctx, sessionId, caps, 'bash_execute'),
+        ok: false,
+        errorKind: 'tool-disabled',
+      };
     }
     const command = String(input.command ?? '');
     ctx.notify(EVENTS.ToolStarted, { sessionId, tool: 'bash_execute', input });
@@ -1337,7 +1446,11 @@ async function dispatchTool(
     };
     // B1 信任记忆：命中白名单 -> 免审批直接执行（不发起 approval.request）
     if (ctx.isTrusted?.(command)) {
-      const run = await executeCommand(command, ctx.workspaceRoot, { timeoutMs: 30_000, runner: config.commandRunner, sandbox: config.sandbox });
+      const run = await executeCommand(command, ctx.workspaceRoot, {
+        timeoutMs: 30_000,
+        runner: config.commandRunner,
+        sandbox: config.sandbox,
+      });
       ctx.notify(EVENTS.ToolExecuted, {
         sessionId,
         tool: 'bash_execute',
@@ -1376,8 +1489,18 @@ async function dispatchTool(
       return { text: '已取消：用户拒绝了该命令。', ok: false, errorKind: 'approval-denied' };
     }
 
-    const run = await executeCommand(command, ctx.workspaceRoot, { timeoutMs: 30_000, runner: config.commandRunner, sandbox: config.sandbox });
-    ctx.notify(EVENTS.ToolExecuted, { sessionId, tool: 'bash_execute', ok: run.ok, output: run.output, durationMs: run.durationMs });
+    const run = await executeCommand(command, ctx.workspaceRoot, {
+      timeoutMs: 30_000,
+      runner: config.commandRunner,
+      sandbox: config.sandbox,
+    });
+    ctx.notify(EVENTS.ToolExecuted, {
+      sessionId,
+      tool: 'bash_execute',
+      ok: run.ok,
+      output: run.output,
+      durationMs: run.durationMs,
+    });
     trajectory('tool', 'bash_execute 完成', {
       tool: 'bash_execute',
       ok: run.ok,
@@ -1422,7 +1545,12 @@ function formatGrepResult(res: GrepResult): string {
   return lines.join('\n');
 }
 
-function disabledTool(ctx: AgentContext, sessionId: string, caps: AgentCapabilities, tool: string): string {
+function disabledTool(
+  ctx: AgentContext,
+  sessionId: string,
+  caps: AgentCapabilities,
+  tool: string,
+): string {
   const msg = `工具 ${tool} 被禁用：capabilities.allowedTools 未包含 ${tool}。`;
   ctx.notify(EVENTS.ToolStarted, { sessionId, tool, input: {} });
   ctx.notify(EVENTS.ToolExecuted, { sessionId, tool, ok: false, output: msg, durationMs: 0 });
@@ -1443,7 +1571,7 @@ function disabledTool(ctx: AgentContext, sessionId: string, caps: AgentCapabilit
 function buildMessages(
   prompt: string,
   attachments: SessionSendParams['attachments'],
-  system: string = SYSTEM_PROMPT
+  system: string = SYSTEM_PROMPT,
 ): ChatMessage[] {
   const parts: string[] = [`用户请求：\n${prompt}`];
   const images: ChatContentPart[] = [];
@@ -1452,8 +1580,10 @@ function buildMessages(
       case 'file':
         parts.push(
           `\n<file path="${a.path ?? ''}" name="${a.name ?? ''}" language="${a.language ?? ''}">\n` +
-            (a.contentOmitted ? '<!-- 内容过大已省略，请用 read_file 工具读取 -->' : (a.content ?? '')) +
-            '\n</file>'
+            (a.contentOmitted
+              ? '<!-- 内容过大已省略，请用 read_file 工具读取 -->'
+              : (a.content ?? '')) +
+            '\n</file>',
         );
         break;
       case 'selection':
@@ -1512,7 +1642,7 @@ export async function generateTitle(model: ChatModel, prompt: string): Promise<s
         { role: 'system', content: TITLE_SYSTEM_PROMPT },
         { role: 'user', content: prompt },
       ],
-      { signal: abort.signal, idleTimeoutMs: 0, maxRetries: 0 } // 标题生成已由外层 5s 定时器兜底
+      { signal: abort.signal, idleTimeoutMs: 0, maxRetries: 0 }, // 标题生成已由外层 5s 定时器兜底
     );
     const t = (result.content ?? '').replace(/\s+/g, ' ').trim();
     return t ? t.slice(0, TITLE_MAX) : fallback;
@@ -1539,7 +1669,8 @@ export async function generateTitle(model: ChatModel, prompt: string): Promise<s
 const MIN_CONTEXT_TOKENS = 4000;
 
 /** 宽字符（CJK 汉字、平/片假名、注音符号、CJK 标点与全角）范围，约 1 token/字。 */
-const CJK_RE = /[\u3040-\u30ff\u3100-\u312f\u31a0-\u31bf\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\u3000-\u303f\uff00-\uffef]/g;
+const CJK_RE =
+  /[\u3040-\u30ff\u3100-\u312f\u31a0-\u31bf\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\u3000-\u303f\uff00-\uffef]/g;
 
 /** 粗略估算 token（宽字符约 1 token，其余约 4 字符/token）；用于预算裁剪，非精确计数。 */
 export function estimateTokens(text: string): number {
@@ -1590,8 +1721,7 @@ function estimateMessageTokens(messages: ChatMessage[]): number {
  */
 export const CONTEXT_TRIM_NOTICE_PREFIX = '【上下文裁剪】';
 
-const CONTEXT_TRIM_NOTICE =
-  `${CONTEXT_TRIM_NOTICE_PREFIX}更早的对话已按上下文预算移除；如需早前细节，请重新读取文件或让用户补充。`;
+const CONTEXT_TRIM_NOTICE = `${CONTEXT_TRIM_NOTICE_PREFIX}更早的对话已按上下文预算移除；如需早前细节，请重新读取文件或让用户补充。`;
 
 function hasTrimNotice(msg: ChatMessage): boolean {
   return contentToText(msg.content)
@@ -1649,7 +1779,12 @@ function dropOldestUnits(s: ChatMessage[], maxTokens: number): boolean {
 export function applyTokenBudget(messages: ChatMessage[], maxTokens: number): ChatMessage[] {
   if (estimateMessageTokens(messages) <= maxTokens || messages.length <= 2) return messages;
   // 不变量：[0]=system，[1]=user(初始)，[2]=assistant（首轮，其后为 tool* 轮次序列）；非此结构不裁剪（防御外部误用）
-  if (messages[0].role !== 'system' || messages[1].role !== 'user' || messages[2]?.role !== 'assistant') return messages;
+  if (
+    messages[0].role !== 'system' ||
+    messages[1].role !== 'user' ||
+    messages[2]?.role !== 'assistant'
+  )
+    return messages;
   const copy = messages.slice();
   if (!dropOldestUnits(copy, maxTokens)) return messages;
   copy[0] = withTrimNotice(copy[0]);

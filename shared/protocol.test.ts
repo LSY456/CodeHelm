@@ -23,18 +23,22 @@ describe('JSON-RPC 类型守卫', () => {
 
   it('识别合法响应（result 或 error 恰居其一）', () => {
     expect(isJsonRpcResponse({ jsonrpc: '2.0', id: 1, result: { ok: true } })).toBe(true);
-    expect(isJsonRpcResponse({ jsonrpc: '2.0', id: 1, error: { code: -32009, message: 'busy' } })).toBe(true);
+    expect(
+      isJsonRpcResponse({ jsonrpc: '2.0', id: 1, error: { code: -32009, message: 'busy' } }),
+    ).toBe(true);
   });
 
   it('拒绝同时携带 result 与 error 的畸形响应', () => {
     expect(
-      isJsonRpcResponse({ jsonrpc: '2.0', id: 1, result: 1, error: { code: 1, message: 'x' } })
+      isJsonRpcResponse({ jsonrpc: '2.0', id: 1, result: 1, error: { code: 1, message: 'x' } }),
     ).toBe(false);
     expect(isJsonRpcResponse({ jsonrpc: '2.0', id: 1 })).toBe(false);
   });
 
   it('识别通知（无 id）', () => {
-    expect(isJsonRpcNotification({ jsonrpc: '2.0', method: 'message.delta', params: {} })).toBe(true);
+    expect(isJsonRpcNotification({ jsonrpc: '2.0', method: 'message.delta', params: {} })).toBe(
+      true,
+    );
     expect(isJsonRpcNotification({ jsonrpc: '2.0', id: 1, method: 'message.delta' })).toBe(false);
   });
 });

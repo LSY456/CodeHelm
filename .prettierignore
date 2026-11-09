@@ -1,0 +1,24 @@
+# Prettier 的边界：只格式化「人写的、格式无副作用的」文件。
+# 判断标准是「格式化后是否还能安全地只按 diff 审查」，而不是「能不能解析」。
+
+node_modules/
+out/
+dist/
+coverage/
+.dsh/
+.npm-cache/
+.vscode-test/
+
+# npm 生成并逐字节锁定，格式化它等于让 `npm ci` 与工作树对不上
+package-lock.json
+
+# Markdown 刻意排除：
+# ① 表格列宽、列表续行缩进是人类排版的意图，Prettier 会重排成自己的算法结果，
+#    在 CHANGELOG / PROTOCOL 这类「按版本手工分段」的文档里产生大量无语义 diff；
+# ② 行尾双空格在 Markdown 里是硬换行（.editorconfig 为此专门关掉了 trim），
+#    格式化工具对它的处理是另一套规则，没必要让两份规则互相打架。
+*.md
+
+# 由 scripts/uiPreview.mjs 生成的预览页，不属于源码
+scripts/ui-preview*.html
+scripts/fence-preview.html

@@ -18,7 +18,9 @@ const watch = process.argv.includes('--watch');
 // 版本号单点化：`shared/version.ts` 不再手写 semver，改由这里把 package.json 的版本注入进去。
 // 起因是一次真实漂移 —— 该文件停在 0.3.0 而 package.json 已经是 0.8.0，daemonVersion 显示在
 // 状态行上（「已连接 daemon v0.3.0」），差了 5 个小版本却没人发现。手写值必然腐坏，故删掉手写路径。
-const pkgVersion = JSON.parse(fs.readFileSync(path.join(__dirname, 'package.json'), 'utf8')).version;
+const pkgVersion = JSON.parse(
+  fs.readFileSync(path.join(__dirname, 'package.json'), 'utf8'),
+).version;
 
 // 标注成 BuildOptions 是为了让 platform / target 保持字面量类型 —— 不标的话它们被推断成
 // 普通 string，展开进 esbuild.context() 时就不满足 BuildOptions 的联合类型要求。
@@ -51,7 +53,7 @@ async function main() {
   fs.mkdirSync(path.join(__dirname, 'out'), { recursive: true });
   fs.writeFileSync(
     path.join(__dirname, 'out', 'buildId.json'),
-    JSON.stringify({ id: buildId, ts: Date.now() }, null, 2)
+    JSON.stringify({ id: buildId, ts: Date.now() }, null, 2),
   );
   console.log(`[esbuild] buildId=${buildId}, version=${pkgVersion}`);
 
@@ -103,7 +105,7 @@ async function main() {
     target: 'es2020',
     logLevel: 'info',
     legalComments: 'none',
-    entryPoints: { 'webview': 'media/webview.js' },
+    entryPoints: { webview: 'media/webview.js' },
     outdir: 'out/media',
   });
 

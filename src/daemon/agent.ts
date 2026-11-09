@@ -41,7 +41,7 @@ export interface AgentContext {
   /** 等待用户响应：携带完整快照（用于挂起快照与续跑重放） */
   waitForUser(
     kind: 'approval' | 'patch' | 'plan',
-    snapshot: EventApprovalRequest | EventFilePatchPending | EventPlanRequest
+    snapshot: EventApprovalRequest | EventFilePatchPending | EventPlanRequest,
   ): Promise<boolean>;
   isCanceled(): boolean;
   /**
@@ -83,7 +83,11 @@ export interface AgentContext {
    * （server 注入，落 `.dsh/snapshots/<会话>/`）。未提供（测试里的裸 context）时自动退化为
    * "不留快照"，回滚功能不可用但不影响写盘。
    */
-  recordSnapshot?(resolvedPath: string, originalContent: string | undefined, writtenContent?: string): void;
+  recordSnapshot?(
+    resolvedPath: string,
+    originalContent: string | undefined,
+    writtenContent?: string,
+  ): void;
   /** 按需读取文件（须在工作区内），失败返回 undefined */
   readFile(target: string, maxBytes?: number): Promise<string | undefined>;
   /**
@@ -135,7 +139,7 @@ function trajectory(
   ctx: AgentContext,
   kind: 'reasoning' | 'message' | 'tool' | 'patch' | 'approval' | 'plan' | 'system',
   detail: string,
-  meta?: TrajectoryMeta
+  meta?: TrajectoryMeta,
 ) {
   ctx.notify(EVENTS.Trajectory, {
     sessionId: ctx.sessionId,
@@ -174,7 +178,7 @@ const DEFAULT_TIMING: FakeAgentTiming = { reasoning: 60, read: 120, bash: 200, s
 export async function runFakeAgent(
   ctx: AgentContext,
   params: SessionSendParams,
-  timing: Partial<FakeAgentTiming> = {}
+  timing: Partial<FakeAgentTiming> = {},
 ): Promise<void> {
   const delay: FakeAgentTiming = { ...DEFAULT_TIMING, ...timing };
   const { prompt, attachments = [] } = params;
@@ -237,7 +241,11 @@ export async function runFakeAgent(
   if (/read|查看|读取/i.test(prompt) && attachments.length > 0) {
     const file = attachments.find((a) => a.path) ?? attachments[0];
     const target = file.path ?? file.uri ?? 'unknown';
-    ctx.notify(EVENTS.ToolStarted, { sessionId: ctx.sessionId, tool: 'read_file', input: { path: target } });
+    ctx.notify(EVENTS.ToolStarted, {
+      sessionId: ctx.sessionId,
+      tool: 'read_file',
+      input: { path: target },
+    });
     trajectory(ctx, 'tool', `read_file ${JSON.stringify({ path: target })}`, { tool: 'read_file' });
     await sleep(delay.read);
     let content = file.content ?? '';
@@ -251,7 +259,11 @@ export async function runFakeAgent(
       output: content.split('\n').slice(0, 12).join('\n') || '(空文件)',
       durationMs: delay.read,
     });
-    trajectory(ctx, 'tool', 'read_file 完成', { tool: 'read_file', ok: true, durationMs: delay.read });
+    trajectory(ctx, 'tool', 'read_file 完成', {
+      tool: 'read_file',
+      ok: true,
+      durationMs: delay.read,
+    });
   }
 
   // ---- 4. 文件修改（触发补丁审批，目标路径须在工作区内，canonical 校验防符号链接逃逸）
@@ -390,7 +402,9 @@ export async function runFakeAgent(
         sessionId: ctx.sessionId,
         tool: 'bash_execute',
         ok: approved,
-        output: approved ? 'mock: 已清理 build/ 并完成构建（演示输出）' : '已取消：用户拒绝了该命令。',
+        output: approved
+          ? 'mock: 已清理 build/ 并完成构建（演示输出）'
+          : '已取消：用户拒绝了该命令。',
         durationMs: delay.bash,
       });
       trajectory(ctx, 'tool', 'bash_execute 完成', {

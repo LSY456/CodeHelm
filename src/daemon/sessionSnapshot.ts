@@ -173,7 +173,7 @@ export class SessionSnapshotStore {
     sessionId: string,
     filePath: string,
     originalContent: string | undefined,
-    writtenContent?: string
+    writtenContent?: string,
   ): void {
     try {
       const index = this.readIndex(sessionId);
@@ -196,7 +196,7 @@ export class SessionSnapshotStore {
         index.dropped += 1;
         this.writeIndex(sessionId, index);
         this.log(
-          `会话 ${sessionId} 快照条目已达上限 ${this.maxEntries}，${filePath} 未纳入回滚（回滚将不完整）`
+          `会话 ${sessionId} 快照条目已达上限 ${this.maxEntries}，${filePath} 未纳入回滚（回滚将不完整）`,
         );
         return;
       }
@@ -216,7 +216,10 @@ export class SessionSnapshotStore {
         } else {
           const dir = this.ensureDir(sessionId);
           const blob = `blob_${String(index.entries.length + 1).padStart(4, '0')}.snap`;
-          fs.writeFileSync(path.join(dir, blob), originalContent, { encoding: 'utf8', mode: 0o600 });
+          fs.writeFileSync(path.join(dir, blob), originalContent, {
+            encoding: 'utf8',
+            mode: 0o600,
+          });
           entry.blob = blob;
           entry.bytes = bytes;
         }
@@ -312,10 +315,14 @@ export class SessionSnapshotStore {
       }
     }
 
-    if (report.failed.length > 0 || report.unrestorable.length > 0 || report.changedAfter.length > 0) {
+    if (
+      report.failed.length > 0 ||
+      report.unrestorable.length > 0 ||
+      report.changedAfter.length > 0
+    ) {
       this.log(
         `会话 ${sessionId} 回滚未完全成功：失败 ${report.failed.length}、不可还原 ${report.unrestorable.length}、` +
-          `内容已变 ${report.changedAfter.length}`
+          `内容已变 ${report.changedAfter.length}`,
       );
     }
     return report;
@@ -386,7 +393,9 @@ export class SessionSnapshotStore {
       if (!raw || !Array.isArray(raw.entries)) return emptyIndex();
       const entries = raw.entries.filter(
         (e): e is SnapshotEntry =>
-          !!e && typeof (e as SnapshotEntry).path === 'string' && typeof (e as SnapshotEntry).existed === 'boolean'
+          !!e &&
+          typeof (e as SnapshotEntry).path === 'string' &&
+          typeof (e as SnapshotEntry).existed === 'boolean',
       );
       return {
         version: INDEX_VERSION,
@@ -407,7 +416,11 @@ export class SessionSnapshotStore {
     const dir = this.ensureDir(sessionId);
     const file = path.join(dir, INDEX_FILE);
     const tmp = `${file}.tmp`;
-    const payload: SnapshotIndex = { version: INDEX_VERSION, dropped: index.dropped, entries: index.entries };
+    const payload: SnapshotIndex = {
+      version: INDEX_VERSION,
+      dropped: index.dropped,
+      entries: index.entries,
+    };
     fs.writeFileSync(tmp, JSON.stringify(payload, null, 2), { encoding: 'utf8', mode: 0o600 });
     fs.renameSync(tmp, file);
   }

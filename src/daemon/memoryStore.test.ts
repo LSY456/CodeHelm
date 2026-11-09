@@ -2,11 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import {
-  MAX_MEMORY_ENTRIES,
-  MAX_MEMORY_TEXT,
-  MemoryEntryData,
-} from '../../shared/protocol';
+import { MAX_MEMORY_ENTRIES, MAX_MEMORY_TEXT, MemoryEntryData } from '../../shared/protocol';
 import { buildMemorySection, MemoryStore, normalizeMemoryText } from './memoryStore';
 
 let root = '';
@@ -56,7 +52,10 @@ describe('MemoryStore：写入与持久化', () => {
     expect(first.ok && second.ok).toBe(true);
 
     const list = store.list();
-    expect(list.map((e) => e.text)).toEqual(['缩进用 2 空格，不要 tab', '本项目禁用 npm，一律用 pnpm']);
+    expect(list.map((e) => e.text)).toEqual([
+      '缩进用 2 空格，不要 tab',
+      '本项目禁用 npm，一律用 pnpm',
+    ]);
 
     const onDisk = JSON.parse(fs.readFileSync(file, 'utf8')) as { entries: MemoryEntryData[] };
     expect(onDisk.entries).toHaveLength(2);
@@ -138,7 +137,7 @@ describe('MemoryStore：写入与持久化', () => {
           null,
         ],
       }),
-      'utf8'
+      'utf8',
     );
     const store = new MemoryStore({ file });
     expect(store.list().map((e) => e.text)).toEqual(['合法条目']);
@@ -165,10 +164,7 @@ describe('buildMemorySection', () => {
   });
 
   it('按时间从旧到新排列，并声明"与本轮指令冲突时以本轮为准"', () => {
-    const section = buildMemorySection([
-      entry('b', '第二条', 200),
-      entry('a', '第一条', 100),
-    ]);
+    const section = buildMemorySection([entry('b', '第二条', 200), entry('a', '第一条', 100)]);
     expect(section).toContain('【长期记忆】');
     expect(section).toContain('以本轮为准');
     expect(section.indexOf('第一条')).toBeLessThan(section.indexOf('第二条'));

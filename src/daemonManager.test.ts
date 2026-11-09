@@ -43,7 +43,12 @@ vi.mock('vscode', () => ({
   commands: { executeCommand: async () => undefined },
 }));
 
-import { DaemonManager, isDshDaemonCommandLine, readProcessCommandLine, splitCommandLine } from './daemonManager';
+import {
+  DaemonManager,
+  isDshDaemonCommandLine,
+  readProcessCommandLine,
+  splitCommandLine,
+} from './daemonManager';
 
 const ONE_FOLDER = [{ uri: { fsPath: '/repo' } }];
 
@@ -160,9 +165,14 @@ describe('splitCommandLine：解析用户配置的外部 daemon 启动命令', (
 
   it('反斜杠**不是**转义符（Windows 路径原样保留）', () => {
     // 回归：若把 `\` 当转义符，`"C:\Program Files\app.exe"` 会被吃成 `C:Program Filesapp.exe`
-    expect(splitCommandLine('"C:\\Program Files\\app.exe"')).toEqual(['C:\\Program Files\\app.exe']);
+    expect(splitCommandLine('"C:\\Program Files\\app.exe"')).toEqual([
+      'C:\\Program Files\\app.exe',
+    ]);
     // 未加引号时反斜杠照样不参与解析，只按空白切
-    expect(splitCommandLine('C:\\Program Files\\app.exe')).toEqual(['C:\\Program', 'Files\\app.exe']);
+    expect(splitCommandLine('C:\\Program Files\\app.exe')).toEqual([
+      'C:\\Program',
+      'Files\\app.exe',
+    ]);
   });
 
   it('单引号同样成对；空参数 `""` 不被丢掉', () => {
@@ -184,11 +194,16 @@ describe('isDshDaemonCommandLine：回收陈旧 daemon 前的身份核对', () =
   const EXT = '/ext';
 
   it('认出本扩展的内置 daemon（含升级后仍跑在旧目录里的那个）', () => {
-    expect(isDshDaemonCommandLine('/usr/bin/node /ext/out/daemon/index.js --port 0', EXT)).toBe(true);
+    expect(isDshDaemonCommandLine('/usr/bin/node /ext/out/daemon/index.js --port 0', EXT)).toBe(
+      true,
+    );
     // 扩展升级后目录名会变（…-0.7.0 → …-0.8.0），而"陈旧 daemon"恰恰跑在旧目录里：
     // 只比完整路径会漏掉它，所以匹配的是入口脚本名
     expect(
-      isDshDaemonCommandLine('/usr/bin/node /home/u/.vscode/extensions/pub.dsh-0.7.0/out/daemon/index.js', EXT)
+      isDshDaemonCommandLine(
+        '/usr/bin/node /home/u/.vscode/extensions/pub.dsh-0.7.0/out/daemon/index.js',
+        EXT,
+      ),
     ).toBe(true);
   });
 
@@ -278,7 +293,10 @@ describe('recycleStaleDaemon：杀进程前先验身份（失败关闭）', () =
       writePortFile(dir, 4244);
       const kill = vi.spyOn(process, 'kill').mockImplementation(() => true);
       try {
-        await makeRecycler(() => 'node /ext/out/daemon/index.js --port 0', dir).recycleStaleDaemon();
+        await makeRecycler(
+          () => 'node /ext/out/daemon/index.js --port 0',
+          dir,
+        ).recycleStaleDaemon();
         expect(kill).toHaveBeenCalledWith(4244);
       } finally {
         kill.mockRestore();

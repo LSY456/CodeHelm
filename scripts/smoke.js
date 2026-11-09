@@ -38,7 +38,7 @@ function assert(cond, msg, actual) {
     // 定位一条 ubuntu 上的 bash 失败时，日志里除了 FAIL 之外什么线索都没有，
     // 只能靠猜（chdir 失败？ENOENT？退出码非零？），而三者的修法完全不同。
     console.error(
-      '  FAIL: ' + msg + (actual === undefined ? '' : `（实际：${String(actual).slice(0, 400)}）`)
+      '  FAIL: ' + msg + (actual === undefined ? '' : `（实际：${String(actual).slice(0, 400)}）`),
     );
   } else {
     console.log('  ok:   ' + msg);
@@ -211,7 +211,7 @@ async function main() {
   await expectHandshakeFailure(
     url,
     { headers: { Authorization: 'Bearer ' + TOKEN, Origin: 'http://evil.example' } },
-    '带浏览器 Origin 应被拒绝'
+    '带浏览器 Origin 应被拒绝',
   );
 
   // ---- 2.5 长期记忆的协议面（列表 / 删除 / 清空 + 能力位）
@@ -228,13 +228,13 @@ async function main() {
   const emptyMemories = await connMemory.rpc.request('memory.list', {});
   assert(
     Array.isArray(emptyMemories.entries) && emptyMemories.entries.length === 0,
-    'memory.list 初始为空'
+    'memory.list 初始为空',
   );
   // 幂等：删一个不存在的 id 返回成功但 deleted=false（与"真的删掉了"区分开）
   const delMissing = await connMemory.rpc.request('memory.delete', { id: 'mem_not_exist' });
   assert(
     delMissing.ok === true && delMissing.deleted === false,
-    'memory.delete 对不存在的 id 返回 deleted=false'
+    'memory.delete 对不存在的 id 返回 deleted=false',
   );
   // 缺 id 属于参数错误，不能当成"删了个空"放过去
   let badDeleteCode = 0;
@@ -264,7 +264,7 @@ async function main() {
   const pkgVersion = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version;
   assert(
     connDisabled.init.daemonVersion === pkgVersion,
-    `daemon 上报版本与 package.json 一致（期望 ${pkgVersion}，实际 ${connDisabled.init.daemonVersion}）`
+    `daemon 上报版本与 package.json 一致（期望 ${pkgVersion}，实际 ${connDisabled.init.daemonVersion}）`,
   );
   connDisabled.rpc.resetEvents();
   await connDisabled.rpc.request('session.send', {
@@ -273,12 +273,12 @@ async function main() {
   });
   const disabledTool = await connDisabled.rpc.waitFor(
     (m) => m.method === 'tool.executed' && m.params.tool === 'bash_execute',
-    '禁用工具 tool.executed'
+    '禁用工具 tool.executed',
   );
   assert(disabledTool.params.ok === false, '禁用工具执行失败（ok:false）');
   assert(
     !connDisabled.rpc.events.some((m) => m.method === 'approval.request'),
-    '禁用工具不发起审批'
+    '禁用工具不发起审批',
   );
   await connDisabled.rpc.waitFor((m) => m.method === 'session.ended', '禁用流程结束');
   connDisabled.ws.close();
@@ -306,12 +306,12 @@ async function main() {
   });
   const strictTool = await connStrict.rpc.waitFor(
     (m) => m.method === 'tool.executed' && m.params.tool === 'bash_execute',
-    '严格连接 tool.executed'
+    '严格连接 tool.executed',
   );
   assert(strictTool.params.ok === false, 'P0-4：严格连接仍被禁用（未被宽松连接冲掉白名单）');
   assert(
     !connStrict.rpc.events.some((m) => m.method === 'approval.request'),
-    'P0-4：严格连接不发起审批'
+    'P0-4：严格连接不发起审批',
   );
   await connStrict.rpc.waitFor((m) => m.method === 'session.ended', '严格连接流程结束');
 
@@ -323,7 +323,7 @@ async function main() {
   });
   const looseApproval = await connLoose.rpc.waitFor(
     (m) => m.method === 'approval.request',
-    '宽松连接 approval.request'
+    '宽松连接 approval.request',
   );
   assert(looseApproval.params.tool === 'bash_execute', 'P0-4：宽松连接按全允许语义发起审批');
   await connLoose.rpc.request('approval.respond', {
@@ -361,19 +361,28 @@ async function main() {
       },
     ],
   });
-  const patchPending = await rpc.waitFor((m) => m.method === 'file.patch.pending', 'file.patch.pending');
+  const patchPending = await rpc.waitFor(
+    (m) => m.method === 'file.patch.pending',
+    'file.patch.pending',
+  );
   assert(patchPending.params.path === samplePath, '补丁目标路径正确');
   assert(patchPending.params.newContent.includes('DONE'), '补丁新内容包含 DONE');
 
-  await rpc.request('file.patch.respond', { sessionId, patchId: patchPending.params.patchId, accept: true });
+  await rpc.request('file.patch.respond', {
+    sessionId,
+    patchId: patchPending.params.patchId,
+    accept: true,
+  });
   const patchResult = await rpc.waitFor(
     (m) => m.method === 'file.patch.result' && m.params.patchId === patchPending.params.patchId,
-    'file.patch.result'
+    'file.patch.result',
   );
   assert(patchResult.params.accepted && patchResult.params.applied, '补丁被接受并应用');
   const onDisk = fs.readFileSync(samplePath, 'utf8');
   assert(onDisk.includes('DONE') && !onDisk.includes('TODO'), '磁盘文件已按新内容更新');
-  const trajPatch = rpc.events.find((m) => m.method === 'trajectory.record' && m.params.kind === 'patch');
+  const trajPatch = rpc.events.find(
+    (m) => m.method === 'trajectory.record' && m.params.kind === 'patch',
+  );
   assert(!!trajPatch, '迹线记录包含 patch 步骤');
   await rpc.waitFor((m) => m.method === 'session.ended', '补丁流程结束', 10000);
 
@@ -400,7 +409,7 @@ async function main() {
   });
   const toolDone = await rpc.waitFor(
     (m) => m.method === 'tool.executed' && m.params.tool === 'bash_execute',
-    'tool.executed(bash_execute)'
+    'tool.executed(bash_execute)',
   );
   assert(toolDone.params.ok === true, '批准后工具执行成功');
   await rpc.waitFor((m) => m.method === 'session.ended', '审批流程结束', 10000);
@@ -425,18 +434,22 @@ async function main() {
   });
   const patchB = await rpc.waitFor(
     (m) => m.method === 'file.patch.pending' && m.params.path === sample2Path,
-    '会话B补丁'
+    '会话B补丁',
   );
-  await rpc.request('file.patch.respond', { sessionId: sessionB, patchId: patchB.params.patchId, accept: true });
+  await rpc.request('file.patch.respond', {
+    sessionId: sessionB,
+    patchId: patchB.params.patchId,
+    accept: true,
+  });
   await rpc.waitFor(
     (m) => m.method === 'session.ended' && m.params.sessionId === sessionB,
-    '会话B结束'
+    '会话B结束',
   );
   assert(fs.readFileSync(sample2Path, 'utf8').includes('DONE'), '会话B补丁已落盘');
   await rpc.request('session.cancel', { sessionId });
   const endedA = await rpc.waitFor(
     (m) => m.method === 'session.ended' && m.params.sessionId === sessionId,
-    '会话A取消结束'
+    '会话A取消结束',
   );
   assert(endedA.params.reason === 'canceled', '并发场景下会话A取消成功');
 
@@ -455,8 +468,10 @@ async function main() {
   assert(resumed.sessionId === sessionId, 'resume 返回原会话');
   assert(['running', 'idle'].includes(resumed.state), 'resume 返回有效状态: ' + resumed.state);
   assert(
-    conn2.rpc.events.some((m) => m.method === 'session.started' && m.params.sessionId === sessionId),
-    'resume 重放包含 session.started'
+    conn2.rpc.events.some(
+      (m) => m.method === 'session.started' && m.params.sessionId === sessionId,
+    ),
+    'resume 重放包含 session.started',
   );
   if (resumed.state === 'running') {
     // 重放已在 resume 响应前完成；从当前索引之后等待"实时"事件，避免匹配历史 session.ended
@@ -466,7 +481,7 @@ async function main() {
       (m) => m.method === 'session.ended' && m.params.sessionId === sessionId,
       '续跑会话取消',
       10000,
-      base
+      base,
     );
     assert(endedResume.params.reason === 'canceled', '续跑会话可正常取消');
   }
@@ -498,11 +513,14 @@ async function main() {
     files: [{ path: samplePath, content: 'OTHER-WINDOW\n' }],
   });
   const otherRead = await conn3.rpc.request('file.read', { path: samplePath });
-  assert(otherRead.content === 'OTHER-WINDOW\n' && otherRead.dirty === true, 'P0-1：覆盖层对该连接自身生效');
+  assert(
+    otherRead.content === 'OTHER-WINDOW\n' && otherRead.dirty === true,
+    'P0-1：覆盖层对该连接自身生效',
+  );
   const isolatedRead = await conn2.rpc.request('file.read', { path: samplePath });
   assert(
     isolatedRead.content === diskBefore && isolatedRead.dirty !== true,
-    'P0-1：覆盖层按连接隔离，不跨连接串味'
+    'P0-1：覆盖层按连接隔离，不跨连接串味',
   );
   conn3.ws.close();
 
@@ -534,8 +552,14 @@ async function main() {
   // accept + applyInEditor：客户端已写入编辑器缓冲区，daemon 不得再落盘
   conn2.rpc.resetEvents();
   await sendDirtyPrompt();
-  const p2 = await conn2.rpc.waitFor((m) => m.method === 'file.patch.pending', 'file.patch.pending（脏文档）');
-  assert(p2.params.oldContent === bufferContent, 'P0-1：补丁 old 侧取自缓冲区（与用户所见一致，而非磁盘）');
+  const p2 = await conn2.rpc.waitFor(
+    (m) => m.method === 'file.patch.pending',
+    'file.patch.pending（脏文档）',
+  );
+  assert(
+    p2.params.oldContent === bufferContent,
+    'P0-1：补丁 old 侧取自缓冲区（与用户所见一致，而非磁盘）',
+  );
   await conn2.rpc.request('file.patch.respond', {
     sessionId,
     patchId: p2.params.patchId,
@@ -544,7 +568,7 @@ async function main() {
   });
   const r2 = await conn2.rpc.waitFor(
     (m) => m.method === 'file.patch.result' && m.params.patchId === p2.params.patchId,
-    'file.patch.result（脏文档）'
+    'file.patch.result（脏文档）',
   );
   assert(r2.params.accepted && r2.params.appliedInEditor === true, 'P0-1：改动交由编辑器落地');
   assert(r2.params.applied === false, 'P0-1：daemon 未写盘（避免与缓冲区内容分叉）');
@@ -556,26 +580,44 @@ async function main() {
   await sendDirtyPrompt();
   const p3 = await conn2.rpc.waitFor(
     (m) => m.method === 'file.patch.pending',
-    'file.patch.pending（脏文档未走编辑器）'
+    'file.patch.pending（脏文档未走编辑器）',
   );
-  await conn2.rpc.request('file.patch.respond', { sessionId, patchId: p3.params.patchId, accept: true });
+  await conn2.rpc.request('file.patch.respond', {
+    sessionId,
+    patchId: p3.params.patchId,
+    accept: true,
+  });
   const r3 = await conn2.rpc.waitFor(
     (m) => m.method === 'file.patch.result' && m.params.patchId === p3.params.patchId,
-    'file.patch.result（脏文档未走编辑器）'
+    'file.patch.result（脏文档未走编辑器）',
   );
   assert(r3.params.applied === false, 'P0-1：脏文档未走编辑器时拒绝落盘');
-  assert(typeof r3.params.error === 'string' && r3.params.error.includes('未保存'), 'P0-1：拒绝时给出可读原因');
+  assert(
+    typeof r3.params.error === 'string' && r3.params.error.includes('未保存'),
+    'P0-1：拒绝时给出可读原因',
+  );
   assert(fs.readFileSync(samplePath, 'utf8') === diskBefore, 'P0-1：未保存改动没有被覆盖');
   await conn2.rpc.waitFor((m) => m.method === 'session.ended', '脏文档拒绝流程结束', 10000);
 
   // 清空覆盖层（用户保存后）-> 读取回落磁盘，普通落盘通路恢复
   await conn2.rpc.request('workspace.syncDirty', { files: [] });
   const cleanRead = await conn2.rpc.request('file.read', { path: samplePath });
-  assert(cleanRead.content === diskBefore && cleanRead.dirty !== true, 'P0-1：清空覆盖层后回落磁盘');
+  assert(
+    cleanRead.content === diskBefore && cleanRead.dirty !== true,
+    'P0-1：清空覆盖层后回落磁盘',
+  );
 
   // ---- 10. 真实 Agent 流水线（--agent real --fake-model，不起网络）
   console.log('[smoke] 真实 Agent（假模型）…');
-  const realPort = await spawnDaemon(['--port', '0', '--workspace', tmpDir, '--agent', 'real', '--fake-model']).port;
+  const realPort = await spawnDaemon([
+    '--port',
+    '0',
+    '--workspace',
+    tmpDir,
+    '--agent',
+    'real',
+    '--fake-model',
+  ]).port;
   const rconn = await openSession(realPort, {
     workspaceRoot: tmpDir,
     client: { name: 'smoke', version: '0.0.0' },
@@ -591,8 +633,13 @@ async function main() {
     prompt: '请查看 sample.txt（read）',
     attachments: [{ kind: 'file', path: samplePath, name: 'sample.txt', content: original }],
   });
-  await rconn.rpc.waitFor((m) => m.method === 'tool.executed' && m.params.tool === 'read_file', '真实 read_file 执行');
-  const rread = rconn.rpc.events.find((m) => m.method === 'tool.executed' && m.params.tool === 'read_file');
+  await rconn.rpc.waitFor(
+    (m) => m.method === 'tool.executed' && m.params.tool === 'read_file',
+    '真实 read_file 执行',
+  );
+  const rread = rconn.rpc.events.find(
+    (m) => m.method === 'tool.executed' && m.params.tool === 'read_file',
+  );
   assert(rread.params.ok === true, '真实 read_file ok');
   await rconn.rpc.waitFor((m) => m.method === 'session.ended', '真实 read 会话结束');
 
@@ -601,15 +648,32 @@ async function main() {
   await rconn.rpc.request('session.send', {
     sessionId: rsessionId,
     prompt: '请修改 sample.txt（write edit）',
-    attachments: [{ kind: 'file', path: samplePath, name: 'sample.txt', content: fs.readFileSync(samplePath, 'utf8') }],
+    attachments: [
+      {
+        kind: 'file',
+        path: samplePath,
+        name: 'sample.txt',
+        content: fs.readFileSync(samplePath, 'utf8'),
+      },
+    ],
   });
-  const rpatch = await rconn.rpc.waitFor((m) => m.method === 'file.patch.pending', '真实 file.patch.pending');
-  await rconn.rpc.request('file.patch.respond', { sessionId: rsessionId, patchId: rpatch.params.patchId, accept: true });
+  const rpatch = await rconn.rpc.waitFor(
+    (m) => m.method === 'file.patch.pending',
+    '真实 file.patch.pending',
+  );
+  await rconn.rpc.request('file.patch.respond', {
+    sessionId: rsessionId,
+    patchId: rpatch.params.patchId,
+    accept: true,
+  });
   await rconn.rpc.waitFor(
     (m) => m.method === 'file.patch.result' && m.params.patchId === rpatch.params.patchId,
-    '真实 file.patch.result'
+    '真实 file.patch.result',
   );
-  assert(fs.readFileSync(samplePath, 'utf8').includes('REAL-DAEMON-WRITE'), '真实 Agent 补丁已落盘');
+  assert(
+    fs.readFileSync(samplePath, 'utf8').includes('REAL-DAEMON-WRITE'),
+    '真实 Agent 补丁已落盘',
+  );
   await rconn.rpc.waitFor((m) => m.method === 'session.ended', '真实写会话结束');
 
   // bash_execute 工具：审批 → 真实 spawn 执行（验证命令沙箱 cwd 约束 + 环境清洗）
@@ -619,13 +683,16 @@ async function main() {
     sessionId: rsessionId,
     prompt: '请执行命令（bash）',
   });
-  const rbashApproval = await rconn.rpc.waitFor((m) => m.method === 'approval.request', '真实 bash_execute 审批');
+  const rbashApproval = await rconn.rpc.waitFor(
+    (m) => m.method === 'approval.request',
+    '真实 bash_execute 审批',
+  );
   assert(rbashApproval.params.tool === 'bash_execute', '真实 bash_execute 发起审批');
   // P2-9：这里跑的是 `echo ... && pwd|cd` —— 纯只读，必须判 low。
   // 与上面 mock 段的 high 一起，证明分级**真的在按命令内容变化**，不是换个常量名硬编码。
   assert(
     rbashApproval.params.risk === 'low',
-    `P2-9：只读命令判 low（实际 ${rbashApproval.params.risk}）`
+    `P2-9：只读命令判 low（实际 ${rbashApproval.params.risk}）`,
   );
   assert(rbashApproval.params.reason.includes('只读'), 'P2-9：只读命令的审批说明写明"只读"');
   await rconn.rpc.request('approval.respond', {
@@ -635,22 +702,22 @@ async function main() {
   });
   const rbashDone = await rconn.rpc.waitFor(
     (m) => m.method === 'tool.executed' && m.params.tool === 'bash_execute',
-    '真实 bash_execute 完成'
+    '真实 bash_execute 完成',
   );
   assert(
     rbashDone.params.ok === true,
     '真实 bash_execute 执行成功',
-    `ok=${rbashDone.params.ok}；output=${rbashDone.params.output}`
+    `ok=${rbashDone.params.ok}；output=${rbashDone.params.output}`,
   );
   assert(
     rbashDone.params.output.includes('SMOKE_BASH_OK'),
     '命令输出含 SMOKE_BASH_OK',
-    rbashDone.params.output
+    rbashDone.params.output,
   );
   assert(
     rbashDone.params.output.includes(path.basename(tmpDir)),
     '命令 cwd 被约束到工作区',
-    rbashDone.params.output
+    rbashDone.params.output,
   );
   await rconn.rpc.waitFor((m) => m.method === 'session.ended', '真实 bash 会话结束');
 
@@ -662,13 +729,15 @@ async function main() {
   const rb = await rconn.rpc.request('session.rollback', { sessionId: rsessionId });
   assert(rb.total >= 1, `回滚报告覆盖了 ${rb.total} 个被改动的文件`);
   assert(
-    rb.restored.some((p) => path.resolve(p).toLowerCase() === path.resolve(samplePath).toLowerCase()),
-    '回滚报告把 sample.txt 列为已还原'
+    rb.restored.some(
+      (p) => path.resolve(p).toLowerCase() === path.resolve(samplePath).toLowerCase(),
+    ),
+    '回滚报告把 sample.txt 列为已还原',
   );
   const afterRollback = fs.readFileSync(samplePath, 'utf8');
   assert(
     afterRollback.includes('TODO') && !afterRollback.includes('REAL-DAEMON-WRITE'),
-    '回滚后：磁盘内容还原为本次会话开始前'
+    '回滚后：磁盘内容还原为本次会话开始前',
   );
   assert(rb.skippedDirty.length === 0 && rb.failed.length === 0, '回滚无跳过、无失败');
 
@@ -679,10 +748,18 @@ async function main() {
     sessionId: rsessionId,
     prompt: '请修改 sample.txt（write edit）',
     attachments: [
-      { kind: 'file', path: samplePath, name: 'sample.txt', content: fs.readFileSync(samplePath, 'utf8') },
+      {
+        kind: 'file',
+        path: samplePath,
+        name: 'sample.txt',
+        content: fs.readFileSync(samplePath, 'utf8'),
+      },
     ],
   });
-  const rpatch2 = await rconn.rpc.waitFor((m) => m.method === 'file.patch.pending', '第二次真实补丁');
+  const rpatch2 = await rconn.rpc.waitFor(
+    (m) => m.method === 'file.patch.pending',
+    '第二次真实补丁',
+  );
   await rconn.rpc.request('file.patch.respond', {
     sessionId: rsessionId,
     patchId: rpatch2.params.patchId,
@@ -690,7 +767,7 @@ async function main() {
   });
   await rconn.rpc.waitFor(
     (m) => m.method === 'file.patch.result' && m.params.patchId === rpatch2.params.patchId,
-    '第二次真实补丁结果'
+    '第二次真实补丁结果',
   );
   await rconn.rpc.waitFor((m) => m.method === 'session.ended', '第二次真实写会话结束');
 
@@ -700,9 +777,9 @@ async function main() {
   const rb2 = await rconn.rpc.request('session.rollback', { sessionId: rsessionId });
   assert(
     rb2.changedAfter.some(
-      (c) => path.resolve(c.path).toLowerCase() === path.resolve(samplePath).toLowerCase()
+      (c) => path.resolve(c.path).toLowerCase() === path.resolve(samplePath).toLowerCase(),
     ),
-    '会话之后被改过的文件被列入 changedAfter（而不是被静默覆盖）'
+    '会话之后被改过的文件被列入 changedAfter（而不是被静默覆盖）',
   );
   assert(rb2.restored.length === 0, '内容已变时不做还原');
   assert(fs.readFileSync(samplePath, 'utf8') === userSaved, '用户会话之后的改动被保住');
@@ -712,14 +789,14 @@ async function main() {
   assert(
     fs.existsSync(path.join(snapDir, 'index.json')) &&
       fs.readdirSync(snapDir).some((f) => f.endsWith('.snap')),
-    '影子快照已落盘（.dsh/snapshots/<会话>/index.json + *.snap）'
+    '影子快照已落盘（.dsh/snapshots/<会话>/index.json + *.snap）',
   );
 
   // ---- 10d. P2-4 图片输入：daemon 侧复验 + 图片**真的**进了请求体
   console.log('[smoke] 图片附件…');
   assert(
     rconn.init.capabilities.image === true,
-    '能力声明包含 image（第三方客户端据此判断"发图给你收不收"）'
+    '能力声明包含 image（第三方客户端据此判断"发图给你收不收"）',
   );
   // 8 字节 PNG 头（89 50 4E 47 0D 0A 1A 0A）的 base64 —— 形态合法，足够走完校验。
   const PNG_B64 = 'iVBORw0KGgo=';
@@ -729,17 +806,20 @@ async function main() {
     sessionId: rsessionId,
     prompt: '这张截图里有几处问题？',
     attachments: [
-      { kind: 'image', mimeType: 'image/png', dataBase64: PNG_B64, name: 'shot.png', clientId: 'smoke-img-1' },
+      {
+        kind: 'image',
+        mimeType: 'image/png',
+        dataBase64: PNG_B64,
+        name: 'shot.png',
+        clientId: 'smoke-img-1',
+      },
     ],
   });
   await rconn.rpc.waitFor((m) => m.method === 'session.ended', '图片会话结束');
-  assert(
-    !rconn.rpc.events.some((m) => m.method === 'error'),
-    '合法图片不报错（校验放行）'
-  );
+  assert(!rconn.rpc.events.some((m) => m.method === 'error'), '合法图片不报错（校验放行）');
   assert(
     rconn.rpc.events.some((m) => m.method === 'session.started'),
-    '带图会话正常开始（图片不再需要额外的批准步骤）'
+    '带图会话正常开始（图片不再需要额外的批准步骤）',
   );
   const imgDeltas = rconn.rpc.events
     .filter((m) => m.method === 'message.delta')
@@ -749,16 +829,16 @@ async function main() {
   // 靠 `[图片 N]` 标记只能证明文本到了。这两条一起才算"图片输入跑通"。
   assert(
     imgDeltas.includes('已收到 1 张图片'),
-    '图片以独立内容块到达模型（假模型回显请求体的 image 块数）'
+    '图片以独立内容块到达模型（假模型回显请求体的 image 块数）',
   );
   assert(
     imgDeltas.includes('[图片 1：shot.png]'),
-    '文本侧保留 [图片 N] 位置标记（模型知道"第 1 张"指哪一张）'
+    '文本侧保留 [图片 N] 位置标记（模型知道"第 1 张"指哪一张）',
   );
   assert(!imgDeltas.includes(PNG_B64), 'base64 不折进文本（否则每轮都要重读一份噪声）');
   assert(
     rconn.rpc.events.find((m) => m.method === 'session.ended').params.reason === 'completed',
-    '带图会话以 reason=completed 收尾'
+    '带图会话以 reason=completed 收尾',
   );
 
   // 非法格式：**整条消息**拒绝，而不是丢掉那张继续发
@@ -773,19 +853,19 @@ async function main() {
   assert(!!imgErr, '非法图片格式 -> 明确报错（不静默丢弃那张）');
   assert(
     imgErr.params.code === -32602,
-    `图片被拒的错误码为 InvalidParams（实际 ${imgErr && imgErr.params.code}）`
+    `图片被拒的错误码为 InvalidParams（实际 ${imgErr && imgErr.params.code}）`,
   );
   assert(
     String(imgErr.params.message).includes('图片附件被拒绝'),
-    '错误文案点明是图片附件被拒（用户知道去改什么）'
+    '错误文案点明是图片附件被拒（用户知道去改什么）',
   );
   assert(
     !rconn.rpc.events.some((m) => m.method === 'session.started'),
-    '被拒时不发 session.started：模型一次都没被调用（拿不到"对着不存在的图作答"的机会）'
+    '被拒时不发 session.started：模型一次都没被调用（拿不到"对着不存在的图作答"的机会）',
   );
   assert(
     rconn.rpc.events.find((m) => m.method === 'session.ended').params.reason === 'error',
-    '被拒会话以 reason=error 收尾（不谎报 completed）'
+    '被拒会话以 reason=error 收尾（不谎报 completed）',
   );
 
   // 超张数：同样是整条拒绝，且文案说得出上限
@@ -802,30 +882,38 @@ async function main() {
   });
   await rconn.rpc.waitFor((m) => m.method === 'session.ended', '超张数会话结束');
   const manyErr = rconn.rpc.events.find((m) => m.method === 'error');
-  assert(!!manyErr && String(manyErr.params.message).includes('最多'), '超过张数上限 -> 拒绝并说明上限');
   assert(
-    !rconn.rpc.events.some((m) => m.method === 'session.started'),
-    '超张数时模型同样没被调用'
+    !!manyErr && String(manyErr.params.message).includes('最多'),
+    '超过张数上限 -> 拒绝并说明上限',
   );
+  assert(!rconn.rpc.events.some((m) => m.method === 'session.started'), '超张数时模型同样没被调用');
 
   // 只发图不写字：prompt 允许为空串（粘一张截图直接回车是最常见的用法）
   rconn.rpc.resetEvents();
   await rconn.rpc.request('session.send', {
     sessionId: rsessionId,
     prompt: '',
-    attachments: [{ kind: 'image', mimeType: 'image/png', dataBase64: PNG_B64, clientId: 'smoke-img-only' }],
+    attachments: [
+      { kind: 'image', mimeType: 'image/png', dataBase64: PNG_B64, clientId: 'smoke-img-only' },
+    ],
   });
   await rconn.rpc.waitFor((m) => m.method === 'session.ended', '只发图的会话结束');
   const onlyImgDeltas = rconn.rpc.events
     .filter((m) => m.method === 'message.delta')
     .map((m) => m.params.delta)
     .join('');
-  assert(onlyImgDeltas.includes('已收到 1 张图片'), '空 prompt + 有图片：会话照常成立（只发图不写字）');
+  assert(
+    onlyImgDeltas.includes('已收到 1 张图片'),
+    '空 prompt + 有图片：会话照常成立（只发图不写字）',
+  );
 
   // 门禁：运行中的会话拒绝回滚（否则会出现"刚还回去又被改掉"的中间状态）
   const busySession = (await conn2.rpc.request('session.create', {})).sessionId;
   conn2.rpc.resetEvents();
-  await conn2.rpc.request('session.send', { sessionId: busySession, prompt: 'slow 输出测试（slow）' });
+  await conn2.rpc.request('session.send', {
+    sessionId: busySession,
+    prompt: 'slow 输出测试（slow）',
+  });
   await conn2.rpc.waitFor((m) => m.method === 'message.delta', '慢会话开始输出');
   let busyCode;
   try {
@@ -846,7 +934,12 @@ async function main() {
       sessionId: rsessionId,
       prompt,
       attachments: [
-        { kind: 'file', path: planFile, name: 'plan-target.txt', content: fs.readFileSync(planFile, 'utf8') },
+        {
+          kind: 'file',
+          path: planFile,
+          name: 'plan-target.txt',
+          content: fs.readFileSync(planFile, 'utf8'),
+        },
       ],
       planMode: true,
     });
@@ -855,12 +948,15 @@ async function main() {
   rconn.rpc.resetEvents();
   await sendPlan('请修改 plan-target.txt（write edit）');
   const planReq = await rconn.rpc.waitFor((m) => m.method === 'plan.request', 'plan.request');
-  assert(typeof planReq.params.plan === 'string' && planReq.params.plan.length > 0, 'plan.request 带回了计划正文');
+  assert(
+    typeof planReq.params.plan === 'string' && planReq.params.plan.length > 0,
+    'plan.request 带回了计划正文',
+  );
   assert(typeof planReq.params.expiresAt === 'number', 'plan.request 由 daemon 盖上了过期时间戳');
   // 计划模式的整个承诺：批准前什么都不改
   assert(
     !rconn.rpc.events.some((m) => m.method === 'file.patch.pending'),
-    '计划阶段没有任何补丁请求（方案未批不做改动）'
+    '计划阶段没有任何补丁请求（方案未批不做改动）',
   );
 
   // 拒绝一次：应当一个文件都不碰，且按"已取消"收尾
@@ -880,21 +976,33 @@ async function main() {
     dupPlanCode = err.code;
   }
   assert(dupPlanCode === -32013, `重复 plan.respond 被拒（期望 -32013，实际 ${dupPlanCode}）`);
-  const planRejectedEnd = await rconn.rpc.waitFor((m) => m.method === 'session.ended', '计划被拒后的会话结束');
-  assert(planRejectedEnd.params.reason === 'canceled', '计划被拒 -> reason=canceled（不谎报"已完成"）');
+  const planRejectedEnd = await rconn.rpc.waitFor(
+    (m) => m.method === 'session.ended',
+    '计划被拒后的会话结束',
+  );
+  assert(
+    planRejectedEnd.params.reason === 'canceled',
+    '计划被拒 -> reason=canceled（不谎报"已完成"）',
+  );
   assert(fs.readFileSync(planFile, 'utf8') === planOriginal, '计划被拒 -> 磁盘原样未动');
 
   // 批准一次：走完整执行链路（计划只是闸门，不是终点）
   rconn.rpc.resetEvents();
   await sendPlan('请修改 plan-target.txt（write edit）');
-  const planReq2 = await rconn.rpc.waitFor((m) => m.method === 'plan.request', '第二次 plan.request');
+  const planReq2 = await rconn.rpc.waitFor(
+    (m) => m.method === 'plan.request',
+    '第二次 plan.request',
+  );
   await rconn.rpc.request('plan.respond', {
     sessionId: rsessionId,
     planId: planReq2.params.planId,
     approved: true,
     note: '只改这一行',
   });
-  const planPatch = await rconn.rpc.waitFor((m) => m.method === 'file.patch.pending', '批准后的真实补丁');
+  const planPatch = await rconn.rpc.waitFor(
+    (m) => m.method === 'file.patch.pending',
+    '批准后的真实补丁',
+  );
   await rconn.rpc.request('file.patch.respond', {
     sessionId: rsessionId,
     patchId: planPatch.params.patchId,
@@ -902,51 +1010,63 @@ async function main() {
   });
   await rconn.rpc.waitFor(
     (m) => m.method === 'file.patch.result' && m.params.patchId === planPatch.params.patchId,
-    '批准后的补丁结果'
+    '批准后的补丁结果',
   );
   assert(fs.readFileSync(planFile, 'utf8').includes('REAL-DAEMON-WRITE'), '计划批准后改动落盘');
-  const planApprovedEnd = await rconn.rpc.waitFor((m) => m.method === 'session.ended', '计划批准的会话结束');
+  const planApprovedEnd = await rconn.rpc.waitFor(
+    (m) => m.method === 'session.ended',
+    '计划批准的会话结束',
+  );
   assert(planApprovedEnd.params.reason === 'completed', '计划批准 -> reason=completed');
   assert(
     rconn.rpc.events.some((m) => m.method === 'trajectory.record' && m.params.kind === 'plan'),
-    '计划审批已进入执行迹线（kind=plan）'
+    '计划审批已进入执行迹线（kind=plan）',
   );
 
   // 验证轨迹已持久化到 .dsh/trajectory
   const trajFile = path.join(tmpDir, '.dsh', 'trajectory', rsessionId + '.jsonl');
-  assert(fs.existsSync(trajFile) && fs.statSync(trajFile).size > 0, '轨迹已持久化（.dsh/trajectory/*.jsonl）');
+  assert(
+    fs.existsSync(trajFile) && fs.statSync(trajFile).size > 0,
+    '轨迹已持久化（.dsh/trajectory/*.jsonl）',
+  );
 
   // C3：trajectory.list 协议回放（替代直接读 JSONL 文件）
   const trajList = await rconn.rpc.request('trajectory.list', { sessionId: rsessionId });
   assert(
     Array.isArray(trajList.records) && trajList.records.length > 0,
-    'trajectory.list 返回语义化轨迹'
+    'trajectory.list 返回语义化轨迹',
   );
   assert(
     trajList.records.some((r) => r.kind === 'tool'),
-    'trajectory.list 含 tool 步骤（脱敏轨迹）'
+    'trajectory.list 含 tool 步骤（脱敏轨迹）',
   );
   // P2-8：结构化字段必须经得起落盘 + 回读（否则"可聚合"只是内存里的假象）
   assert(
     trajList.records.some(
-      (r) => r.kind === 'tool' && r.tool === 'read_file' && typeof r.durationMs === 'number' && r.ok === true
+      (r) =>
+        r.kind === 'tool' &&
+        r.tool === 'read_file' &&
+        typeof r.durationMs === 'number' &&
+        r.ok === true,
     ),
-    'P2-8：tool 轨迹带回结构化字段（tool / ok / durationMs）'
+    'P2-8：tool 轨迹带回结构化字段（tool / ok / durationMs）',
   );
   assert(
-    trajList.records.some((r) => r.tokens && r.tokens.estimated === true && typeof r.tokens.total === 'number'),
-    'P2-8：轨迹含 token 估算记录（estimated=true，不当账单用）'
+    trajList.records.some(
+      (r) => r.tokens && r.tokens.estimated === true && typeof r.tokens.total === 'number',
+    ),
+    'P2-8：轨迹含 token 估算记录（estimated=true，不当账单用）',
   );
   assert(
     trajList.records.some((r) => r.errorKind === 'approval-denied'),
-    'P2-8：审批被拒（回滚/拒绝路径）按 approval-denied 分类'
+    'P2-8：审批被拒（回滚/拒绝路径）按 approval-denied 分类',
   );
 
   // C2：daemon 日志落盘（tee stdout/stderr 到 .dsh/logs/daemon.log）
   const daemonLog = path.join(tmpDir, '.dsh', 'logs', 'daemon.log');
   assert(
     fs.existsSync(daemonLog) && fs.readFileSync(daemonLog, 'utf8').includes('DSH_DAEMON_PORT='),
-    'daemon 日志已落盘（.dsh/logs/daemon.log）'
+    'daemon 日志已落盘（.dsh/logs/daemon.log）',
   );
 
   // P0-3：`.dsh/` 必须自守 —— daemon 进程自己写下忽略规则，否则用户的 git status
@@ -954,7 +1074,7 @@ async function main() {
   const dshIgnore = path.join(tmpDir, '.dsh', '.gitignore');
   assert(
     fs.existsSync(dshIgnore) && fs.readFileSync(dshIgnore, 'utf8').split(/\r?\n/).includes('*'),
-    '.dsh/ 自守忽略已生成（.dsh/.gitignore 含 *）'
+    '.dsh/ 自守忽略已生成（.dsh/.gitignore 含 *）',
   );
 
   await rconn.rpc.request('shutdown', {});

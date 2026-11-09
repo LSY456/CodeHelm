@@ -31,7 +31,7 @@ export interface RollbackFormatOptions {
  */
 export function formatRollbackReport(
   report: SessionRollbackResult,
-  opts: RollbackFormatOptions = {}
+  opts: RollbackFormatOptions = {},
 ): RollbackSummary {
   const short = (p: string) => shortPath(p, opts.workspaceRoot);
   // 防御 `undefined`：扩展可能连着一个"升级前就已在跑"的 daemon（进程存活期内不会重载代码），
@@ -64,13 +64,13 @@ export function formatRollbackReport(
   if (report.skippedDirty.length > 0) {
     lines.push(
       `- 跳过 ${report.skippedDirty.length} 个（编辑器里有未保存的改动，回滚不会覆盖它们）：` +
-        `${list(report.skippedDirty.map(short))}。请先保存或放弃这些改动后再回滚。`
+        `${list(report.skippedDirty.map(short))}。请先保存或放弃这些改动后再回滚。`,
     );
   }
   if (changedAfter.length > 0) {
     lines.push(
       `- 跳过 ${changedAfter.length} 个（在本次会话之后又被改过，回滚不覆盖它们）：` +
-        `${list(changedAfter.map((c) => short(c.path)))}。请先确认这些改动是否要保留，再决定如何回退。`
+        `${list(changedAfter.map((c) => short(c.path)))}。请先确认这些改动是否要保留，再决定如何回退。`,
     );
   }
   if (report.unrestorable.length > 0) {
@@ -79,7 +79,7 @@ export function formatRollbackReport(
         report.unrestorable
           .map((u) => `${short(u.path)}（${u.reason}）`)
           .slice(0, ROLLBACK_LIST_LIMIT)
-          .join('、')
+          .join('、'),
     );
   }
   if (report.failed.length > 0) {
@@ -88,12 +88,12 @@ export function formatRollbackReport(
         report.failed
           .map((f) => `${short(f.path)}（${f.error}）`)
           .slice(0, ROLLBACK_LIST_LIMIT)
-          .join('、')
+          .join('、'),
     );
   }
   if (report.unrecorded > 0) {
     lines.push(
-      `- 有 ${report.unrecorded} 处改动未纳入回滚（快照条目已达上限），这些改动仍留在工作区，需自行处理。`
+      `- 有 ${report.unrecorded} 处改动未纳入回滚（快照条目已达上限），这些改动仍留在工作区，需自行处理。`,
     );
   }
 

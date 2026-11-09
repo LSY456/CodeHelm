@@ -39,7 +39,11 @@ export interface PatchApplyEnv {
    * 工作区，漏记任何一条，回滚就会少还一个文件，而用户无从察觉。
    * 实现侧须保证「改动前内容首写优先」「写入指纹末次覆盖」与「失败不抛」（见 `sessionSnapshot.ts`）。
    */
-  recordSnapshot?(resolvedPath: string, originalContent: string | undefined, writtenContent?: string): void;
+  recordSnapshot?(
+    resolvedPath: string,
+    originalContent: string | undefined,
+    writtenContent?: string,
+  ): void;
   /** 向用户播报（映射到 message.delta） */
   notifyUser(delta: string): void;
 }
@@ -90,7 +94,12 @@ export function applyPatchDecision(env: PatchApplyEnv, patch: PatchApplyRequest)
 
   // 通路 3：普通文件 —— P0-2 乐观锁 + 落盘
   try {
-    const conflict = checkPatchConflict(env.workspaceRoot, env.allowedDirs, resolvedPath, oldContent);
+    const conflict = checkPatchConflict(
+      env.workspaceRoot,
+      env.allowedDirs,
+      resolvedPath,
+      oldContent,
+    );
     if (!conflict.ok) {
       const error =
         `文件已被外部修改，补丁未应用（乐观锁冲突）。` +
@@ -104,13 +113,18 @@ export function applyPatchDecision(env: PatchApplyEnv, patch: PatchApplyRequest)
     writeTextFile(env.workspaceRoot, env.allowedDirs, resolvedPath, finalContent);
     return { applied: true, appliedInEditor: false };
   } catch (e) {
-    return { applied: false, appliedInEditor: false, error: e instanceof Error ? e.message : String(e) };
+    return {
+      applied: false,
+      appliedInEditor: false,
+      error: e instanceof Error ? e.message : String(e),
+    };
   }
 }
 
 /** 组装给 agent 看的落地结论文案。 */
 export function describePatchOutcome(result: PatchApplyResult, resolvedPath: string): string {
   if (result.applied) return `已写入 ${resolvedPath}`;
-  if (result.appliedInEditor) return `已应用到编辑器缓冲区 ${resolvedPath}（文件有未保存改动，未落盘；保存后生效）`;
+  if (result.appliedInEditor)
+    return `已应用到编辑器缓冲区 ${resolvedPath}（文件有未保存改动，未落盘；保存后生效）`;
   return `写入失败：${result.error}`;
 }

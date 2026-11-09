@@ -2,13 +2,7 @@ import { describe, expect, it } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import {
-  BwrapSandbox,
-  confineCwd,
-  detectSandbox,
-  ProcessSandbox,
-  sanitizeEnv,
-} from './sandbox';
+import { BwrapSandbox, confineCwd, detectSandbox, ProcessSandbox, sanitizeEnv } from './sandbox';
 
 function tempWorkspace(): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-sb-'));

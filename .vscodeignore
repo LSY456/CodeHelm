@@ -26,6 +26,11 @@ vitest.config.ts
 # 通配写法：以后再加 tsconfig.*.json（如 tsconfig.web.json）不会再漏进包里。
 # 曾因只写死 tsconfig.json，让新增的 tsconfig.web.json 混进清单（P1-10）。
 tsconfig*.json
+# 同理：lint / 排版配置只服务开发，运行时用不上。曾漏掉这三条，让 eslint.config.mjs
+# 与 .prettierrc.json 混进 VSIX（清单 36 → 38 个文件、体积涨 5 KB）。
+eslint.config.*
+.prettierrc*
+.prettierignore
 **/*.map
 .gitignore
 .editorconfig

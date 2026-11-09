@@ -129,7 +129,7 @@ function matchedRule(entry) {
     fs.rmSync(out, { force: true });
     if (bytes > MAX_BYTES) {
       failures.push(
-        `VSIX 体积 ${(bytes / 1024).toFixed(1)} KB 超过门槛 ${(MAX_BYTES / 1024).toFixed(0)} KB`
+        `VSIX 体积 ${(bytes / 1024).toFixed(1)} KB 超过门槛 ${(MAX_BYTES / 1024).toFixed(0)} KB`,
       );
     }
   } else {

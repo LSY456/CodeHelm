@@ -91,7 +91,15 @@ describe('sanitizeImageAttachments：全有或全无', () => {
   });
 
   it('MIME 白名单：白名单外一律拒绝并说明支持哪些', () => {
-    for (const bad of ['image/svg+xml', 'image/bmp', 'image/png ', 'IMAGE/PNG', '', undefined, 42]) {
+    for (const bad of [
+      'image/svg+xml',
+      'image/bmp',
+      'image/png ',
+      'IMAGE/PNG',
+      '',
+      undefined,
+      42,
+    ]) {
       const r = sanitizeImageAttachments([img({ mimeType: bad })]);
       expect(r.ok).toBe(false);
       expect(r.ok === false && r.reason).toContain('不支持');
@@ -127,7 +135,14 @@ describe('sanitizeImageAttachments：全有或全无', () => {
 
   it('base64 形状：拒绝换行、空白、base64url 的 `-_`、以及长度非 4 的倍数', () => {
     // 带换行是**最需要拦**的一种：JSON 里合法，但上游会按"损坏的图片"处理
-    for (const bad of ['iVBORw0K\nGgo=', ' iVBORw0KGgo=', 'iVBORw0KGgo', 'iVBORw0K-go=', 'iVBORw0K_go=', 'AAAA=']) {
+    for (const bad of [
+      'iVBORw0K\nGgo=',
+      ' iVBORw0KGgo=',
+      'iVBORw0KGgo',
+      'iVBORw0K-go=',
+      'iVBORw0K_go=',
+      'AAAA=',
+    ]) {
       const r = sanitizeImageAttachments([img({ dataBase64: bad })]);
       expect(r.ok).toBe(false);
       expect(r.ok === false && r.reason).toContain('base64');

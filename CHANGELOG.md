@@ -3,6 +3,34 @@
 本项目版本变化遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [Unreleased]
+
+### 变更
+
+- **接入 ESLint 与 Prettier，并一次性全仓重排（101 个文件）**。此前只有 tsc 与 `.editorconfig`：
+  `.editorconfig` 管得住「新文件怎么缩进」，管不住「已有代码长什么样」—— 不同批次写下的代码
+  在折行、引号、尾随逗号上各有主张，同一个文件里能看到两种风格。
+  现在分工明确：**Prettier 独占排版**（`printWidth: 100`、单引号、`endOfLine: auto` 以兼容本机
+  CRLF 工作树），**ESLint 只管 tsc 看不见的语义**，格式类规则由 `eslint-config-prettier` 整体
+  关掉 —— 否则两个工具会为了「逗号该不该换行」互相改。`npm run check` 与 CI 都已接入
+  `lint` / `format:check`。
+  Markdown 刻意排除在 Prettier 之外：表格列宽与列表续行是人工排版意图，格式化成另一套只会
+  在 CHANGELOG 这类按版本手工分段的文档里制造大量无语义 diff。
+- **ESLint 首轮清掉 13 处真实问题**（不是靠关规则过关，也没有新增任何 `// eslint-disable` 之外的
+  变通）：`realAgent.ts` 主循环里 `reasoning` 赋值后从未被读（死代码，已删）；`webviewPanel.ts`
+  与 `realAgent.test.ts` 各有一个导入后没用到的符号；`sandbox.ts` / `sessionHistory.ts` /
+  `runIntegrationTests.js` 三处「先给初值、紧接着无条件覆盖」的赋值（`no-useless-assignment`）；
+  `trajectoryStore.ts` 脱敏正则里多余的转义 `\-`（字符类末尾的连字符不需要转义）。
+  另有 5 处属于**有意为之**的写法，保留原逻辑并写明理由后定向豁免：`panelCore.js` 里
+  `$('id', HTMLTextAreaElement)` 的第二个参数是类型令牌（只服务 JSDoc 的 `@param {new () => T}`）、
+  `daemonManager.ts` 读 `/proc/<pid>/cmdline` 时就是要匹配 NUL 分隔符、`model.test.ts` 里
+  「永不出增量」的静默流生成器、以及 `sandbox.ts` / `tools.ts` 两处刻意延迟的 `require('child_process')`。
+- **CI 的 test job 增加 Lint 与 Format check 两步**（在类型检查之前），PR 里出现未格式化或
+  ESLint 不过的代码会直接在两个平台上红。
+- **`.vscodeignore` 补上 lint / 排版配置**：新增配置文件后 VSIX 清单从 36 个变成 38 个、体积
+  涨 5 KB —— 是 `checkPackage` 的清单守卫当场报出来的（否则就是又一次「体积虚涨，没人发现」）。
+  `eslint.config.*` / `.prettierrc*` / `.prettierignore` 只是开发期配置，运行时用不上，已排除。
+
 ## [0.9.0] - 2026-11-07
 
 ### 新增

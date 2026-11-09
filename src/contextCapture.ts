@@ -159,7 +159,7 @@ function getGitStatus(): Promise<string | null> {
         } else {
           resolve(stdout.trim());
         }
-      }
+      },
     );
     child.on('error', () => {
       if (!settled) {

@@ -73,7 +73,9 @@ describe('withRetry：瞬时失败自动重试', () => {
       new TypeError('第二次失败'),
       new TypeError('第三次失败'),
     ]);
-    await expect(withRetry(model, { ...FAST, maxRetries: 2 }).chat(msgs)).rejects.toThrow('第三次失败');
+    await expect(withRetry(model, { ...FAST, maxRetries: 2 }).chat(msgs)).rejects.toThrow(
+      '第三次失败',
+    );
     expect(calls()).toBe(3); // 首次 + 2 次重试
   });
 
@@ -102,13 +104,17 @@ describe('withRetry：瞬时失败自动重试', () => {
     const ctrl = new AbortController();
     ctrl.abort();
     const { model, calls } = flakyModel([new TypeError('fetch failed')]);
-    await expect(withRetry(model, FAST).chat(msgs, { signal: ctrl.signal })).rejects.toThrow('fetch failed');
+    await expect(withRetry(model, FAST).chat(msgs, { signal: ctrl.signal })).rejects.toThrow(
+      'fetch failed',
+    );
     expect(calls()).toBe(1);
   });
 
   it('maxRetries=0 关闭重试（标题生成这类短请求用）', async () => {
     const { model, calls } = flakyModel([new TypeError('fetch failed')]);
-    await expect(withRetry(model, FAST).chat(msgs, { maxRetries: 0 })).rejects.toThrow('fetch failed');
+    await expect(withRetry(model, FAST).chat(msgs, { maxRetries: 0 })).rejects.toThrow(
+      'fetch failed',
+    );
     expect(calls()).toBe(1);
   });
 
