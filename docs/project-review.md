@@ -382,6 +382,18 @@ npm test           → 18 个测试文件 / 244 个用例 全部通过，耗时 
 
 **没做**：lint 步骤。仓库至今没有 linter / formatter（属 P1-10），在一批"CI 配置改动"里顺手引入一套 lint 规则会把改动半径拉得过大，留到 P1-10 一起做。
 
+#### OSV-Scanner 追记（2026-11-10）
+
+**上面第 4 条已作废：不再调官方可复用工作流，改自己串「扫描 → 上传 SARIF」。** 起因是那个 job 在 v2.6.0 上**恒红**，而根因不在本仓库：
+
+- 可复用工作流内部用 `--output=results.json` 写结果，而 v2.6.0 的 scanner 已把 `--output` 废弃成**只警告、不落盘**（日志原话：`Warning: --output has been deprecated in favor of --output-file`）→ `results.json` 不存在 → 它自带的「扫描是否产出结果」守卫（`OSV-Scanner failed without writing results.json …`）判失败。
+- 顺带印证了第 4 条：可复用工作流 job 只认 `name/uses/with/secrets/permissions/needs/if/concurrency/strategy`，**加 `continue-on-error` 会直接语法错误** —— 也就是说「降级为非阻断」这条路在可复用工作流上根本走不通，必须自己串。
+- 现在的写法：直接调 `osv-scanner-action` 并用未废弃的 `--output-file=results.sarif --format=sarif`，再用 `github/codeql-action/upload-sarif` 上传；job 级 `continue-on-error: true` 让它**非阻断**（阻断门禁仍由 `npm audit --omit=dev --audit-level=high` 承担，只查生产依赖、只拦高危；OSV 扫整个 lockfile，devDependencies 的噪音足以把日常 PR 按住）。`scan-args` 写成单行：多行块经表达式拼接后交给 docker，参数边界在日志里会读错（上一版日志把 `-r` 回显成 `--r`，排查时白绕）。
+
+**教训**：上游版本号相同不代表两步的语义同步 —— reusable workflow 与它拉起的镜像各自按 v2.6.0 发版，`--output` 在一边废弃、在另一边仍当有效参数用，红的是调用方。
+
+**实测告警构成（2026-11-10，Code Scanning 67 条 open）**：`undici` / `fast-uri` / `markdown-it` / `qs` / `vite` / `vitest` / `brace-expansion` / `serialize-javascript` / `js-yaml` / `glob` / `minimatch` / `@azure/msal-node` 全部来自 **devDependencies**（vsce、vitest、mocha 的依赖树），不随 VSIX 分发；**唯一会被打进扩展的是 `dompurify`**（esbuild 内联进 `media/webview.js`），已在这个 PR 里从 `3.4.13` 升到 `3.4.17`（5 条公告全部要求显式开启非默认选项才可利用，本仓库只用默认 html profile，属纸面风险）。**这就是「非阻断」的依据**：能卡住的只有 `npm audit --omit=dev --audit-level=high`，它查的正是会分发的那部分。
+
 #### Webview 拆分追记（2026-10-11）
 
 **已实现：2244 行的 `media/webview.js` 拆成「薄入口 + 共享壳 + 6 个特性模块」。** 原文把模块名写成 `events/approvals/patches/history/settings/composer`，落地时按**真实耦合**调整了两处：审批与补丁**合并**为 `cards`（两者共享"决策即折叠"的审计语义与同一条待办条投影，拆散只会让这段共享逻辑复制三份）；另立 `panelCore`（DOM 引用 + 可变 state + 原语）与 `statusBar` / `messages`，把"面板的被动显示面"和"消息流"从入口分出去。

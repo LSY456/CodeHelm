@@ -4,7 +4,7 @@
  * 集成测试 runner（方案 C：@vscode/test-electron）。
  *
  * 启动真实 VSCode Extension Development Host，加载 out/test/integration/index.js，
- * 用临时工作区跑扩展宿主层 ↔ daemon 的完整闭环（T1/T2/T3/T4/T5）。
+ * 用临时工作区跑扩展宿主层 ↔ daemon 的完整闭环（T1–T9）。
  *
  * 运行：npm run test:integration（需先 npm run build）
  * VSCode 可用时复用本机安装（跳过 ~数百 MB 下载），否则下载 stable（CI 走此路径）。

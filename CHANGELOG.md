@@ -30,6 +30,33 @@
 - **`.vscodeignore` 补上 lint / 排版配置**：新增配置文件后 VSIX 清单从 36 个变成 38 个、体积
   涨 5 KB —— 是 `checkPackage` 的清单守卫当场报出来的（否则就是又一次「体积虚涨，没人发现」）。
   `eslint.config.*` / `.prettierrc*` / `.prettierignore` 只是开发期配置，运行时用不上，已排除。
+- **CI 的 OSV-Scanner 改为自己串三步，并降为非阻断（信息性）**。此前调官方可复用工作流，它在
+  v2.6.0 上**必然失败**，且原因不在我们这边：该工作流自己用 `--output=results.json` 写结果，
+  而 v2.6.0 的 scanner 已把 `--output` 废弃成「只警告、不落盘」→ 结果文件不存在 → 它自带的
+  「扫描是否产出结果」守卫判失败 → job 恒红。可复用工作流 job 又不接受 `continue-on-error`
+  （只认 name/uses/with/secrets/permissions/needs/if/concurrency/strategy，多写一个键直接语法错误），
+  连降级都做不到。现在改为自己串「扫描 → 上传 SARIF」，用未废弃的 `--output-file` 直接产 SARIF，
+  并加 `continue-on-error: true`：阻断门禁仍由 `npm audit`（只查生产依赖、只拦高危）承担，
+  而 OSV 扫的是整个 lockfile（含 devDependencies），噪音足以把日常 PR 按住 —— 它每次都跑、
+  结论照常进 Security → Code Scanning，只是不卡合并。
+
+### 修复
+
+- **README 配置表补齐漏项**：`dsh.model.provider` 与 `dsh.log.level` 在 `package.json` 里早已存在，
+  表格中却一直没有 —— 按 README 配 `anthropic` 通道时找不到那个开关。现按 `package.json` 的键序
+  补齐，26 项与清单一一对应（脚本比对，缺项为 0）。
+- **集成测试编号的文档漂移**：用例早已是 T1–T9，但 runner 头注释、集成测试文件头注释与 CI 的
+  step 名还写着「T1/T2/T3/T4/T5」，文件头注释更只列到 T5。照旧读会以为 T6–T9 不存在，
+  排查失败时容易漏看后四个用例。
+- **dompurify `3.4.13` → `3.4.17`**：OSV 对 `3.4.13` 报 5 条（1 critical / 1 high / 3 low），
+  全部在 `3.4.17` 修复（逐条查 OSV API 确认 `fixed` 上界）。这是本仓库**唯一会被打进 VSIX 的
+  漏洞包** —— 其余 60 余条告警来自 vsce / vitest / mocha 等开发期依赖，不随扩展分发。
+  5 条公告都要求显式开启某个非默认选项才可利用：`GHSA-cg2g-xh64-v4q7`（critical）需
+  `SAFE_FOR_TEMPLATES`，`GHSA-mrv2-3pqr-j5jr` / `GHSA-p98j-92pf-mc4p` / `GHSA-6688-9rhm-gjv2`
+  需 `IN_PLACE` 或注册 hook，`GHSA-c6gr-qvv4-5v3f` 需 `PARSER_MEDIA_TYPE` 为 xhtml。本仓库的两处
+  调用（`src/webview/render.js` 的 `renderMarkdown` / `sanitizeHtml`）只用
+  `{ USE_PROFILES: { html: true } }`，一个前置条件都不满足，属纸面风险；仍按补丁版本升级 ——
+  零迁移成本，且能让依赖扫描面板直接干净。
 
 ## [0.9.0] - 2026-11-07
 
