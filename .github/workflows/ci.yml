@@ -44,33 +44,54 @@ jobs:
         run: npm audit --omit=dev --audit-level=high
 
   osv-scan:
-    name: OSV-Scanner（SARIF → Code Scanning）
-    # 用官方可复用工作流，而不是自己串「扫描 → 转 SARIF → 上传」三步：
-    # 官方那份内部同样 pin 了每个 action，并自带 PR 注解、Code Scanning 上传
-    # 与 --new 增量比对（PR 上只报本次新增的漏洞）。手写等于重复维护它的接线。
+    name: OSV-Scanner（SARIF → Code Scanning，信息性）
+    # 非阻断是有意的，不是「跑不过就关掉」：
+    #  1) 阻断门禁由上面的 security job（npm audit，只查生产依赖、只拦高危）承担；
+    #     OSV 扫的是整个 lockfile（含 devDependencies），依赖树的噪音大得多 ——
+    #     让它卡合并，日常 PR 会被一条与运行时无关的 dev 依赖告警按住。
+    #  2) 它仍然每次都跑，结论照常落到 Security → Code Scanning，看得见、查得到。
     #
-    # 这里原先写的是 google/osv-scanner-action@v1 —— 该仓库现在**没有 v1 这个 ref**
-    # （标签和分支都没有，只有 v1.7.x / v1.8.x / v1.9.x 与 v2.x），
-    # 所以这一步在 ref 解析阶段就会失败。官方现行为 v2.x + 可复用工作流。
-    #
-    # permissions 必须由调用方给足：被调用工作流里声明的 security-events: write
-    # 只能被"降级"、不能被"升级"，调用方不给的话 SARIF 上传会因权限不足而失败。
-    #
-    # 不设 timeout-minutes：调用可复用工作流的 job 只接受
-    # name / uses / with / secrets / permissions / needs / if / concurrency / strategy，
-    # 加别的键会直接报语法错误。扫描时长由它自己的步骤决定，不涉及长期挂起。
+    # 为什么不再用官方可复用工作流（google/osv-scanner-action/.github/workflows/
+    # osv-scanner-reusable.yml）：那条链在 v2.6.0 上必然失败，且失败原因不在我们：
+    # 它自己用 `--output=results.json` 写结果，而 v2.6.0 的 scanner 已把 `--output`
+    # 废弃为「只警告、不落盘」（日志：`Warning: --output has been deprecated in favor of
+    # --output-file`）→ results.json 不存在 → 它自带的「扫描是否产出结果」守卫
+    # （`failed without writing results.json`）判失败 → 整个 job 恒红。
+    # 而且可复用工作流 job 只接受 name/uses/with/secrets/permissions/needs/if/
+    # concurrency/strategy，加 continue-on-error 会直接报语法错误 —— 连「降级」都做不到，
+    # 只能自己串。现在改用未废弃的 `--output-file` 直接产 SARIF。
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # SARIF 上传要 security-events: write。被调用的 action 只能「降级」不能「升级」权限，
+    # 调用方不给就上传失败。
     permissions:
       actions: read
       contents: read
       security-events: write
-    uses: google/osv-scanner-action/.github/workflows/osv-scanner-reusable.yml@a345acffa64b0eaede81a3d9aae6141214d9c8fc # v2.6.0
-    with:
-      # 递归发现 lockfile（本仓库为 package-lock.json）。
-      # 注意不能在这里传 --format / --output —— 官方工作流自己接管输出与 SARIF 转换。
-      scan-args: |-
-        -r
-        ./
-      upload-sarif: true
+    steps:
+      # 所有 action 一律 pin 到 commit SHA：tag 是可以被移动的，
+      # 上游改了 tag 指向，我们下次跑的就是别人的新代码，而且不会有任何提示。
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      # scan-args 故意写成单行：多行块在 `with:` 里经表达式拼接后再交给 docker，
+      # 参数边界会变得难读（上一版日志里 `-r` 回显成 `--r`，排查时白绕一圈）。
+      - name: Run scanner
+        uses: google/osv-scanner-action/osv-scanner-action@7f58dd6750d78fc29a900ba64b1a0f946f62fba4 # v2.6.0
+        env:
+          GOTOOLCHAIN: auto
+        with:
+          scan-args: --output-file=results.sarif --format=sarif -r ./
+
+      # 扫描失败 / 零结果时没有 SARIF 文件，此时跳过上传（否则 upload-sarif 自己报错，
+      # 把「没扫出东西」变成一条更难看懂的失败）。
+      - name: Upload SARIF to code-scanning
+        if: ${{ !cancelled() && hashFiles('results.sarif') != '' }}
+        uses: github/codeql-action/upload-sarif@5595ccaf912efad79be6eef63a5619ff05969be3 # v4.37.6
+        with:
+          sarif_file: results.sarif
 
   test:
     name: typecheck / build / unit / smoke
@@ -170,7 +191,7 @@ jobs:
       - name: Build
         run: npm run build
 
-      - name: Integration tests（T1-T5，真实扩展宿主 ↔ daemon）
+      - name: Integration tests（T1-T9，真实扩展宿主 ↔ daemon）
         run: xvfb-run -a node scripts/runIntegrationTests.js
 
   package:

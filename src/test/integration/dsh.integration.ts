@@ -7,6 +7,10 @@
  *  - T3 审批流程：approval.request → 批准 → tool.executed
  *  - T4 路径护栏：工作区外目标拒绝（-32012）
  *  - T5 编辑后应用（P2）：respond 携带 content 覆盖写盘
+ *  - T6 Diff 可编辑 + 编辑后应用（用户真实路径：在 Diff 里改，再点应用）
+ *  - T7 新建会话：分配新会话 id 且可继续发消息
+ *  - T8 切回历史会话：重放缓冲且不重复写历史
+ *  - T9 侧边栏入口：视图已贡献且能加载出 webview surface
  */
 import * as assert from 'assert';
 import * as fs from 'fs';
@@ -21,7 +25,7 @@ import type { DshClient } from '../../wsClient';
 // = `package.json` 的 `publisher` + `name`。
 // 这里曾硬编码成 `deepseek-ai.vscode-dsh`（早期 publisher 名）。因为集成测试在 CI 上
 // 长期是 skipped（`needs` 的 test 作业先挂在 checkPackage 的 ENOENT），这个笔误一直没暴露；
-// 上游一修好、集成测试首次真正运行，"before all" 就以「扩展未找到」整族失败（T1–T5 全没跑）。
+// 上游一修好、集成测试首次真正运行，"before all" 就以「扩展未找到」整族失败（T1–T9 全没跑）。
 const EXT_ID = 'LSY456.vscode-dsh';
 
 interface EventRecord {

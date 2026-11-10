@@ -30,6 +30,24 @@
 - **`.vscodeignore` 补上 lint / 排版配置**：新增配置文件后 VSIX 清单从 36 个变成 38 个、体积
   涨 5 KB —— 是 `checkPackage` 的清单守卫当场报出来的（否则就是又一次「体积虚涨，没人发现」）。
   `eslint.config.*` / `.prettierrc*` / `.prettierignore` 只是开发期配置，运行时用不上，已排除。
+- **CI 的 OSV-Scanner 改为自己串三步，并降为非阻断（信息性）**。此前调官方可复用工作流，它在
+  v2.6.0 上**必然失败**，且原因不在我们这边：该工作流自己用 `--output=results.json` 写结果，
+  而 v2.6.0 的 scanner 已把 `--output` 废弃成「只警告、不落盘」→ 结果文件不存在 → 它自带的
+  「扫描是否产出结果」守卫判失败 → job 恒红。可复用工作流 job 又不接受 `continue-on-error`
+  （只认 name/uses/with/secrets/permissions/needs/if/concurrency/strategy，多写一个键直接语法错误），
+  连降级都做不到。现在改为自己串「扫描 → 上传 SARIF」，用未废弃的 `--output-file` 直接产 SARIF，
+  并加 `continue-on-error: true`：阻断门禁仍由 `npm audit`（只查生产依赖、只拦高危）承担，
+  而 OSV 扫的是整个 lockfile（含 devDependencies），噪音足以把日常 PR 按住 —— 它每次都跑、
+  结论照常进 Security → Code Scanning，只是不卡合并。
+
+### 修复
+
+- **README 配置表补齐漏项**：`dsh.model.provider` 与 `dsh.log.level` 在 `package.json` 里早已存在，
+  表格中却一直没有 —— 按 README 配 `anthropic` 通道时找不到那个开关。现按 `package.json` 的键序
+  补齐，26 项与清单一一对应（脚本比对，缺项为 0）。
+- **集成测试编号的文档漂移**：用例早已是 T1–T9，但 runner 头注释、集成测试文件头注释与 CI 的
+  step 名还写着「T1/T2/T3/T4/T5」，文件头注释更只列到 T5。照旧读会以为 T6–T9 不存在，
+  排查失败时容易漏看后四个用例。
 
 ## [0.9.0] - 2026-11-07
 
