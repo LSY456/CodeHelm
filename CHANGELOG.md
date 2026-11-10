@@ -48,14 +48,15 @@
 - **集成测试编号的文档漂移**：用例早已是 T1–T9，但 runner 头注释、集成测试文件头注释与 CI 的
   step 名还写着「T1/T2/T3/T4/T5」，文件头注释更只列到 T5。照旧读会以为 T6–T9 不存在，
   排查失败时容易漏看后四个用例。
-
-### 修复
-
-- **dompurify `3.4.13` → `3.4.17`**：修掉 `GHSA-cg2g-xh64-v4q7`（critical）与
-  `GHSA-mrv2-3pqr-j5jr`（high）两条净化绕过，二者均已确认在 `3.4.17` 修复。本仓库的调用是
-  `DOMPurify.sanitize(String(raw), { USE_PROFILES: { html: true } })`（`src/webview/render.js`），
-  既没开 `SAFE_FOR_TEMPLATES`、也不是 `IN_PLACE`、没有注册 hook —— 两条前置条件都不满足，
-  属纸面风险；但补丁版本零迁移成本，且能让依赖扫描面板直接干净。
+- **dompurify `3.4.13` → `3.4.17`**：OSV 对 `3.4.13` 报 5 条（1 critical / 1 high / 3 low），
+  全部在 `3.4.17` 修复（逐条查 OSV API 确认 `fixed` 上界）。这是本仓库**唯一会被打进 VSIX 的
+  漏洞包** —— 其余 60 余条告警来自 vsce / vitest / mocha 等开发期依赖，不随扩展分发。
+  5 条公告都要求显式开启某个非默认选项才可利用：`GHSA-cg2g-xh64-v4q7`（critical）需
+  `SAFE_FOR_TEMPLATES`，`GHSA-mrv2-3pqr-j5jr` / `GHSA-p98j-92pf-mc4p` / `GHSA-6688-9rhm-gjv2`
+  需 `IN_PLACE` 或注册 hook，`GHSA-c6gr-qvv4-5v3f` 需 `PARSER_MEDIA_TYPE` 为 xhtml。本仓库的两处
+  调用（`src/webview/render.js` 的 `renderMarkdown` / `sanitizeHtml`）只用
+  `{ USE_PROFILES: { html: true } }`，一个前置条件都不满足，属纸面风险；仍按补丁版本升级 ——
+  零迁移成本，且能让依赖扫描面板直接干净。
 
 ## [0.9.0] - 2026-11-07
 
