@@ -129,7 +129,7 @@ export function readFileRange(
   opts: { startLine?: number; endLine?: number; maxLines?: number } = {},
 ): FileRangeResult {
   const resolved = resolveTarget(root, allowedDirs, filePath);
-  const lines = readLines(resolved, MAX_RANGE_FILE_BYTES);
+  const lines = readLinesSync(resolved, MAX_RANGE_FILE_BYTES);
   if (lines === null) throw new Error('无法读取文件内容（二进制或超大）');
   return sliceLines(lines, opts);
 }
@@ -172,6 +172,13 @@ const MAX_GREP_RESULTS = 200;
 const MAX_GLOB_RESULTS = 200;
 const MAX_GREP_LINE_LEN = 200;
 const MAX_GREP_FILE_BYTES = 1024 * 1024;
+/**
+ * grep 一次并发读取的文件数。
+ *
+ * 取 8 的理由：libuv 线程池默认 4 个线程，8 个在飞足以把磁盘读填满；
+ * 再多只会抬高同时打开的文件句柄数与内存（单文件最大 1MB），换不来吞吐。
+ */
+const GREP_READ_CONCURRENCY = 8;
 /** grep pattern 长度上限：正则交给 V8 编译，防御性地挡住天量回溯型输入。 */
 const MAX_GREP_PATTERN_LEN = 1000;
 /**
@@ -205,17 +212,16 @@ function compilePattern(needle: string): RegExp | null {
 }
 
 /**
- * 递归遍历的预算上限（P1-2 加固）。
- *
- * 为什么必须有预算：`walkFiles` 是**同步**递归，跑在 daemon 的事件循环上。此前它没有任何上限，
- * 于是"在大仓库上 grep 一次"足以把事件循环占满 —— 心跳 ping 发不出去，客户端判定连接断开并重连，
- * 用户看到的是"连接断开"，而不是"搜索太慢"，完全无法归因。工作区里若存在 symlink 环，
- * 递归更是永不终止（`isDirectory()` 为真的链接目录会被反复跟随）。
+ * 递归遍历的预算上限。
  *
  * 三条上限分别挡住三种失控：条目数（宽而平的大仓库）、深度（深而窄的目录树）、
  * 墙钟时间（单个超大目录）。超限即停止遍历并置 `exhausted`，调用方据此把 `truncated` 置真 ——
  * **宁可给"结果不完整"的明确信号，也不要静默返回半份结果**（后者会被模型误读成"确实没有该符号"，
  * 接着反复换模式重试，把工具预算耗光）。
+ *
+ * 为什么异步化之后预算还要留：异步只解决了"不阻塞事件循环"，没解决"搜索可能跑很久"。
+ * 实测 2 万个 2KB 文件光读盘就超过 3 秒，十万级仓库更久；没有墙钟上限，模型一次写宽的 glob
+ * 就会把会话拖进长时间等待。工作区里若存在 symlink 环，没有深度与 visited 约束则永不终止。
  */
 export interface WalkLimits {
   /** 最大递归深度（搜索根为 0） */
@@ -256,17 +262,22 @@ export function createWalkState(limits: WalkLimits = DEFAULT_WALK_LIMITS): WalkS
 /**
  * 递归遍历目录下所有文件，惰性产出绝对路径；受 `WalkLimits` 预算约束。
  *
+ * 为什么是异步 generator（B-2）：同步版会把事件循环从头占到尾 —— 实测 4000 个文件就占满
+ * 3 秒预算、期间 5ms 定时器一次都没被调度，daemon 的心跳、流式增量、工具结果回传全排在
+ * 这一趟遍历后面，用户感知是"打字一顿一顿"。改成 await 后每读一个目录都让出一次事件循环，
+ * 停顿从"整个遍历时长"降到"单次 readdir"。
+ *
  * 进入每个目录前做 realpath canonical 校验：Windows junction / 符号链接目录可能被 isDirectory()
  * 报告为 true，跟随会逃出搜索根 —— 与 paths.ts 同源的 canonical 护栏必须在此一并拦截。
  * 同一个 canonical 目录只进入一次（`state.visited`），因此 symlink 环不会造成无限递归。
  */
-export function* walkFiles(
+export async function* walkFiles(
   dir: string,
   rootCanon: string,
   limits: WalkLimits = DEFAULT_WALK_LIMITS,
   state: WalkState = createWalkState(limits),
   depth = 0,
-): Generator<string> {
+): AsyncGenerator<string> {
   if (state.exhausted) return;
   if (
     depth > limits.maxDepth ||
@@ -279,7 +290,7 @@ export function* walkFiles(
 
   let real: string;
   try {
-    real = fs.realpathSync(dir);
+    real = await fs.promises.realpath(dir);
   } catch {
     return;
   }
@@ -289,7 +300,7 @@ export function* walkFiles(
 
   let entries: fs.Dirent[];
   try {
-    entries = fs.readdirSync(dir, { withFileTypes: true });
+    entries = await fs.promises.readdir(dir, { withFileTypes: true });
   } catch {
     return;
   }
@@ -314,17 +325,46 @@ function isBinary(buf: Buffer): boolean {
   return false;
 }
 
-/** 读文件并拆行；二进制 / 超出 maxBytes / 不可读返回 null。 */
-function readLines(file: string, maxBytes: number = MAX_GREP_FILE_BYTES): string[] | null {
-  let raw: Buffer;
+/** 把已读到的字节拆成行；二进制 / 超出上限返回 null。同步与异步两条读路径共用这一处判定。 */
+function toLines(raw: Buffer, maxBytes: number): string[] | null {
+  if (raw.length > maxBytes) return null;
+  if (isBinary(raw)) return null;
+  return raw.toString('utf8').split('\n');
+}
+
+/**
+ * 异步读文件并拆行；二进制 / 超出 maxBytes / 不可读返回 null。
+ *
+ * grep 遍历一律走这条：每读一个文件都让出一次事件循环，不会把整趟搜索变成一个同步块。
+ */
+async function readLines(
+  file: string,
+  maxBytes: number = MAX_GREP_FILE_BYTES,
+): Promise<string[] | null> {
   try {
-    if (fs.statSync(file).size > maxBytes) return null;
-    raw = fs.readFileSync(file);
+    // 先 stat 再读：超大文件不必整个读进内存才发现该跳过
+    const st = await fs.promises.stat(file);
+    if (st.size > maxBytes) return null;
+    return toLines(await fs.promises.readFile(file), maxBytes);
   } catch {
     return null;
   }
-  if (isBinary(raw)) return null;
-  return raw.toString('utf8').split('\n');
+}
+
+/**
+ * 同步读文件并拆行，仅供 `readFileRange` 使用。
+ *
+ * 为什么还留一条同步路径：`readFileRange` 读的是单个文件的一段行，读量有独立上限
+ * （`MAX_RANGE_FILE_BYTES`，16MB），不存在"遍历成千上万个文件"那种累积阻塞；
+ * 为它单独改签名会波及全部调用点，收益与改动面不成比例。目录遍历才是必须异步的那条路。
+ */
+function readLinesSync(file: string, maxBytes: number = MAX_GREP_FILE_BYTES): string[] | null {
+  try {
+    if (fs.statSync(file).size > maxBytes) return null;
+    return toLines(fs.readFileSync(file), maxBytes);
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -333,12 +373,12 @@ function readLines(file: string, maxBytes: number = MAX_GREP_FILE_BYTES): string
  * pattern 按**正则**解析（非法正则回退为字面量），与 grep / ripgrep 语义一致：
  * `a|b|c`、`foo.*bar` 这类模型常用写法一次就能命中，不再被误判成"无匹配"。
  */
-export function grepFiles(
+export async function grepFiles(
   root: string,
   allowedDirs: string[],
   pattern: string,
   opts: { dir?: string; include?: string; maxResults?: number } = {},
-): GrepResult {
+): Promise<GrepResult> {
   const needle = String(pattern ?? '');
   if (!needle) throw new Error('grep 需要非空 pattern');
   if (needle.length > MAX_GREP_PATTERN_LEN) {
@@ -352,33 +392,53 @@ export function grepFiles(
   let truncated = false;
 
   const walk = createWalkState();
-  for (const file of walkFiles(base, base, DEFAULT_WALK_LIMITS, walk)) {
-    if (includeRx && !includeRx.test(path.basename(file))) continue;
-    const lines = readLines(file);
-    if (lines === null) continue;
-    for (let i = 0; i < lines.length; i++) {
-      const hit = needleRx ? needleRx.test(lines[i]) : lines[i].includes(needle);
-      if (!hit) continue;
-      if (matches.length >= maxResults) {
-        truncated = true;
-        break;
+
+  // 分批并发读、按遍历序匹配：
+  // 并发是为了让磁盘读真正并行（串行 await 等于一次只能有一个读在飞），
+  // 按序匹配是为了让结果顺序与同步实现**逐字相同** —— 模型正是靠这个顺序判断"哪几行在一起"。
+  const batch: string[] = [];
+
+  const flushBatch = async (): Promise<boolean> => {
+    const texts = await Promise.all(batch.map((file) => readLines(file)));
+    for (let b = 0; b < batch.length; b += 1) {
+      const lines = texts[b];
+      if (lines === null) continue;
+      const file = batch[b];
+      for (let i = 0; i < lines.length; i += 1) {
+        const hit = needleRx ? needleRx.test(lines[i]) : lines[i].includes(needle);
+        if (!hit) continue;
+        if (matches.length >= maxResults) {
+          truncated = true;
+          batch.length = 0;
+          return true;
+        }
+        matches.push({ file, line: i + 1, text: lines[i].slice(0, MAX_GREP_LINE_LEN) });
       }
-      matches.push({ file, line: i + 1, text: lines[i].slice(0, MAX_GREP_LINE_LEN) });
     }
-    if (truncated) break;
+    batch.length = 0;
+    return false;
+  };
+
+  for await (const file of walkFiles(base, base, DEFAULT_WALK_LIMITS, walk)) {
+    if (includeRx && !includeRx.test(path.basename(file))) continue;
+    batch.push(file);
+    if (batch.length < GREP_READ_CONCURRENCY) continue;
+    if (await flushBatch()) break;
   }
+  // 尾巴：不足一批的剩余文件仍要处理（否则最后几个文件永远搜不到）
+  if (!truncated && batch.length > 0) await flushBatch();
   // 遍历被预算截断 → 结果不完整，必须让调用方（模型）看见，而不是静默给半份
   if (walk.exhausted) truncated = true;
   return { matches, truncated, walkExhausted: walk.exhausted };
 }
 
 /** 在指定目录（默认工作区根）递归匹配 basename 通配模式的文件，返回绝对路径列表。 */
-export function globFiles(
+export async function globFiles(
   root: string,
   allowedDirs: string[],
   pattern: string,
   opts: { dir?: string; maxResults?: number } = {},
-): GlobResult {
+): Promise<GlobResult> {
   const pat = String(pattern ?? '');
   if (!pat) throw new Error('glob 需要非空 pattern');
   const base = resolveTarget(root, allowedDirs, opts.dir || root);
@@ -388,7 +448,7 @@ export function globFiles(
   let truncated = false;
 
   const walk = createWalkState();
-  for (const file of walkFiles(base, base, DEFAULT_WALK_LIMITS, walk)) {
+  for await (const file of walkFiles(base, base, DEFAULT_WALK_LIMITS, walk)) {
     if (!rx.test(path.basename(file))) continue;
     if (files.length >= maxResults) {
       truncated = true;

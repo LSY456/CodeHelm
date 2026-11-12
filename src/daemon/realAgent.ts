@@ -1096,13 +1096,13 @@ async function dispatchTool(
         const { names } = listDirectory(ctx.workspaceRoot, allowedDirs, String(input.path ?? ''));
         output = names.length ? names.join('\n') : '(空目录)';
       } else if (tool === 'grep') {
-        const res = grepFiles(ctx.workspaceRoot, allowedDirs, String(input.pattern ?? ''), {
+        const res = await grepFiles(ctx.workspaceRoot, allowedDirs, String(input.pattern ?? ''), {
           dir: String(input.path ?? ''),
           include: input.include ? String(input.include) : undefined,
         });
         output = formatGrepResult(res);
       } else if (tool === 'glob') {
-        const res = globFiles(ctx.workspaceRoot, allowedDirs, String(input.pattern ?? ''), {
+        const res = await globFiles(ctx.workspaceRoot, allowedDirs, String(input.pattern ?? ''), {
           dir: String(input.path ?? ''),
         });
         output = res.files.length

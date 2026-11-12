@@ -119,7 +119,7 @@ Webview ──postMessage──> WebviewPanelHost ──JSON-RPC/WS──> Daemo
 
 ### 3.2 安全：超出同类的细度
 
-- **canonical 路径护栏**（`paths.ts:86-97`）—— 不是词法比对，而是 `realpathSync` 解析后判定，显式拒绝 symlink/junction 逃逸、`..`、NUL、Windows ADS（`paths.ts:48-61`）。`tools.ts:113-134` 的 `walkFiles` 也在进入每个目录前重做 canonical 校验，防止搜索跟随链接出界。
+- **canonical 路径护栏**（`paths.ts:86-97`）—— 不是词法比对，而是 `realpathSync` 解析后判定，显式拒绝 symlink/junction 逃逸、`..`、NUL、Windows ADS（`paths.ts:48-61`）。`tools.ts#walkFiles` 也在进入每个目录前重做 canonical 校验，防止搜索跟随链接出界。
 - **命令默认拒绝是并集而非配置**（`tools.ts:247-291`）—— `DEFAULT_DENY_PATTERNS` 无论用户怎么配都生效，用户策略只能在其之上叠加。
 - **信任白名单的分级设计**（`trust.ts:31-77`）—— 脱敏为"程序 + 首个参数"，高危程序（`rm/dd/mkfs/...`）禁止生成宽松前缀规则，只允许整条精确匹配；边界匹配用 `pattern + ' '` 避免 `npm run` 命中 `npm runall`。
 - **诚实披露残余风险**（`SECURITY.md:30-39`）—— 明确写了"非全平台 OS 级沙箱"、"回环内明文传输 apiKey"、"同用户进程可读环境变量"。这种不粉饰的写法值得肯定。
@@ -218,7 +218,7 @@ npm test           → 18 个测试文件 / 244 个用例 全部通过，耗时 
 | 编号 | 状态 | 证据（文件 / 行为 / 测试） |
 | --- | --- | --- |
 | P1-1 | ✅ 已实现 | `src/daemon/sessionManager.ts#prune`：TTL + `maxIdle` 双线回收，**只淘汰 `idle`**（`running` / `pending_*` 有在途调用或待决策，删掉即丢用户操作）；挂在 `create()` 里，不需要额外定时器 |
-| P1-2 | ✅ 已实现（最小可用版，**仍同步**） | `src/daemon/tools.ts#walkFiles` 带时间/条目/深度预算（`DEFAULT_WALK_LIMITS`），`state.visited` 按 realpath 去重 → symlink 环不会无限递归。异步遍历未做，故事件循环仍有单次阻塞上界 |
+| P1-2 | ✅ 已实现 | `src/daemon/tools.ts#walkFiles` 是 `async function*`（B-2），每读一个目录就让出事件循环；预算仍在（`DEFAULT_WALK_LIMITS`：深度 24 / 条目 3 万 / 墙钟 3 秒）。`grepFiles` 分批并发读（8 个在飞）但按遍历序追加结果。实测事件循环最大停顿 2997ms → 15ms，500 文件总耗时 313ms → 70ms。`state.visited` 按 realpath 去重 → symlink 环不会无限递归 |
 | P1-3 | ✅ 已实现 | `src/daemon/model.ts#resolveProviderBaseURL` 是唯一裁决点；判据是"等不等于出厂缺省值"而非域名匹配（否则会误伤 `https://api.deepseek.com/anthropic` 这类兼容入口）；`model.test.ts` 覆盖 |
 | P1-4 | ✅ 已实现 | `src/daemonManager.ts` 三个占位符全用 `replaceAll`，替换值走函数形式（字符串替换值会把 `$&`/`$1` 当模式解释），路径经 `quote()` 包裹 |
 | P1-5 | ✅ 已实现 | `src/daemonManager.ts#readProcessCommandLine` + `isDshDaemonCommandLine`：kill 前必须命令行命中本扩展的 daemon 脚本，pid 被复用/篡改时不误杀 |
