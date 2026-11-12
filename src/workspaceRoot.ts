@@ -8,7 +8,8 @@
  *
  * 猜一个根不如明确拒绝：没有打开文件夹就**不启动**，并说清"为什么不能用 + 怎么解决"。
  *
- * 多根工作区只取第一个（单根语义清晰，不为此重设计），是否提示由调用方决定。
+ * 多根工作区只取第一个（单根语义清晰，不为此重设计）。是否提示由调用方决定 ——
+ * 措辞本身由 `multiRootNoticeText()` 提供，见下。
  */
 export interface WorkspaceFolderLike {
   uri: { fsPath: string };
@@ -29,4 +30,23 @@ export function resolveWorkspaceRoot(
     return { ok: false, reason: NO_WORKSPACE_REASON };
   }
   return { ok: true, root: folders[0].uri.fsPath, folderCount: folders.length };
+}
+
+/**
+ * 多根工作区的提示文案；只有一个文件夹时返回 null（没什么可说的）。
+ *
+ * 为什么文案要收在这里而不是各调用点自己拼：它和工作区语义是一件事，和
+ * `NO_WORKSPACE_REASON` 同源同文件，改口径时不会漏掉某个调用点；同时它是纯函数，
+ * 单测能直接钉住措辞，不用起一个 vscode 宿主。
+ *
+ * 措辞上必须点明「会报路径越界」：否则用户在第二个文件夹里被拒时，看到的是"越权"，
+ * 会往权限/安全配置的方向排查，而真实原因只是"dsh 只认一个根"。
+ */
+export function multiRootNoticeText(root: string, otherRoots: readonly string[]): string | null {
+  if (otherRoots.length === 0) return null;
+  return (
+    `多根工作区：dsh 只作用于第一个文件夹 ${root}，其余 ${otherRoots.length} 个文件夹不在它的读写范围内：\n` +
+    otherRoots.map((r) => `· ${r}`).join('\n') +
+    '\n在那些文件夹里的文件上读写会报「路径越界」—— 那是范围限制，不是权限问题。需要 Agent 处理它们时，请单独打开那个文件夹。'
+  );
 }

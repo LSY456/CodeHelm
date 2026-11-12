@@ -140,7 +140,12 @@
 顺带把 `vscode.workspace.rootPath`（已废弃 API）一并去掉。
 
 **附带【判断】**：multi-root 下只取 `workspaceFolders[0]`（`daemonManager:506`、`contextCapture.ts:143`、`webviewPanel.ts:218`）。
-单根语义清晰、不必重设计，但**建议显式化**：新增 `dsh.workspace.root`（空 = 取第一个根），或首次多根时提示"Agent 只作用于 `<folder>`"。
+单根语义清晰、不必重设计，但要**显式化** —— 已按「首次多根时提示」落地（B-3①，2026-11-12）：
+`workspaceRoot.ts#multiRootNoticeText()` 是文案唯一来源（纯函数，单测钉住措辞），面板在首个 `ready`
+时推一条 notice，列出实际根与其余文件夹，并点明"路径越界是范围限制、不是权限问题"；
+`daemon/paths.ts#assertPathInside` 的越界文案同时补了一句范围说明。
+**没有**加 `dsh.workspace.root` 配置项，也**没有**做真·多根：后者要把 root 变数组、重新定义
+`assertPathInside` 的语义，并让 `.dsh/`、快照、轨迹、回滚路径各自决定锚定哪个根 —— 动的是安全边界。
 
 #### P0-3　`.dsh/` 没有自守 `.gitignore`：会话历史与轨迹含代码片段，会被误提交
 

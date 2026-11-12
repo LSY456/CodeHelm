@@ -231,7 +231,7 @@ npm test           → 18 个测试文件 / 244 个用例 全部通过，耗时 
 | P1-13 | ✅ 已实现 | `src/webview/events.js`：`event` 分支 try/catch，未知协议事件走 `reportDiag('debug', ...)` 而非静默吞掉 |
 | P1-14 | ✅ 已实现 | `src/webview/messages.js#resetTurn` 首行调 `finishAssistant()`（幂等）。异常路径（上一轮既无 `message.done` 也无 `session.ended`）不再把新回答续写进旧气泡 |
 | P1-15 | ✅ 已实现 | `shared/dshDir.ts`：`.dsh` 及各子目录统一 `mkdirSync(..., { mode: 0o700 })`，生成的 `.gitignore` 文件 `0o600`；轨迹目录 0700 / 文件 0600 |
-| P1-16 | ✅ 已实现 | `src/workspaceRoot.ts#resolveWorkspaceRoot` 是唯一入口，显式声明单根语义并返回 `folderCount`；`daemonManager.ts` 在多根时 `logger.info` 说明实际作用的是第一个文件夹 |
+| P1-16 | ✅ 已实现 | `src/workspaceRoot.ts#resolveWorkspaceRoot` 是唯一入口，显式声明单根语义并返回 `folderCount`；`daemonManager.ts` 在多根时 `logger.info` 说明实际作用的是第一个文件夹；面板在首个 `ready` 时推一条 notice（`multiRootNoticeText()`，B-3①），越界文案同时补了范围说明 |
 | P1-10 | ✅ 已实现（**只做了类型门禁，ESLint / Prettier 未做**） | 新增 `tsconfig.web.json`：`allowJs + checkJs` + `noEmit`（只查不产出），`lib` 加 DOM，覆盖 `media/webview.js`、`src/webview/**/*.js`、`scripts/**/*.{js,mjs}`、`esbuild.js`；`allowImportingTsExtensions` 让 `import '../../shared/protocol.ts'` 这种带后缀的写法合法。测试文件**暂不纳入**：`panel.test.js` 里 81 处 `.value` / `.click` 需要成片断言，属 jsdom 与 DOM 类型的固有摩擦，不是代码缺陷。启用时修的 28 处分三类：① `$()` 取 DOM 引用没有具体元素类型 → 改成 `$('id', HTMLInputElement)` 显式带构造函数（dom 表是唯一入口，改动集中）；② `marked` 渲染器参数里 `lang` 在 `Code` 上可选 → JSDoc 标 `lang?: string`；③ 给 `Error` 挂 `code` / `httpStatus` 这类自有字段 → JSDoc 交叉类型，其中 `describeHttpError` 改为 `Object.assign`（断言不进产物，产物里的 `err.httpStatus = ` 会被 checkJs 判成非法属性）。**门禁有效性实测过**：故意把 `.value` 写成 `.valuee`，报 `Property 'valuee' does not exist on type 'HTMLInputElement'. Did you mean 'value'?`。另修一处打包清单缺口：`.vscodeignore` 原来写死 `tsconfig.json`，新配置会混进 VSIX，改为 `tsconfig*.json` 后包清单仍是 36 个文件 |
 
 **仍未实现 —— 本表唯一可信的待办**：

@@ -87,7 +87,7 @@ import {
   SessionSummary,
 } from './sessionHistory';
 import { openTrustManagement } from './trustCommands';
-import { resolveWorkspaceRoot } from './workspaceRoot';
+import { multiRootNoticeText, resolveWorkspaceRoot } from './workspaceRoot';
 import { resolveTrustGate, TrustGate } from './workspaceTrust';
 
 /** 侧边栏视图 id（package.json contributes.views 必须与此一致） */
@@ -193,6 +193,8 @@ export class WebviewPanelHost {
   /** 已就绪（发过 ready）的 webview：所有广播都只发给这些 */
   private readonly readyWebviews = new Set<vscode.Webview>();
   private readyWaiters: (() => void)[] = [];
+  /** 多根工作区提示是否已推过：每个 surface 就绪都会走 ready，不设闸门会连推好几条 */
+  private multiRootNoticePosted = false;
   private readonly history: SessionHistoryStore;
   /** 挂起项：approval.request / file.patch.pending 后登记，respond/result 后移除 */
   private readonly pendingApprovals = new Map<string, PendingApproval>();
@@ -352,6 +354,31 @@ export class WebviewPanelHost {
     const ws = resolveWorkspaceRoot(vscode.workspace.workspaceFolders);
     if (ws.ok) return path.join(ws.root, '.dsh', 'history.json');
     return path.join(this.context.globalStorageUri.fsPath, 'history.json');
+  }
+
+  /**
+   * 多根工作区：面板明说「只作用于第一个文件夹」（批次 B-3①）。
+   *
+   * 当前口径是**单根 + 显式告知**，不是真支持多根：daemon 的路径护栏只认一个 root，
+   * 越界时只会回「路径越界」。不提前说明的话，用户在第二个文件夹里的读写被拒时，
+   * 读到的是"越权"，会往权限/安全配置方向排查，而真实原因只是范围限制。
+   *
+   * 每个 surface 就绪都会走 `ready`（侧边栏 + 编辑器面板 + 窗口重载），因此必须有一
+   * 次性闸门，否则同一条提示会重复出现。folder 一变就要重新提示的场景不在本次范围：
+   * daemon 本身也不随文件夹变化重启，那是另一个问题。
+   */
+  private postMultiRootNoticeIfNeeded(): void {
+    if (this.multiRootNoticePosted) return;
+    const folders = vscode.workspace.workspaceFolders ?? [];
+    const ws = resolveWorkspaceRoot(folders);
+    if (!ws.ok) return;
+    const text = multiRootNoticeText(
+      ws.root,
+      folders.slice(1).map((f) => f.uri.fsPath),
+    );
+    if (!text) return;
+    this.multiRootNoticePosted = true;
+    this.post({ kind: 'event', method: 'notice', params: { text } });
   }
 
   // -------------------------------------------------------------------------
@@ -821,6 +848,8 @@ export class WebviewPanelHost {
         // 余额不放进 init 快照：它是"外部事实 + 带 TTL 的缓存"，走独立的本地事件，
         // 这样命中缓存时也能立刻补上（init 只在 surface 就绪时推一次）
         void this.refreshBalance();
+        // 同上：init 只推一次，多根提示得单独走一条 notice（内部有一次性闸门）
+        this.postMultiRootNoticeIfNeeded();
         return;
       case 'send':
         await this.doSend((msg.prompt ?? '').trim(), !!msg.planMode, msg.images);
