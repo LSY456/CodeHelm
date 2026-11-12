@@ -25,6 +25,18 @@ import {
 } from './tools';
 import { ProcessSandbox } from './sandbox';
 
+/**
+ * 把异步 generator 收成数组。
+ *
+ * `[...walkFiles(...)]` 只对同步 iterator 有效；B-2 把 walkFiles 改成异步 generator 后，
+ * 断言的内容不用改，但收集方式必须跟着变。
+ */
+async function collectFiles(gen: AsyncGenerator<string>): Promise<string[]> {
+  const out: string[] = [];
+  for await (const f of gen) out.push(f);
+  return out;
+}
+
 let root: string;
 beforeAll(() => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-tools-'));
@@ -206,8 +218,8 @@ describe('grep / glob 只读搜索', () => {
     }
   });
 
-  it('grep：关键字跨文件命中，行号与文件准确，跳过 node_modules 与二进制', () => {
-    const res = grepFiles(base, [], 'foo');
+  it('grep：关键字跨文件命中，行号与文件准确，跳过 node_modules 与二进制', async () => {
+    const res = await grepFiles(base, [], 'foo');
     expect(res.truncated).toBe(false);
     const byFile = new Map<string, number[]>();
     for (const m of res.matches) {
@@ -221,75 +233,74 @@ describe('grep / glob 只读搜索', () => {
     expect(byFile.has('bin.dat')).toBe(false); // 二进制被跳过
   });
 
-  it('grep：include 文件名过滤（*.ts）只搜匹配文件', () => {
-    const res = grepFiles(base, [], 'foo', { include: '*.ts' });
+  it('grep：include 文件名过滤（*.ts）只搜匹配文件', async () => {
+    const res = await grepFiles(base, [], 'foo', { include: '*.ts' });
     expect([...new Set(res.matches.map((m) => path.basename(m.file)))].sort()).toEqual([
       'lib.ts',
       'src.ts',
     ]);
   });
 
-  it('grep：pattern 按正则解析（| 多选一），不再是字面量匹配', () => {
+  it('grep：pattern 按正则解析（| 多选一），不再是字面量匹配', async () => {
     // 回归：早期实现只做 includes，模型写 `foo|bar` 时一律无匹配，
     // 于是误判"代码里没有这个符号"并反复换模式重试，把过程面板刷满。
-    const res = grepFiles(base, [], 'foo|bar');
+    const res = await grepFiles(base, [], 'foo|bar');
     expect(res.matches.length).toBeGreaterThan(0);
     expect(res.matches.some((m) => path.basename(m.file) === 'src.ts')).toBe(true);
   });
 
-  it('grep：非法正则回退字面量匹配（不抛错，且确实是字面量语义）', () => {
+  it('grep：非法正则回退字面量匹配（不抛错，且确实是字面量语义）', async () => {
     // 'foo(' 不是合法正则（未闭合分组）-> 回退到 includes('foo(')
     // fixtures 里 `function foo() {}` 恰含该字面量，故应命中 src.ts 第 1 行。
     // 用"应当命中"而不是"应当为空"来断言，才真正证明回退走的是字面量语义。
-    expect(() => grepFiles(base, [], 'foo(')).not.toThrow();
-    const res = grepFiles(base, [], 'foo(');
+    const res = await grepFiles(base, [], 'foo(');
     expect(res.matches).toHaveLength(1);
     expect(path.basename(res.matches[0].file)).toBe('src.ts');
     expect(res.matches[0].line).toBe(1);
     // 字面量里没有的串一律不命中（若被当成正则会误报）
-    expect(grepFiles(base, [], '[[[').matches).toHaveLength(0);
+    expect((await grepFiles(base, [], '[[[')).matches).toHaveLength(0);
   });
 
-  it('grep：pattern 超长被拒绝（挡 ReDoS 型输入）', () => {
-    expect(() => grepFiles(base, [], 'a'.repeat(1001))).toThrow();
+  it('grep：pattern 超长被拒绝（挡 ReDoS 型输入）', async () => {
+    await expect(grepFiles(base, [], 'a'.repeat(1001))).rejects.toThrow();
   });
 
-  it('grep：命中超过 maxResults 时截断', () => {
-    const res = grepFiles(base, [], 'foo', { maxResults: 2 });
+  it('grep：命中超过 maxResults 时截断', async () => {
+    const res = await grepFiles(base, [], 'foo', { maxResults: 2 });
     expect(res.truncated).toBe(true);
     expect(res.matches).toHaveLength(2);
   });
 
-  it('grep：越界搜索目录抛 PathError；空 pattern 抛错', () => {
-    expect(() => grepFiles(base, [], 'foo', { dir: path.join(base, '..', 'x') })).toThrow(
+  it('grep：越界搜索目录抛 PathError；空 pattern 抛错', async () => {
+    await expect(grepFiles(base, [], 'foo', { dir: path.join(base, '..', 'x') })).rejects.toThrow(
       PathError,
     );
-    expect(() => grepFiles(base, [], '')).toThrow();
+    await expect(grepFiles(base, [], '')).rejects.toThrow();
   });
 
-  it('grep：allowedDirs 收紧搜索根', () => {
+  it('grep：allowedDirs 收紧搜索根', async () => {
     const sub = path.join(base, 'sub');
-    expect(() => grepFiles(base, [sub], 'foo')).toThrow(PathError);
+    await expect(grepFiles(base, [sub], 'foo')).rejects.toThrow(PathError);
   });
 
-  it('glob：*.ts 匹配工作区内 ts 文件（跳过 node_modules）', () => {
-    const res = globFiles(base, [], '*.ts');
+  it('glob：*.ts 匹配工作区内 ts 文件（跳过 node_modules）', async () => {
+    const res = await globFiles(base, [], '*.ts');
     expect(res.truncated).toBe(false);
     expect(res.files.map((f) => path.basename(f)).sort()).toEqual(['lib.ts', 'src.ts']);
   });
 
-  it('glob：*.dat 能定位二进制文件（glob 不过滤内容）', () => {
-    const res = globFiles(base, [], '*.dat');
+  it('glob：*.dat 能定位二进制文件（glob 不过滤内容）', async () => {
+    const res = await globFiles(base, [], '*.dat');
     expect(res.files.map((f) => path.basename(f))).toEqual(['bin.dat']);
   });
 
-  it('grep：不跟随符号链接/联结目录逃出搜索根', () => {
+  it('grep：不跟随符号链接/联结目录逃出搜索根', async () => {
     const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-outside-'));
     fs.writeFileSync(path.join(outside, 'leak.txt'), 'foo leak\n', 'utf8');
     try {
       const type = process.platform === 'win32' ? 'junction' : 'dir';
       fs.symlinkSync(outside, path.join(base, 'esc'), type);
-      const res = grepFiles(base, [], 'foo');
+      const res = await grepFiles(base, [], 'foo');
       expect(res.matches.some((m) => path.basename(m.file) === 'leak.txt')).toBe(false);
       // 正向：拦截逃逸不应波及搜索根内的正常命中
       expect(res.matches.some((m) => path.basename(m.file) === 'src.ts')).toBe(true);
@@ -307,9 +318,9 @@ describe('grep / glob 只读搜索', () => {
     }
   });
 
-  it('glob：无匹配返回空；空 pattern 抛错', () => {
-    expect(globFiles(base, [], 'nope*').files).toEqual([]);
-    expect(() => globFiles(base, [], '')).toThrow();
+  it('glob：无匹配返回空；空 pattern 抛错', async () => {
+    expect((await globFiles(base, [], 'nope*')).files).toEqual([]);
+    await expect(globFiles(base, [], '')).rejects.toThrow();
   });
 });
 
@@ -419,49 +430,49 @@ describe('walkFiles 预算与去重（P1-2：别让一次搜索卡死事件循�
     }
   });
 
-  it('缺省预算：完整走完，不发 exhausted 信号', () => {
+  it('缺省预算：完整走完，不发 exhausted 信号', async () => {
     const state = createWalkState();
-    const files = [...walkFiles(wide, wideCanon, DEFAULT_WALK_LIMITS, state)];
+    const files = await collectFiles(walkFiles(wide, wideCanon, DEFAULT_WALK_LIMITS, state));
     expect(files).toHaveLength(40);
     expect(state.exhausted).toBe(false);
   });
 
-  it('条目数上限：到点即停并置 exhausted（宽目录不再拖死整轮）', () => {
+  it('条目数上限：到点即停并置 exhausted（宽目录不再拖死整轮）', async () => {
     const l = limits({ maxEntries: 5 });
     const state = createWalkState(l);
-    const files = [...walkFiles(wide, wideCanon, l, state)];
+    const files = await collectFiles(walkFiles(wide, wideCanon, l, state));
     expect(state.exhausted).toBe(true);
     expect(files).toHaveLength(5);
   });
 
-  it('深度上限：到点即停并置 exhausted（深目录树不会走到天涯）', () => {
+  it('深度上限：到点即停并置 exhausted（深目录树不会走到天涯）', async () => {
     const l = limits({ maxDepth: 1 });
     const state = createWalkState(l);
-    const files = [...walkFiles(deepDir, deepCanon, l, state)];
+    const files = await collectFiles(walkFiles(deepDir, deepCanon, l, state));
     expect(state.exhausted).toBe(true);
     // leaf.txt 位于第 3 层，被深度预算挡在外面 —— 这正是"没有静默给半份结果"的反面：
     // 调用方拿到的是 exhausted=true，可以如实告诉模型"没搜完"
     expect(files).toEqual([]);
   });
 
-  it('时间预算用尽：立刻停止并不产出（墙钟是最后一道保险）', () => {
+  it('时间预算用尽：立刻停止并不产出（墙钟是最后一道保险）', async () => {
     const l = limits({ timeBudgetMs: -1 }); // deadline 落在过去，等价于"预算已耗尽"
     const state = createWalkState(l);
-    const files = [...walkFiles(wide, wideCanon, l, state)];
+    const files = await collectFiles(walkFiles(wide, wideCanon, l, state));
     expect(files).toEqual([]);
     expect(state.exhausted).toBe(true);
   });
 
-  it('共享 state 的多次调用：第一次耗尽后第二次直接返回（预算不被重置）', () => {
+  it('共享 state 的多次调用：第一次耗尽后第二次直接返回（预算不被重置）', async () => {
     const l = limits({ maxEntries: 3 });
     const state = createWalkState(l);
-    expect([...walkFiles(wide, wideCanon, l, state)]).toHaveLength(3);
+    expect(await collectFiles(walkFiles(wide, wideCanon, l, state))).toHaveLength(3);
     expect(state.exhausted).toBe(true);
     // 同一个 state 再走：不再产出，也不会"续着走"绕开预算
-    expect([...walkFiles(wide, wideCanon, l, state)]).toEqual([]);
+    expect(await collectFiles(walkFiles(wide, wideCanon, l, state))).toEqual([]);
   });
 
-  it('符号链接自指不造成无限递归（realpath 去重切断环）', () => {
+  it('符号链接自指不造成无限递归（realpath 去重切断环）', async () => {
     const cycle = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-walk-cycle-'));
     const canon = fs.realpathSync(cycle);
     fs.writeFileSync(path.join(cycle, 'a.txt'), 'x', 'utf8');
@@ -478,7 +489,7 @@ describe('walkFiles 预算与去重（P1-2：别让一次搜索卡死事件循�
     }
     try {
       const state = createWalkState();
-      const files = [...walkFiles(cycle, canon, DEFAULT_WALK_LIMITS, state)];
+      const files = await collectFiles(walkFiles(cycle, canon, DEFAULT_WALK_LIMITS, state));
       // 环只被忽略，不产出额外项，也不触发 exhausted（它是"已访问"，不是"超预算"）
       expect(files.map((f) => path.basename(f))).toEqual(['a.txt']);
       expect(state.exhausted).toBe(false);
@@ -492,14 +503,14 @@ describe('walkFiles 预算与去重（P1-2：别让一次搜索卡死事件循�
     }
   });
 
-  it('grep / glob 把遍历状态带出来（walkExhausted 恒为布尔，不再是 undefined）', () => {
+  it('grep / glob 把遍历状态带出来（walkExhausted 恒为布尔，不再是 undefined）', async () => {
     const base = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-walk-out-'));
     fs.writeFileSync(path.join(base, 'x.ts'), 'needle\n', 'utf8');
     try {
-      const g = grepFiles(base, [], 'needle');
+      const g = await grepFiles(base, [], 'needle');
       expect(g.walkExhausted).toBe(false);
       expect(typeof g.walkExhausted).toBe('boolean');
-      const gl = globFiles(base, [], '*.ts');
+      const gl = await globFiles(base, [], '*.ts');
       expect(gl.walkExhausted).toBe(false);
       expect(typeof gl.walkExhausted).toBe('boolean');
     } finally {
@@ -648,5 +659,87 @@ describe('classifyCommandRisk（P2-9 风险分级）', () => {
     // `grep cp` 里的 `cp` 是模式串而非命令；分级只看词面，因此保守判 medium。
     // 这条是有意固化的"已知偏保守"，改判定规则时请显式更新本断言。
     expect(classifyCommandRisk('ls | grep cp')).toBe('medium');
+  });
+});
+
+/**
+ * B-2 异步遍历的两条不变式。
+ *
+ * 为什么单独成块：上面那些用例锁的是"结果对不对"，这里锁的是"实现方式对不对" ——
+ * 把遍历改回同步、或把分批并发做成乱序输出，上面的用例**全都照样通过**，只有这里会红。
+ */
+describe('grep / glob 异步遍历（B-2）', () => {
+  let base: string;
+
+  beforeAll(() => {
+    base = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-b2-'));
+    // 12 个命中文件 > 批大小 8，保证跨批，才能验出"输出按遍历序而不是按完成序"
+    for (let i = 0; i < 12; i += 1) {
+      fs.writeFileSync(path.join(base, `f${String(i).padStart(2, '0')}.txt`), 'hit\n', 'utf8');
+    }
+    // 大而不命中的文件：让遍历里出现"读得慢"的一批，事件循环必须趁机跑定时器
+    fs.writeFileSync(path.join(base, 'big.txt'), 'x'.repeat(8192), 'utf8');
+  });
+
+  afterAll(() => {
+    try {
+      fs.rmSync(base, { recursive: true, force: true });
+    } catch {
+      /* ignore */
+    }
+  });
+
+  it('遍历期间事件循环不被占住（改回同步实现时这里会是 0 次 tick）', async () => {
+    let ticks = 0;
+    const timer = setInterval(() => {
+      ticks += 1;
+    }, 1);
+    try {
+      await grepFiles(base, [], 'hit');
+    } finally {
+      clearInterval(timer);
+    }
+    // 同步实现会把这段整块占死，1ms 定时器一次都排不上；异步实现每读一个文件就让出一次
+    expect(ticks).toBeGreaterThan(0);
+  });
+
+  it('并发读取不打乱输出顺序：结果顺序与遍历顺序一致', async () => {
+    const res = await grepFiles(base, [], 'hit');
+    // 拿同一棵树现走一遍当作"应有顺序"的权威来源（big.txt 不含命中，被 startsWith 过滤掉）
+    const walkOrder = await collectFiles(
+      walkFiles(base, base, DEFAULT_WALK_LIMITS, createWalkState()),
+    );
+    const expected = walkOrder.filter((f) => path.basename(f).startsWith('f'));
+    expect(res.matches.map((m) => m.file)).toEqual(expected);
+    expect(expected).toHaveLength(12);
+  });
+
+  it('根路径本身是链接时仍能遍历（根与子项必须由同一 realpath 实现解析）', async () => {
+    // 回归：Node 20 上 fs.realpathSync 不展开 Windows 8.3 短名，而 fs.promises.realpath 会展开。
+    // 遍历改用后者之后，若根还留着前者的形态，isPathInside 的词法前缀比对必然不等 ——
+    // 每个目录都被判成"逃逸"，整趟遍历静默返回零文件且 exhausted 仍是 false（CI 实测）。
+    // 用链接制造同样的"根与子项 canonical 形态不同"，不依赖短名环境。
+    const realDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-b2-root-'));
+    fs.writeFileSync(path.join(realDir, 'a.txt'), 'hit\n', 'utf8');
+    const linkPath = path.join(os.tmpdir(), `dsh-b2-link-${process.pid}-${Date.now()}`);
+    try {
+      fs.symlinkSync(realDir, linkPath, process.platform === 'win32' ? 'junction' : 'dir');
+    } catch {
+      fs.rmSync(realDir, { recursive: true, force: true });
+      return; // 环境不允许建链接时跳过，不制造假失败
+    }
+    try {
+      const state = createWalkState();
+      const files = await collectFiles(walkFiles(linkPath, linkPath, DEFAULT_WALK_LIMITS, state));
+      expect(files.map((f) => path.basename(f))).toEqual(['a.txt']);
+      expect(state.exhausted).toBe(false);
+    } finally {
+      try {
+        fs.rmSync(linkPath, { recursive: true, force: true });
+      } catch {
+        /* ignore */
+      }
+      fs.rmSync(realDir, { recursive: true, force: true });
+    }
   });
 });
