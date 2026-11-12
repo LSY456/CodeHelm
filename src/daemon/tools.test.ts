@@ -713,4 +713,33 @@ describe('grep / glob 异步遍历（B-2）', () => {
     expect(res.matches.map((m) => m.file)).toEqual(expected);
     expect(expected).toHaveLength(12);
   });
+
+  it('根路径本身是链接时仍能遍历（根与子项必须由同一 realpath 实现解析）', async () => {
+    // 回归：Node 20 上 fs.realpathSync 不展开 Windows 8.3 短名，而 fs.promises.realpath 会展开。
+    // 遍历改用后者之后，若根还留着前者的形态，isPathInside 的词法前缀比对必然不等 ——
+    // 每个目录都被判成"逃逸"，整趟遍历静默返回零文件且 exhausted 仍是 false（CI 实测）。
+    // 用链接制造同样的"根与子项 canonical 形态不同"，不依赖短名环境。
+    const realDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-b2-root-'));
+    fs.writeFileSync(path.join(realDir, 'a.txt'), 'hit\n', 'utf8');
+    const linkPath = path.join(os.tmpdir(), `dsh-b2-link-${process.pid}-${Date.now()}`);
+    try {
+      fs.symlinkSync(realDir, linkPath, process.platform === 'win32' ? 'junction' : 'dir');
+    } catch {
+      fs.rmSync(realDir, { recursive: true, force: true });
+      return; // 环境不允许建链接时跳过，不制造假失败
+    }
+    try {
+      const state = createWalkState();
+      const files = await collectFiles(walkFiles(linkPath, linkPath, DEFAULT_WALK_LIMITS, state));
+      expect(files.map((f) => path.basename(f))).toEqual(['a.txt']);
+      expect(state.exhausted).toBe(false);
+    } finally {
+      try {
+        fs.rmSync(linkPath, { recursive: true, force: true });
+      } catch {
+        /* ignore */
+      }
+      fs.rmSync(realDir, { recursive: true, force: true });
+    }
+  });
 });

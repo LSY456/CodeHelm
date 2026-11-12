@@ -288,6 +288,20 @@ export async function* walkFiles(
     return;
   }
 
+  // 根只解析一次，而且必须与下面解析 dir 用同一个 realpath 实现。
+  // 实测（Node 20.20.2 / windows-latest）：fs.realpathSync 不展开 Windows 8.3 短名
+  // （原样保留 RUNNER~1 这种形式），fs.promises.realpath 会展开成 runneradmin 的长名。
+  // 两侧取自不同实现时，isPathInside 的词法前缀比对必然不等 —— 每个目录都被判成"逃逸"，
+  // 整趟遍历静默返回零文件，而且 exhausted 仍是 false（连"没搜完"都不会报）。
+  // 本地临时目录没有短名，所以只有 CI 上会红。
+  if (depth === 0) {
+    try {
+      rootCanon = await fs.promises.realpath(rootCanon);
+    } catch {
+      return;
+    }
+  }
+
   let real: string;
   try {
     real = await fs.promises.realpath(dir);
