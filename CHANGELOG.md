@@ -60,6 +60,14 @@
 
 ### 修复
 
+- **改 `dsh.log.level` 后立刻生效，不必重载窗口**。`logger.setLevel()` 此前**全仓没有一个调用点**：
+  `init()` 只在激活时读一次配置，之后用户在设置界面怎么改，`level` 都停在启动时的值 —— 而用户
+  动这个开关的时机，恰恰是"正等着下一次请求的细节输出"。现在扩展入口注册
+  `onDidChangeConfiguration`，仅当 `affectsConfiguration('dsh.log.level')` 为真时重读并切换，
+  并在输出通道写一行「日志级别已切换：info → debug」（变更事件会因配置合并、窗口同步等原因重放，
+  同值不重复写）。顺带收敛了配置取值：`get<LogLevel>()` 只是编译期断言，settings.json 手写
+  `'verbose'` 会被原样当成级别 —— `debug()` 里的 `=== 'debug'` 恒假，现象与 `info` 一样却不留线索；
+  现在枚举之外的取值一律按 `info` 处理。
 - **README 配置表补齐漏项**：`dsh.model.provider` 与 `dsh.log.level` 在 `package.json` 里早已存在，
   表格中却一直没有 —— 按 README 配 `anthropic` 通道时找不到那个开关。现按 `package.json` 的键序
   补齐，26 项与清单一一对应（脚本比对，缺项为 0）。

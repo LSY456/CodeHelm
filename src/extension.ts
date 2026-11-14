@@ -44,6 +44,15 @@ export function activate(context: vscode.ExtensionContext): DshApi {
   logger.init(context);
   logger.info('vscode-dsh 激活');
 
+  // `dsh.log.level` 是排查问题用的开关：用户去设置里改成 debug 时，正等着下一次请求的细节输出，
+  // 不可能接受"重载窗口后才生效"（旧实现里 setLevel 根本没有调用点）。
+  // 只判精确的 'dsh.log.level'：改模型参数、采样温度之类的配置没有重读日志级别的必要。
+  context.subscriptions.push(
+    vscode.workspace.onDidChangeConfiguration((e) => {
+      if (e.affectsConfiguration('dsh.log.level')) logger.syncLevelFromConfig();
+    }),
+  );
+
   // apiKey 安全化（A4）：SecretStorage 优先、旧明文自动回迁清除
   const configAccessor = new ConfigAccessor(
     {
