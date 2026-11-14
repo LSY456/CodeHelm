@@ -194,7 +194,7 @@ npm run smoke:protocol      # 协议「第二实现」：用 Python 参考 daemo
 | `dsh.context.gitStatus` | `true` | 附带 git status（失败静默跳过） |
 | `dsh.context.maxFileBytes` | `200000` | 附件内联内容阈值；超出改为 `contentOmitted` 按需 `file.read` |
 | `dsh.diff.autoOpen` | `true` | 补丁到达时自动打开 Diff 视图 |
-| `dsh.log.level` | `info` | 扩展 OutputChannel 日志级别：`info` 只记关键事件；`debug` 额外输出请求与工具细节，排查问题时用 |
+| `dsh.log.level` | `info` | 扩展 OutputChannel 日志级别：`info` 只记关键事件；`debug` 额外输出请求与工具细节，排查问题时用。改完立即生效，不必重载窗口 |
 | `dsh.history.maxSessions` | `50` | 会话历史保留条数（0–10000，0 = 不限）；超出按创建时间裁剪最旧的 |
 | `dsh.capabilities.allowedTools` | `[]` | 工具白名单（空 = 全部允许），如 `["bash_execute"]` |
 | `dsh.capabilities.maxConcurrency` | `0` | daemon 全局并发会话上限（0 = 不限） |

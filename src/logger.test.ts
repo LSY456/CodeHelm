@@ -155,3 +155,44 @@ describe('logger：错误详情与生命周期', () => {
     expect(h.showArgs).toEqual([true]);
   });
 });
+
+describe('logger：dsh.log.level 热切换（改完不必重载窗口）', () => {
+  it('syncLevelFromConfig 按新配置立刻放行 debug，并记录一行切换', async () => {
+    const { logger } = await freshLogger();
+    logger.init(makeContext());
+    h.lines.length = 0;
+
+    logger.debug('切之前');
+    expect(h.lines).toHaveLength(0);
+
+    h.config['log.level'] = 'debug';
+    logger.syncLevelFromConfig();
+    logger.debug('切之后');
+
+    // 第一行是切换记录，第二行才是正文 —— 用户得在输出面板里看到"我这次改动生效了"
+    expect(h.lines).toHaveLength(2);
+    expect(h.lines[0]).toContain('日志级别已切换：info → debug');
+    expect(h.lines[1]).toContain('] [DEBUG] 切之后');
+  });
+
+  it('同级别重复同步不重复记录（变更事件可能重放）', async () => {
+    const { logger } = await freshLogger();
+    logger.init(makeContext());
+    h.lines.length = 0;
+
+    logger.syncLevelFromConfig();
+    logger.syncLevelFromConfig();
+    expect(h.lines).toHaveLength(0);
+  });
+
+  it('配置里写了枚举之外的值：按 info 处理，不抛异常也不静默变成未知级别', async () => {
+    h.config['log.level'] = 'verbose';
+    const { logger } = await freshLogger();
+
+    expect(() => logger.init(makeContext())).not.toThrow();
+    h.lines.length = 0;
+    logger.debug('细节');
+    expect(h.lines).toHaveLength(0);
+    expect(h.lines.some((l) => l.includes('verbose'))).toBe(false);
+  });
+});

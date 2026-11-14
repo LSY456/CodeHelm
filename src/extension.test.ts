@@ -43,6 +43,8 @@ const h = vi.hoisted(() => {
     diffs: [] as Array<{ registered: number }>,
     dirty: [] as Array<{ disposed: number }>,
     trustHandlers: [] as Array<() => void>,
+    /** 配置变更监听器（dsh.log.level 热切换用） */
+    configHandlers: [] as Array<(e: { affectsConfiguration(section: string): boolean }) => void>,
     isTrusted: true,
     /** 当前活动编辑器（sendSelection 读它） */
     editor: null as unknown,
@@ -125,6 +127,12 @@ vi.mock('vscode', () => ({
     }),
     onDidGrantWorkspaceTrust: (fn: () => void) => {
       h.trustHandlers.push(fn);
+      return { dispose() {} };
+    },
+    onDidChangeConfiguration: (
+      fn: (e: { affectsConfiguration(section: string): boolean }) => void,
+    ) => {
+      h.configHandlers.push(fn);
       return { dispose() {} };
     },
   },
@@ -239,6 +247,7 @@ vi.mock('./dirtyTracker', () => ({
 vi.mock('./contextCapture', () => ({ captureContext: async () => [] }));
 
 import { activate, deactivate } from './extension';
+import { logger } from './logger';
 
 /** 每个用例都重新 activate 一遍：装配逻辑本身就是被测对象。 */
 function activateWith(trusted: boolean) {
@@ -273,6 +282,7 @@ beforeEach(() => {
   h.diffs.length = 0;
   h.dirty.length = 0;
   h.trustHandlers.length = 0;
+  h.configHandlers.length = 0;
   h.isTrusted = true;
   h.editor = null;
   h.progressCalls.length = 0;
@@ -376,5 +386,23 @@ describe('extension：dsh.sendSelection 的提示词', () => {
     });
     expect(prompt).toContain('/repo/a.py');
     expect(prompt).toContain('python');
+  });
+});
+
+describe('extension：dsh.log.level 改完立即生效', () => {
+  it('只对点名 dsh.log.level 的变更重读级别，其它配置项不触发', () => {
+    activateWith(true);
+    // 旧实现的真实问题：logger.setLevel 全仓没有调用点，改完配置必须重载窗口。
+    // 这里的断言锁的是"接线在"，不是 setLevel 本身（后者由 logger.test.ts 覆盖）。
+    const spy = vi.spyOn(logger, 'syncLevelFromConfig');
+    expect(h.configHandlers).toHaveLength(1);
+
+    h.configHandlers[0]({ affectsConfiguration: (s) => s === 'dsh.model.temperature' });
+    expect(spy).not.toHaveBeenCalled();
+
+    h.configHandlers[0]({ affectsConfiguration: (s) => s === 'dsh.log.level' });
+    expect(spy).toHaveBeenCalledTimes(1);
+
+    spy.mockRestore();
   });
 });
