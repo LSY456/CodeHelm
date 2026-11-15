@@ -47,10 +47,17 @@ export class FileMemento implements MementoLike {
       // 否则本函数被复用到临时目录时会越界塞忽略文件）
       ensureDshDir(path.dirname(this.file));
       await fs.promises.mkdir(path.dirname(this.file), { recursive: true, mode: 0o700 });
-      await fs.promises.writeFile(this.file, JSON.stringify(this.load(), null, 2), {
+      // 原子写（先写 .tmp 再 rename）：直接覆写会有一段「已 truncate、内容还没写完」的窗口，
+      // 这段时间里任何读者都只能读到空文件或半截 JSON。
+      // 实测代价不是理论上的 —— 集成测试 T8 在 CI 上偶发 `JSON.parse: Unexpected end of
+      // JSON input`，而用户侧对应的现象是「历史列表突然空了」。写队列已串行化，
+      // 同一个 .tmp 不会被两次写同时占用。
+      const tmp = `${this.file}.tmp`;
+      await fs.promises.writeFile(tmp, JSON.stringify(this.load(), null, 2), {
         encoding: 'utf8',
         mode: 0o600,
       });
+      await fs.promises.rename(tmp, this.file);
     });
     this.pending = write.catch(() => {
       /* 忽略：历史非关键路径 */
