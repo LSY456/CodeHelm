@@ -1940,8 +1940,67 @@ describe('长期记忆', () => {
     const rows = document.querySelectorAll('#memory-list .trust-row');
     expect(rows).toHaveLength(2);
     expect(rows[0].textContent).toContain('缩进用 2 空格');
-    rows[0].querySelector('button').click();
+    // 一行有两个按钮（编辑 / 删除），按文案取，不能靠"第一个就是删除"
+    const delBtn = [...rows[0].querySelectorAll('button')].find((b) => b.textContent === '删除');
+    delBtn.click();
     expect(lastMessageOfKind('memory.delete').memoryId).toBe('mem_1');
+  });
+
+  it('点「编辑」进入行内改写，Enter 回传 memory.update 并就地显示新正文', () => {
+    emitEvent('memory.loaded', {
+      entries: [{ id: 'mem_1', text: '缩进用 2 空格', createdAt: 1700000000000 }],
+    });
+    // 每次断言都重新查：改写结束会整块重画列表（与 memory.loaded 同一条路径），旧节点引用作废
+    const rowNow = () => document.querySelector('#memory-list .trust-row');
+    [...rowNow().querySelectorAll('button')].find((b) => b.textContent === '编辑').click();
+
+    const input = rowNow().querySelector('input.memory-edit');
+    expect(input).toBeTruthy();
+    expect(input.value).toBe('缩进用 2 空格');
+
+    input.value = '  缩进用 4 空格  ';
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+
+    const msg = lastMessageOfKind('memory.update');
+    expect(msg.memoryId).toBe('mem_1');
+    // 提交前先 trim：与服务端的清洗口径一致，避免乐观显示与最终落盘不一致
+    expect(msg.memoryText).toBe('缩进用 4 空格');
+    // 乐观重画：不必等扩展回传就能看到改后的样子
+    expect(rowNow().textContent).toContain('缩进用 4 空格');
+  });
+
+  it('改写中点「取消」恢复只读，不发任何消息', () => {
+    emitEvent('memory.loaded', {
+      entries: [{ id: 'mem_1', text: '缩进用 2 空格', createdAt: 1700000000000 }],
+    });
+    const rowNow = () => document.querySelector('#memory-list .trust-row');
+    const before = posted.length;
+    [...rowNow().querySelectorAll('button')].find((b) => b.textContent === '编辑').click();
+    rowNow().querySelector('input.memory-edit').value = '改了一半';
+    [...rowNow().querySelectorAll('button')].find((b) => b.textContent === '取消').click();
+
+    expect(rowNow().querySelector('input.memory-edit')).toBeNull();
+    expect(rowNow().textContent).toContain('缩进用 2 空格');
+    expect(posted.length).toBe(before);
+  });
+
+  it('改写中按 Esc 只取消改写，不关闭设置抽屉', () => {
+    // 面板的全局 Esc 会关抽屉；改写时这一下应该被输入框截住（stopPropagation）
+    emitEvent('memory.loaded', {
+      entries: [{ id: 'mem_1', text: '缩进用 2 空格', createdAt: 1700000000000 }],
+    });
+    document.getElementById('btn-settings').click();
+    expect(document.getElementById('settings-panel').hidden).toBe(false);
+
+    const rowNow = () => document.querySelector('#memory-list .trust-row');
+    [...rowNow().querySelectorAll('button')].find((b) => b.textContent === '编辑').click();
+    rowNow()
+      .querySelector('input.memory-edit')
+      .dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+
+    expect(rowNow().querySelector('input.memory-edit')).toBeNull();
+    expect(document.getElementById('settings-panel').hidden).toBe(false);
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
   });
 
   it('空列表给出可理解的空态', () => {

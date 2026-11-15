@@ -1354,6 +1354,25 @@ button.icon-btn.has-badge {
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
+/*
+ * 记忆的行内改写框：与设置表单的输入框同一套字段配色，但撑满整行剩余宽度 ——
+ * 编辑时正文不该比只读形态窄一截，看不全长句等于改不了长句。
+ */
+.memory-edit {
+  flex: 1;
+  min-width: 0;
+  background: var(--dsh-field-bg);
+  color: var(--vscode-input-foreground, var(--dsh-fg));
+  border: 1px solid var(--dsh-field-line);
+  border-radius: var(--dsh-r-sm);
+  padding: 4px var(--dsh-sp-2);
+  font: inherit;
+}
+.memory-edit:focus {
+  outline: none;
+  border-color: var(--dsh-focus);
+  box-shadow: 0 0 0 1px var(--dsh-focus);
+}
 .trust-empty {
   font-size: var(--dsh-fs-md);
   padding: 6px 0;

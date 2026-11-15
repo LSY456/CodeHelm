@@ -214,11 +214,11 @@ async function main() {
     '带浏览器 Origin 应被拒绝',
   );
 
-  // ---- 2.5 长期记忆的协议面（列表 / 删除 / 清空 + 能力位）
+  // ---- 2.5 长期记忆的协议面（列表 / 改写 / 删除 / 清空 + 能力位）
   //
-  // 只验协议接线：写入路径必须经模型提议 + 用户审批，而冒烟用的是关键字假模型，
+  // 只验协议接线：从模型侧写入必须经「提议 + 用户审批」，而冒烟用的是关键字假模型，
   // 它不会发起 remember —— 那条链路由 realAgent 的单测覆盖。这里保证的是
-  // "扩展能读到列表、能删掉一条、能清空"，且删不存在的 id 不会被当成失败。
+  // "扩展能读到列表、能改一条、能删一条、能清空"，且删不存在的 id 不会被当成失败。
   console.log('[smoke] 长期记忆 RPC…');
   const connMemory = await openSession(port, {
     workspaceRoot: tmpDir,
@@ -246,6 +246,53 @@ async function main() {
   assert(badDeleteCode === -32602, 'memory.delete 缺 id 返回 InvalidParams(-32602)', badDeleteCode);
   const clearedMemories = await connMemory.rpc.request('memory.clear', {});
   assert(clearedMemories.ok === true, 'memory.clear 返回 ok');
+
+  // 改写（memory.update）：正文可改，id 与 createdAt 不动。
+  // 直接往磁盘预置一条 —— 从这里"新增"必须走模型提议 + 审批，那条链路由 realAgent 单测覆盖；
+  // 本节要验的是 protocol → dispatch → MemoryStore 这一段真的接通了。
+  const memoryFile = path.join(tmpDir, '.dsh', 'memory.json');
+  fs.writeFileSync(
+    memoryFile,
+    JSON.stringify(
+      {
+        version: 1,
+        entries: [{ id: 'mem_smoke', text: '缩进用 4 空格', createdAt: 1700000000000 }],
+      },
+      null,
+      2,
+    ),
+    'utf8',
+  );
+  const seeded = await connMemory.rpc.request('memory.list', {});
+  assert(seeded.entries.length === 1, '记忆列表能读出预置条目', JSON.stringify(seeded));
+
+  const updated = await connMemory.rpc.request('memory.update', {
+    id: 'mem_smoke',
+    text: '  缩进用 2 空格，不要 tab ',
+  });
+  assert(updated.ok === true, 'memory.update 成功', JSON.stringify(updated));
+  assert(updated.entry.id === 'mem_smoke', '改写不动 id');
+  assert(
+    updated.entry.createdAt === 1700000000000,
+    '改写不动 createdAt（时间轴记的是用户提出这条的时间）',
+  );
+  assert(
+    updated.entry.text === '缩进用 2 空格，不要 tab',
+    '改写正文已清洗（去首尾空白）',
+    updated.entry.text,
+  );
+  const memoryOnDisk = JSON.parse(fs.readFileSync(memoryFile, 'utf8'));
+  assert(memoryOnDisk.entries[0].text === '缩进用 2 空格，不要 tab', '改写已落盘');
+
+  // 失败分支：id 不存在要回 NotFound(-32013)，前端据此区分「另一个窗口刚删」
+  let notFoundCode = null;
+  try {
+    await connMemory.rpc.request('memory.update', { id: 'mem_nope', text: 'x' });
+  } catch (e) {
+    notFoundCode = e && e.code;
+  }
+  assert(notFoundCode === -32013, 'memory.update 对不存在的 id 回 -32013', String(notFoundCode));
+
   connMemory.ws.close();
 
   // ---- 3. 能力分级：仅允许 read_file（bash_execute 被禁用）

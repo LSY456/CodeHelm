@@ -158,6 +158,74 @@ describe('MemoryStore：写入与持久化', () => {
   });
 });
 
+describe('MemoryStore.update：改写正文，但不动身份', () => {
+  it('改写后立即生效、落盘，且 id 与 createdAt 都不变', () => {
+    let clock = 5000;
+    const { file, store } = makeStore(() => (clock += 100));
+    const added = store.add('缩进用 4 空格');
+    expect(added.ok).toBe(true);
+    const before = added.ok ? added.entry : entry('', '', 0);
+
+    const up = store.update(before.id, '  缩进用 2 空格，\n不要 tab ');
+    expect(up.ok).toBe(true);
+    if (!up.ok) return;
+    expect(up.persisted).toBe(true);
+    // 清洗规则与新增完全一致：多行压成一行
+    expect(up.entry.text).toBe('缩进用 2 空格， 不要 tab');
+    // 时间轴记的是「用户什么时候提出这条」——改写措辞不该把它顶到最新
+    expect(up.entry.id).toBe(before.id);
+    expect(up.entry.createdAt).toBe(before.createdAt);
+
+    const onDisk = new MemoryStore({ file }).list();
+    expect(onDisk).toHaveLength(1);
+    expect(onDisk[0].text).toBe('缩进用 2 空格， 不要 tab');
+  });
+
+  it('id 不存在时明确拒绝（另一个窗口刚删掉这种竞态）', () => {
+    const { store } = makeStore();
+    const r = store.update('mem_nope', '随便什么');
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.reason).toBe('notFound');
+    expect(store.list()).toHaveLength(0);
+  });
+
+  it('改成另一条的原文时拒绝，且原条目一字不动', () => {
+    let clock = 0;
+    const { store } = makeStore(() => (clock += 1));
+    const a = store.add('用 pnpm');
+    const b = store.add('缩进用 2 空格');
+    expect(a.ok && b.ok).toBe(true);
+    const idA = a.ok ? a.entry.id : '';
+
+    const up = store.update(idA, '  缩进用 2 空格  '); // 撞 b（忽略空白差异）
+    expect(up.ok).toBe(false);
+    if (!up.ok) expect(up.reason).toBe('duplicate');
+    // 拒绝必须是"没改"，不能是"改了又合并掉"
+    expect(store.list().find((e) => e.id === idA)?.text).toBe('用 pnpm');
+    expect(store.list()).toHaveLength(2);
+  });
+
+  it('改空白内容时拒绝：那是删除的语义，不混进改写', () => {
+    const { store } = makeStore();
+    const added = store.add('记住这条');
+    const id = added.ok ? added.entry.id : '';
+    const up = store.update(id, '  \n ');
+    expect(up.ok).toBe(false);
+    if (!up.ok) expect(up.reason).toBe('empty');
+    expect(store.list()[0]?.text).toBe('记住这条');
+  });
+
+  it('把自己改成只差大小写仍然成功：去重只比其它条目', () => {
+    const { store } = makeStore();
+    const added = store.add('Use pnpm not npm');
+    const id = added.ok ? added.entry.id : '';
+    const up = store.update(id, 'use PNPM not npm');
+    expect(up.ok).toBe(true);
+    if (up.ok) expect(up.entry.text).toBe('use PNPM not npm');
+    expect(store.list()).toHaveLength(1);
+  });
+});
+
 describe('buildMemorySection', () => {
   it('没有记忆时返回空串：未使用记忆的会话，请求体一字不加', () => {
     expect(buildMemorySection([])).toBe('');

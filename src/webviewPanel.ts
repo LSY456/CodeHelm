@@ -140,8 +140,9 @@ interface FromWebview {
     | 'trust.list'
     | 'trust.clear'
     | 'trust.manage'
-    /** 长期记忆：列表 / 删除单条 / 清空。三者都回一条 memory.loaded 覆盖整块列表 */
+    /** 长期记忆：列表 / 改写单条 / 删除单条 / 清空。四者都回一条 memory.loaded 覆盖整块列表 */
     | 'memory.list'
+    | 'memory.update'
     | 'memory.delete'
     | 'memory.clear'
     | 'balance.refresh'
@@ -169,8 +170,10 @@ interface FromWebview {
   planMode?: boolean;
   patchId?: string;
   sessionId?: string;
-  /** 长期记忆：要删除的条目 id（来自 memory.list 的返回） */
+  /** 长期记忆：要删除 / 改写的条目 id（来自 memory.list 的返回） */
   memoryId?: string;
+  /** 长期记忆：改写后的新正文（仅 `memory.update` 用；清洗与上限由 daemon 侧把关） */
+  memoryText?: string;
   /** 设置面板提交项；apiKey 留空表示不修改 */
   settings?: {
     apiKey?: string;
@@ -1050,6 +1053,22 @@ export class WebviewPanelHost {
       case 'memory.list':
         await this.postMemoryList();
         return;
+      case 'memory.update': {
+        // 与删除不同：删除是幂等的，改写失败必须让用户看见。
+        // 静默刷新列表会把「改失败了」显示成「改回了旧文本」，用户很容易以为是自己没改上。
+        try {
+          await this.daemon.client.request(METHODS.MemoryUpdate, {
+            id: msg.memoryId ?? '',
+            text: msg.memoryText ?? '',
+          });
+        } catch (err) {
+          const reason = err instanceof Error ? err.message : String(err);
+          logger.warn(`[memory] 改写失败: ${reason}`);
+          void vscode.window.showWarningMessage(`记忆改写失败：${reason}`);
+        }
+        await this.postMemoryList();
+        return;
+      }
       case 'memory.delete':
         // 删除是幂等的：id 不存在也返回成功（deleted=false），面板照常刷新列表。
         // 用户连点两次时第二次本来就不该报错。
