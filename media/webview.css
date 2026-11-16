@@ -1157,6 +1157,46 @@ button.icon-btn.has-badge {
   font-size: var(--dsh-fs-xs);
   color: var(--dsh-fg-dim);
 }
+/* 用量 chip：和余额 chip 同一套手势（可点开明细），但数字走等宽字体便于扫读 */
+#usage-chip {
+  cursor: pointer;
+  font-family: var(--dsh-mono);
+}
+#usage-chip:hover {
+  border-color: var(--dsh-fg-dim);
+}
+/*
+ * 本场会话汇总（迹线抽屉顶部）。
+ *
+ * 与轨迹列表之间用一条实线分隔：上面是**结论**（花了多少、顺不顺），下面是**原始记录**。
+ * 两者字号差一级，避免用户在几十行轨迹里找不到该看哪块。
+ */
+.usage-summary {
+  margin-bottom: var(--dsh-sp-2);
+  padding-bottom: var(--dsh-sp-2);
+  border-bottom: 1px solid var(--dsh-line);
+}
+.usage-row {
+  display: flex;
+  gap: var(--dsh-sp-2);
+  padding: 1px 0;
+  font-size: var(--dsh-fs-sm);
+}
+.usage-key {
+  flex: 0 0 auto;
+  /* 与 .traj-kind 同宽：两块内容上下相邻，列不齐会显得整体是歪的 */
+  min-width: 66px;
+  color: var(--dsh-warn);
+}
+.usage-val {
+  color: var(--dsh-fg);
+  overflow-wrap: anywhere;
+}
+.usage-note {
+  margin-top: 3px;
+  font-size: var(--dsh-fs-xs);
+  color: var(--dsh-fg-dim);
+}
 #trajectory {
   font-family: var(--dsh-mono);
   font-size: var(--dsh-fs-sm);

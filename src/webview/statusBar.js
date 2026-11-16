@@ -5,6 +5,7 @@
  * 它们几乎不产生副作用（除 setRunning 会改输入区按钮），因此归为一处最省心。
  */
 import { daemonStateLabel } from '../statusLabel.ts';
+import { formatTokens } from '../usageSummary.ts';
 import { SUGGESTION_POOL, SUGGEST_ICONS, pickSuggestions, demoSuggestions } from './suggestions.js';
 
 export function createStatusBar(ctx) {
@@ -14,6 +15,7 @@ export function createStatusBar(ctx) {
     connDot,
     agentModeEl,
     balanceEl,
+    usageEl,
     metaBar,
     sessionTitleEl,
     btnSend,
@@ -165,6 +167,30 @@ export function createStatusBar(ctx) {
   }
 
   /**
+   * 本场会话用量 chip（状态行，模型名右侧）。
+   *
+   * `null` = 隐藏。只在会话结束时由 `renderUsage` 调一次 —— 会话进行中不显示：
+   * 数字一边涨一边显，除了分心没有别的效果，而"这一场花了多少"是复盘信息。
+   *
+   * `≈` 前缀不可省：本地用量是按字符数估算的。这个符号和轨迹抽屉里的说明要一起出现，
+   * 否则用户很容易把它当账单数字去对账。
+   */
+  function setUsageChip(summary) {
+    if (!summary || !summary.calls) {
+      usageEl.hidden = true;
+      usageEl.textContent = '';
+      usageEl.title = '';
+      return;
+    }
+    usageEl.hidden = false;
+    usageEl.textContent = (summary.estimated ? '≈' : '') + formatTokens(summary.total) + ' tok';
+    usageEl.title =
+      `本场会话约 ${summary.total} token，${summary.calls} 次模型调用` +
+      (summary.estimated ? '（按字符数估算，不是账单）' : '（上游返回的 usage）') +
+      ' · 点击查看明细';
+  }
+
+  /**
    * 记录当前会话号。
    *
    * 会话号是排障信息（`.dsh/trajectory/<sessionId>.jsonl` 就按它命名），但对使用者毫无意义，
@@ -238,6 +264,7 @@ export function createStatusBar(ctx) {
     setStatus,
     setAgentInfo,
     setBalance,
+    setUsageChip,
     setSession,
     setSessionTitle,
     setRunning,

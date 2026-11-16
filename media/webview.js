@@ -56,6 +56,7 @@ import { createEvents } from '../src/webview/events.js';
     btnTrajectoryClose,
     btnStateAction,
     balanceEl,
+    usageEl,
     btnSettingsRestart,
     settingsForm,
     inpApiKey,
@@ -140,6 +141,8 @@ import { createEvents } from '../src/webview/events.js';
   });
   // 余额 chip：点了就立刻重取（自动刷新的时机与节流见 webviewPanel.refreshBalance）
   balanceEl.addEventListener('click', () => vscode.postMessage({ kind: 'balance.refresh' }));
+  // 用量 chip：明细就在迹线抽屉顶部（汇总块 + 逐条记录），不另开一个面板
+  usageEl.addEventListener('click', () => api.openSheet('trajectory'));
   for (const backdrop of document.querySelectorAll('.sheet-backdrop')) {
     backdrop.addEventListener('click', () => {
       const sheet = backdrop.parentElement;

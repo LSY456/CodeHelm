@@ -10,10 +10,19 @@
 import { renderMarkdown } from './render.js';
 import { createBatcher } from './streamBatcher.js';
 import { streamRenderIntervalMs } from './streamRenderPolicy.js';
+import { formatTokens, summarizeTrajectory } from '../usageSummary.ts';
 
 export function createMessages(ctx) {
-  const { el, fmtDuration, addMessage, scrollBottom, addCopyAction, dom, state } = ctx;
-  const { btnTrajectory, trajBadge, trajCountEl, trajectoryEl, trajectoryBox, messagesEl } = dom;
+  const { el, fmtDuration, addMessage, scrollBottom, addCopyAction, dom, state, api } = ctx;
+  const {
+    btnTrajectory,
+    trajBadge,
+    trajCountEl,
+    trajectoryEl,
+    trajectoryBox,
+    usageSummaryEl,
+    messagesEl,
+  } = dom;
 
   // -------------------------------------------------------------------------
   // 消息渲染
@@ -373,6 +382,8 @@ export function createMessages(ctx) {
    */
   function addTrajectory(t) {
     state.trajCount += 1;
+    // 留一份原始记录给会话结束时的用量聚合（渲染成一行文字后结构化字段就没了）
+    state.usageRecords.push(t);
     btnTrajectory.hidden = false;
     trajBadge.textContent = String(state.trajCount);
     trajCountEl.textContent = state.trajCount + ' 步';
@@ -388,9 +399,75 @@ export function createMessages(ctx) {
   }
 
   // -------------------------------------------------------------------------
-  // 会话级清空（只负责"消息面"：消息区 / 迹线 / 工具行 / 三组流状态）
+  // 本场用量与过程质量（P2 成本面板）
   // -------------------------------------------------------------------------
 
+  /**
+   * 会话结束时把迹线聚合成本场汇总：状态行一枚 chip + 迹线抽屉顶部一块明细。
+   *
+   * 三处刻意的取舍：
+   *  · **只在结束时算**：会话进行中累计值一直在涨，常驻显示就是跳动噪音；
+   *    「这一场花了多少」是复盘信息，不是进度条。
+   *  · **没有模型调用就整块隐藏**：mock 会话没有真实 token 消耗，显示 `0 tok` 是
+   *    一个错的结论（看起来像"没花钱"，实际是"没测到"）。
+   *  · **估算必须写在脸上**：`≈` 前缀 + 一行说明。本地估算是按字符数推算的，
+   *    拿它去和账单对账会得出"被多收了"的错误印象。
+   */
+  function renderUsage() {
+    const s = summarizeTrajectory(state.usageRecords);
+    if (s.calls === 0) {
+      usageSummaryEl.hidden = true;
+      usageSummaryEl.textContent = '';
+      api.setUsageChip(null);
+      return;
+    }
+
+    const approx = s.estimated ? '≈' : '';
+    const rows = [];
+
+    rows.push(['用量', `${approx}${formatTokens(s.total)} token · ${s.calls} 次调用`]);
+
+    if (s.tools.calls > 0) {
+      const bits = [`${s.tools.calls} 次`];
+      if (s.tools.failures > 0) bits.push(`${s.tools.failures} 失败`);
+      // avgMs 为 null 表示没有一条工具记录带耗时 —— 不写「平均 0ms」
+      if (s.tools.avgMs !== null) bits.push(`平均 ${fmtDuration(s.tools.avgMs)}`);
+      rows.push(['工具', bits.join(' · ')]);
+    }
+
+    if (s.approvals.requested > 0) {
+      const bits = [`${s.approvals.requested} 请求`];
+      if (s.approvals.denied > 0) bits.push(`${s.approvals.denied} 拒绝`);
+      rows.push(['审批', bits.join(' · ')]);
+    }
+
+    if (s.errorKinds.length > 0) {
+      rows.push(['失败分类', s.errorKinds.map((e) => `${e.kind} ×${e.count}`).join(' · ')]);
+    }
+
+    usageSummaryEl.textContent = '';
+    for (const [key, val] of rows) {
+      const row = el('div', 'usage-row');
+      row.appendChild(el('span', 'usage-key', key));
+      row.appendChild(el('span', 'usage-val', val));
+      usageSummaryEl.appendChild(row);
+    }
+    usageSummaryEl.appendChild(
+      el(
+        'div',
+        'usage-note',
+        s.estimated
+          ? 'token 为本机按字符数估算，不是账单；仅供比较不同会话的量级。'
+          : 'token 由上游返回的 usage 统计，非本机估算。',
+      ),
+    );
+    usageSummaryEl.hidden = false;
+    api.setUsageChip(s);
+  }
+
+  // -------------------------------------------------------------------------
+  // 会话级清空（只负责"消息面"：消息区 / 迹线 / 工具行 / 三组流状态）
+  // -------------------------------------------------------------------------
   /**
    * 清空消息区与随会话作废的流状态。挂起卡片归 cards 管，暂存图片归 composer 管 ——
    * 由事件桥 clearMessages() 按原顺序依次调用，避免任一处漏清。
@@ -401,9 +478,14 @@ export function createMessages(ctx) {
     trajectoryEl.textContent = '';
     trajectoryBox.hidden = true;
     state.trajCount = 0;
+    state.usageRecords = [];
     trajCountEl.textContent = '';
     trajBadge.textContent = '';
     btnTrajectory.hidden = true;
+    usageSummaryEl.textContent = '';
+    usageSummaryEl.hidden = true;
+    // 用量属于"这一场"，换会话就作废：chip 留着会把上一场的数字挂在新会话上
+    api.setUsageChip(null);
     state.toolRows.clear();
     if (state.reasoningBatcher) state.reasoningBatcher.reset();
     if (state.answerBatcher) state.answerBatcher.reset();
@@ -440,6 +522,7 @@ export function createMessages(ctx) {
     addToolRow,
     updateToolRow,
     addTrajectory,
+    renderUsage,
     clearMessagesView,
   };
 }

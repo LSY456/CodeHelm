@@ -2015,3 +2015,126 @@ describe('长期记忆', () => {
     expect(css).toMatch(/\.memory-text[ \t]*\{[^}]*overflow-wrap:[ \t]*anywhere/);
   });
 });
+
+/**
+ * P2 成本面板：会话用量与过程质量的呈现契约。
+ *
+ * 这里锁的是三个取舍，改实现时最容易被顺手优化掉：
+ *  · **只在会话结束时出现** —— 进行中显示等于挂一个不断跳动的数字；
+ *  · **没有模型调用就整块隐藏** —— `0 tok` 会被读成没花钱，实际是没测到；
+ *  · **估算必须显式标注** —— 不标 `≈` 的话，用户会拿它去和账单对账。
+ */
+describe('会话用量面板（P2）', () => {
+  const css = readFileSync(path.join(repoRoot, 'media', 'webview.css'), 'utf8');
+  const usageChip = () => document.getElementById('usage-chip');
+  const usageBox = () => document.getElementById('usage-summary');
+
+  /** 每个用例从干净的一场会话开始 */
+  function resetSession() {
+    emitRaw({ kind: 'session.reset', sessionId: 'sess_usage', reason: 'new' });
+  }
+
+  const modelCall = (total) =>
+    emitEvent('trajectory.record', {
+      step: 1,
+      kind: 'system',
+      detail: 'model 调用',
+      tokens: { prompt: total - 10, completion: 10, total, estimated: true },
+    });
+
+  it('会话进行中不显示用量（数字一直在涨，属于分心噪音）', () => {
+    resetSession();
+    modelCall(1200);
+    expect(usageChip().hidden).toBe(true);
+  });
+
+  it('会话结束时出现 chip，文案带 ≈ 与 tok，并说明不是账单', () => {
+    resetSession();
+    modelCall(1200);
+    modelCall(800);
+    emitEvent('session.ended', { reason: 'completed' });
+
+    expect(usageChip().hidden).toBe(false);
+    expect(usageChip().textContent).toBe('≈2k tok');
+    // 悬停提示必须写明估算，否则这枚 chip 看起来就是一个精确数字
+    expect(usageChip().title).toContain('估算');
+    expect(usageChip().title).toContain('不是账单');
+  });
+
+  it('点 chip 打开迹线抽屉（明细就在那里，不另开面板）', () => {
+    resetSession();
+    modelCall(1200);
+    emitEvent('session.ended', { reason: 'completed' });
+
+    expect(document.getElementById('trajectory-box').hidden).toBe(true);
+    usageChip().click();
+    expect(document.getElementById('trajectory-box').hidden).toBe(false);
+    document.getElementById('btn-trajectory-close').click();
+  });
+
+  it('抽屉汇总列出用量、工具失败与审批拒绝，并区分请求与拒绝', () => {
+    resetSession();
+    modelCall(3000);
+    emitEvent('trajectory.record', {
+      step: 2,
+      kind: 'tool',
+      detail: 'grep',
+      ok: true,
+      durationMs: 120,
+    });
+    emitEvent('trajectory.record', {
+      step: 3,
+      kind: 'tool',
+      detail: 'write_file',
+      ok: false,
+      durationMs: 280,
+      errorKind: 'exec-failed',
+    });
+    emitEvent('trajectory.record', { step: 4, kind: 'approval', detail: 'approval.request bash' });
+    emitEvent('trajectory.record', {
+      step: 5,
+      kind: 'approval',
+      detail: 'approval.respond rejected',
+      ok: false,
+      errorKind: 'approval-denied',
+    });
+    emitEvent('session.ended', { reason: 'completed' });
+
+    expect(usageBox().hidden).toBe(false);
+    const text = usageBox().textContent;
+    expect(text).toContain('≈3k token · 1 次调用');
+    expect(text).toContain('2 次');
+    expect(text).toContain('1 失败');
+    expect(text).toContain('平均 200ms');
+    expect(text).toContain('1 请求 · 1 拒绝');
+    expect(text).toContain('exec-failed ×1');
+    // 估算说明是这块 UI 的底线：没有它，数字会被当账单
+    expect(text).toContain('不是账单');
+  });
+
+  it('没有模型调用（mock 会话 / 旧 daemon）时整块隐藏，而不是显示 0 tok', () => {
+    resetSession();
+    emitEvent('trajectory.record', { step: 1, kind: 'tool', detail: 'read_file', ok: true });
+    emitEvent('session.ended', { reason: 'completed' });
+
+    expect(usageChip().hidden).toBe(true);
+    expect(usageBox().hidden).toBe(true);
+  });
+
+  it('新建会话清掉上一场的数字（用量属于这一场）', () => {
+    resetSession();
+    modelCall(5000);
+    emitEvent('session.ended', { reason: 'completed' });
+    expect(usageChip().hidden).toBe(false);
+
+    resetSession();
+    expect(usageChip().hidden).toBe(true);
+    expect(usageBox().hidden).toBe(true);
+  });
+
+  it('DOM ↔ CSS 契约：汇总块用弱化色写估算说明，主值正常前景色', () => {
+    // 说明文字若与数值同色同等大小，用户会连这是估算一起读成结论
+    expect(css).toMatch(/\.usage-note[ \t]*\{[^}]*color:[ \t]*var\(--dsh-fg-dim\)/);
+    expect(css).toMatch(/\.usage-val[ \t]*\{[^}]*color:[ \t]*var\(--dsh-fg\)/);
+  });
+});
