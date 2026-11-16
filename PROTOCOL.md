@@ -51,6 +51,7 @@ VSCode 扩展与 dsh Agent Daemon 之间通过 **JSON-RPC 2.0 over WebSocket** �
 | `file.read` | `{ path, maxBytes? }` | `{ content, truncated, size, dirty? }` |
 | `workspace.syncDirty` | `{ files: [{ path, content? }] }` | `{ ok, count }` |
 | `memory.list` | `{}` | `{ entries: [{ id, text, createdAt }] }` |
+| `memory.update` | `{ id, text }` | `{ ok, entry: { id, text, createdAt }, persisted }`；`id` 不存在回 `-32013`，空内容 / 撞重复回 `-32602` |
 | `memory.delete` | `{ id }` | `{ ok, deleted }`（`deleted:false` = 该 id 本来就不存在） |
 | `memory.clear` | `{}` | `{ ok }` |
 | `ping` | `{}` | `{ pong }` |
@@ -128,6 +129,10 @@ daemon 是独立进程，看不到编辑器的内存文档，读取只能落磁�
   未展开**，不静默截断、不淘汰最旧一条。内容压成单行后存储（多行能在提示词里伪造出新的项目符号）。
 - 存储：`<workspace>/.dsh/memory.json`（`0600`，临时文件 + rename 原子写）。客户端**只经 `memory.*`
   访问**，不要直读该文件 —— 形状校验与清洗都在 daemon 侧。
+- **改写**（`memory.update { id, text }`）只换正文：`id` 与 `createdAt` **都不变**。时间轴记的是
+  「用户什么时候提出这条偏好」，改措辞不该把它顶到最新（提示词按从旧到新排列，排序变了会让模型
+  误判哪条更近）。清洗与新增一致；空内容拒绝（那是删除的语义）、与**其它**条目重复也拒绝
+  （不静默合并；把自己改成只差大小写/空白是合法提交）。`persisted:false` 的语义同 `remember`。
 - 落盘失败（目录不可写、磁盘满）**不等于写入失败**：条目已在本会话生效，`remember` 的工具结果会把
   「写入 `.dsh/memory.json` 失败，重启后不会保留」原样回灌给模型。任何一环都不允许只说"已记住"。
 - 开关：`initialize.memoryEnabled`（缺省开）。关掉后 daemon 既不注入提示词段落，也不提供

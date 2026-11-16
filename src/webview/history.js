@@ -192,36 +192,113 @@ export function createHistory(ctx) {
     }
   }
 
-  // ---- 长期记忆：设置面板中的条目管理（逐条删除，全部清空由入口按钮负责）
+  // ---- 长期记忆：设置面板中的条目管理（逐条改写 / 删除，全部清空由入口按钮负责）
   /**
    * 渲染记忆列表。
    *
    * 每条都显示原文而不是摘要：记忆会长期影响回答，用户要能一眼看出"它到底记住了什么"，
    * 摘要省下的几行恰恰是最容易出歧义的部分。
+   *
+   * 编辑状态**不留在 DOM 里**：整块重画时谁在改写中都会被冲掉，所以改写只允许发生在
+   * 一个稳定的列表快照上（见 `enterMemoryEdit`）。
    */
   function renderMemory(entries) {
+    const list = Array.isArray(entries) ? entries : [];
     memoryListEl.textContent = '';
-    if (!Array.isArray(entries) || entries.length === 0) {
+    if (list.length === 0) {
       memoryListEl.appendChild(
         el('div', 'muted trust-empty', '暂无长期记忆——对话里说「记住……」并确认后才会出现'),
       );
       return;
     }
-    for (const e of entries) {
-      const row = el('div', 'trust-row');
-      row.appendChild(el('span', 'memory-text', e.text || ''));
-      row.appendChild(el('span', 'muted trust-time', new Date(e.createdAt).toLocaleString()));
-      const btn = el('button', 'icon-btn', '删除');
-      btn.type = 'button';
-      btn.title = '从长期记忆中删除这一条';
-      btn.addEventListener('click', () => {
-        // 先乐观移除这一行：扩展随后回传权威列表（memory.loaded）覆盖整块
-        row.remove();
-        vscode.postMessage({ kind: 'memory.delete', memoryId: e.id });
-      });
-      row.appendChild(btn);
-      memoryListEl.appendChild(row);
+    for (const e of list) {
+      memoryListEl.appendChild(memoryRow(e, list));
     }
+  }
+
+  /**
+   * 一行的只读形态：正文 + 时间 + 编辑 / 删除。
+   *
+   * `list` 一路带下去，是为了改写成功后能"同一份列表改一条"重画整块 ——
+   * 前端不自己拼新列表，顺序与条数就始终跟权威列表一致。
+   */
+  function memoryRow(e, list) {
+    const row = el('div', 'trust-row');
+    row.appendChild(el('span', 'memory-text', e.text || ''));
+    row.appendChild(el('span', 'muted trust-time', new Date(e.createdAt).toLocaleString()));
+
+    const editBtn = el('button', 'icon-btn', '编辑');
+    editBtn.type = 'button';
+    editBtn.title = '改写这一条（创建时间不变）';
+    editBtn.addEventListener('click', () => enterMemoryEdit(row, e, list));
+    row.appendChild(editBtn);
+
+    const delBtn = el('button', 'icon-btn', '删除');
+    delBtn.type = 'button';
+    delBtn.title = '从长期记忆中删除这一条';
+    delBtn.addEventListener('click', () => {
+      // 先乐观移除这一行：扩展随后回传权威列表（memory.loaded）覆盖整块
+      row.remove();
+      vscode.postMessage({ kind: 'memory.delete', memoryId: e.id });
+    });
+    row.appendChild(delBtn);
+    return row;
+  }
+
+  /**
+   * 行内改写：整行换成「输入框 + 保存 / 取消」。
+   *
+   * 不用弹窗：记忆是短句，改的往往只有几个字，开一个模态再关掉比改本身还贵；
+   * 弹窗还会遮住相邻条目 —— 而"改完会不会和上面那条重复"正是要对照着看的信息。
+   */
+  function enterMemoryEdit(row, entry, list) {
+    row.textContent = '';
+
+    const input = /** @type {HTMLInputElement} */ (el('input', 'memory-edit'));
+    input.type = 'text';
+    input.value = entry.text || '';
+    // 与 shared/protocol.ts 的 MAX_MEMORY_TEXT 保持一致；真正的截断在 daemon 侧，
+    // 这里只是别让用户白打一段会被砍掉的字。
+    input.maxLength = 200;
+    input.spellcheck = false;
+    input.setAttribute('aria-label', '改写这条记忆');
+
+    const save = el('button', 'icon-btn', '保存');
+    save.type = 'button';
+    save.title = '保存改写（Enter）';
+    const cancel = el('button', 'icon-btn', '取消');
+    cancel.type = 'button';
+    cancel.title = '放弃这次改写（Esc）';
+
+    const submit = () => {
+      const next = input.value.trim();
+      // 先按新文本重画：等服务端权威列表回来再整块覆盖。
+      // 改失败时扩展会弹提示并回传旧列表，这一行会自己变回去 —— 不会停在"看起来改好了"。
+      renderMemory(list.map((x) => (x.id === entry.id ? { ...x, text: next } : x)));
+      vscode.postMessage({ kind: 'memory.update', memoryId: entry.id, memoryText: next });
+    };
+
+    input.addEventListener('keydown', (e) => {
+      // isComposing：中文输入法里 Enter 是"上屏候选词"，不是"提交"
+      if (e.key === 'Enter' && !e.isComposing) {
+        e.preventDefault();
+        submit();
+        return;
+      }
+      if (e.key === 'Escape') {
+        // 面板的全局 Esc 会关掉整个设置抽屉；正在改写时先只取消这次改写
+        e.stopPropagation();
+        renderMemory(list);
+      }
+    });
+    save.addEventListener('click', submit);
+    cancel.addEventListener('click', () => renderMemory(list));
+
+    row.appendChild(input);
+    row.appendChild(save);
+    row.appendChild(cancel);
+    input.focus();
+    input.select();
   }
 
   return {

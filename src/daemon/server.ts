@@ -755,6 +755,28 @@ export async function startDaemonServer(opts: DaemonServerOptions): Promise<Daem
           sendResult(conn.ws, req.id, { entries: memoryStore.list() });
           return;
         }
+        case METHODS.MemoryUpdate: {
+          const p = req.params as { id?: string; text?: unknown };
+          const id = String(p?.id ?? '');
+          if (!id) {
+            sendError(conn.ws, req.id, ERROR_CODES.InvalidParams, 'memory.update 需要 id');
+            return;
+          }
+          const r = memoryStore.update(id, String(p?.text ?? ''));
+          if (!r.ok) {
+            // id 不存在是「另一个窗口已删」这种正常竞态，与内容不合法（空 / 撞重复）分开报
+            const code = r.reason === 'notFound' ? ERROR_CODES.NotFound : ERROR_CODES.InvalidParams;
+            sendError(conn.ws, req.id, code, r.message);
+            return;
+          }
+          // 只记 id、不记正文：记忆里常是项目内部约定，日志不必留档
+          console.log(`[memory] 已改写一条长期记忆（${id}）`);
+          if (!r.persisted) {
+            console.warn(`[memory] 改写未能落盘，重启后不会保留（${id}）`);
+          }
+          sendResult(conn.ws, req.id, { ok: true, entry: r.entry, persisted: r.persisted });
+          return;
+        }
         case METHODS.MemoryDelete: {
           const p = req.params as { id?: string };
           const id = String(p?.id ?? '');

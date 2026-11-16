@@ -91,6 +91,16 @@ export function buildMemorySection(
   return lines.join('\n');
 }
 
+/**
+ * `update()` 的结果。
+ *
+ * `notFound` 要单列：它多半意味着「另一个窗口刚把这条删了」，与「内容不合法」的处置不同 ——
+ * 前者只需刷新列表，后者要用户改内容。
+ */
+export type MemoryUpdateResult =
+  | { ok: true; entry: MemoryEntryData; persisted: boolean }
+  | { ok: false; reason: 'empty' | 'notFound' | 'duplicate'; message: string };
+
 export class MemoryStore {
   private entries = new Map<string, MemoryEntryData>();
 
@@ -198,6 +208,47 @@ export class MemoryStore {
     };
     this.entries.set(entry.id, entry);
     // 条目先留下：本会话立刻生效；只是要不要承诺"已保存"取决于落盘结果
+    return { ok: true, entry, persisted: this.persist() };
+  }
+
+  /**
+   * 改写一条的正文。**id 与 createdAt 保持不变**。
+   *
+   * 时间轴记的是「用户什么时候提出这条偏好」，改写措辞不该把它顶到最新 ——
+   * 提示词里按「从旧到新」排列，一次错别字修正就把一条三周前的约定挪到末尾，
+   * 会让模型误判哪条更近。
+   *
+   * 去重只比**其它**条目：把自己改成只差大小写/空白是合法提交（幂等）。
+   * 内容一字未变时仍然落盘 —— 顺手修复上一次落盘失败留下的"只在内存里"的状态，
+   * 代价只是重复写一次同一个文件。
+   */
+  update(id: string, raw: string): MemoryUpdateResult {
+    this.load();
+    const prev = this.entries.get(id);
+    if (!prev) {
+      return {
+        ok: false,
+        reason: 'notFound',
+        message: '这条记忆不存在（可能已在另一个窗口被删除）。',
+      };
+    }
+    const text = normalizeMemoryText(raw);
+    if (!text) {
+      // 空内容不做"改写"：那是删除的语义，混在一起会让用户以为改坏了
+      return { ok: false, reason: 'empty', message: '内容为空，未改写。要移除这条请用删除。' };
+    }
+    const key = text.toLowerCase();
+    for (const e of this.entries.values()) {
+      if (e.id !== id && e.text.toLowerCase() === key) {
+        return {
+          ok: false,
+          reason: 'duplicate',
+          message: '这条内容与另一条已有记忆重复，未改写。',
+        };
+      }
+    }
+    const entry: MemoryEntryData = { id: prev.id, text, createdAt: prev.createdAt };
+    this.entries.set(id, entry);
     return { ok: true, entry, persisted: this.persist() };
   }
 

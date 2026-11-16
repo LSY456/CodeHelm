@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -275,6 +275,43 @@ describe('FileMemento：历史外置到文件（daemon 重启 / 换机持久）'
     fs.writeFileSync(file, 'garbage-not-json');
     const store = new SessionHistoryStore(new FileMemento(file), makeClock());
     expect(store.list()).toEqual([]);
+  });
+
+  it('落盘是原子写：先写 .tmp 再 rename，读方永远看不到半截 JSON', async () => {
+    // 这条锁的是**实现方式**，因为实现方式本身就是可靠性保证：
+    // 直接覆写（fs.writeFile 到目标文件）会有一段"已 truncate、内容未写完"的窗口，
+    // 此时另一个读者拿到空串。集成测试 T8 就偶发撞上过
+    // （`JSON.parse: Unexpected end of JSON input`），用户侧对应「历史列表突然空了」。
+    const file = path.join(base, 'atomic', 'history.json');
+    const memento = new FileMemento(file);
+    const dir = path.dirname(file);
+    const wrote: string[] = [];
+    const renamed: string[][] = [];
+
+    const writeSpy = vi.spyOn(fs.promises, 'writeFile');
+    const renameSpy = vi.spyOn(fs.promises, 'rename');
+    try {
+      const store = new SessionHistoryStore(memento, makeClock());
+      store.appendUser('s6', '原子写');
+      await memento.flush();
+      for (const call of writeSpy.mock.calls) {
+        const target = String(call[0]);
+        if (target.startsWith(dir)) wrote.push(target);
+      }
+      for (const call of renameSpy.mock.calls) {
+        const from = String(call[0]);
+        if (from.startsWith(dir)) renamed.push([from, String(call[1])]);
+      }
+    } finally {
+      writeSpy.mockRestore();
+      renameSpy.mockRestore();
+    }
+
+    expect(wrote).not.toContain(file); // 绝不直接写目标文件
+    expect(wrote).toContain(`${file}.tmp`);
+    expect(renamed).toContainEqual([`${file}.tmp`, file]);
+    // 原子写不能牺牲最终内容
+    expect(JSON.parse(fs.readFileSync(file, 'utf8'))['dsh.sessionHistory.v1']).toHaveLength(1);
   });
 
   it('无文件路径（无工作区降级）时不落盘，内存仍可用', () => {

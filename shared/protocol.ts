@@ -56,6 +56,7 @@ export const METHODS = {
   TrustList: 'trust.list',
   TrustClear: 'trust.clear',
   MemoryList: 'memory.list',
+  MemoryUpdate: 'memory.update',
   MemoryDelete: 'memory.delete',
   MemoryClear: 'memory.clear',
   TrajectoryList: 'trajectory.list',
@@ -640,6 +641,26 @@ export interface MemoryListResult {
 
 export interface MemoryDeleteParams {
   id: string;
+}
+
+/**
+ * 改写一条记忆。
+ *
+ * 只改正文：`id` 与 `createdAt` 都不动 —— 时间轴表示「用户什么时候提出这条偏好」，
+ * 改写措辞不该把它顶到最新（否则提示词里「从旧到新」的排序会被一次错别字修正打乱）。
+ * 想把内容换掉再用新的时间占位，是「删掉 + 新增」两件事，不是改写。
+ */
+export interface MemoryUpdateParams {
+  id: string;
+  /** 新正文；清洗规则与新增完全一致（单行化 + 截到 `MAX_MEMORY_TEXT`） */
+  text: string;
+}
+
+export interface MemoryUpdateResult {
+  ok: true;
+  entry: MemoryEntryData;
+  /** false = 只在本次会话生效，落盘失败（与 `add` 同一套语义） */
+  persisted: boolean;
 }
 
 export interface MemoryDeleteResult {
