@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { assertPathInside, isPathInside, pathKey } from './paths';
+import { assertPathInside, assertPathInsideAny, isPathInside, pathKey } from './paths';
 
 describe('pathKey（P0-1 覆盖层键归一）', () => {
   const p = path.resolve('/workspace/project/src/a.ts');
@@ -145,5 +145,118 @@ describe('assertPathInside canonical 护栏（防符号链接/联结逃逸）', 
       return;
     }
     expect(() => assertPathInside(root, path.join('link-out', 'secret.txt'))).toThrow();
+  });
+});
+
+/**
+ * 多根护栏（真·多根工作区 S1）。
+ *
+ * 上面两个 describe 的用例**一行未改**仍须全绿：那才是「单根语义没被改坏」的证明，
+ * 比新增几例更有说服力。本组只验「边界从 1 个变成 N 个」这件事本身。
+ */
+describe('assertPathInsideAny 多根护栏', () => {
+  let base = '';
+  let rootA = '';
+  let rootB = '';
+  let outside = '';
+
+  beforeAll(() => {
+    base = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-multiroot-'));
+    rootA = path.join(base, 'a');
+    rootB = path.join(base, 'b');
+    outside = path.join(base, 'outside');
+    for (const dir of [rootA, rootB, outside]) {
+      fs.mkdirSync(dir, { recursive: true });
+    }
+    fs.writeFileSync(path.join(rootA, 'a.txt'), 'A', 'utf8');
+    fs.writeFileSync(path.join(rootB, 'b.txt'), 'B', 'utf8');
+    fs.writeFileSync(path.join(outside, 'secret.txt'), 'NO', 'utf8');
+  });
+
+  afterAll(() => {
+    try {
+      fs.rmSync(base, { recursive: true, force: true });
+    } catch {
+      /* 临时目录清理失败不该让用例变红 */
+    }
+  });
+
+  it('第一个根命中：返回 canonical 路径与调用方声明的那个根', () => {
+    const r = assertPathInsideAny([rootA, rootB], path.join(rootA, 'a.txt'));
+    expect(r.resolved).toBe(fs.realpathSync(path.join(rootA, 'a.txt')));
+    expect(r.root).toBe(rootA);
+  });
+
+  it('第二个根命中：边界是"任一"，不是只看第一个', () => {
+    const r = assertPathInsideAny([rootA, rootB], path.join(rootB, 'b.txt'));
+    expect(r.resolved).toBe(fs.realpathSync(path.join(rootB, 'b.txt')));
+    expect(r.root).toBe(rootB);
+  });
+
+  it('全不命中：抛 PathError(-32012)，且文案列出全部根', () => {
+    const target = path.join(outside, 'secret.txt');
+    try {
+      assertPathInsideAny([rootA, rootB], target);
+      expect.unreachable('应当抛出异常');
+    } catch (err) {
+      expect((err as { code?: number }).code).toBe(-32012);
+      const msg = (err as Error).message;
+      expect(msg).toContain(rootA);
+      expect(msg).toContain(rootB);
+      expect(msg).toContain('共 2 个');
+    }
+  });
+
+  it('相对路径落主根（roots[0]），不猜其它根里同名的那份', () => {
+    // 两个根里出现同名文件，正是"猜最像的那个"最容易选错的场合
+    fs.writeFileSync(path.join(rootB, 'a.txt'), 'B-A', 'utf8');
+    const r = assertPathInsideAny([rootA, rootB], 'a.txt');
+    expect(r.resolved).toBe(fs.realpathSync(path.join(rootA, 'a.txt')));
+    expect(r.root).toBe(rootA);
+  });
+
+  it('根的写法不规范（带 `..` 折返）仍被认作同一个根', () => {
+    // 字符串层面与 rootB 不同，只有先 canonical 化再比较才会命中
+    const odd = `${rootB}${path.sep}..${path.sep}${path.basename(rootB)}`;
+    expect(odd).not.toBe(rootB);
+    const r = assertPathInsideAny([rootA, odd], path.join(rootB, 'b.txt'));
+    expect(r.root).toBe(odd);
+  });
+
+  it('Windows 上根的大小写不影响命中（8.3 短名同理，都靠 canonical 比对）', (ctx) => {
+    if (process.platform !== 'win32') {
+      ctx.skip();
+      return;
+    }
+    const r = assertPathInsideAny([rootB.toUpperCase()], path.join(rootB, 'b.txt'));
+    expect(r.root).toBe(rootB.toUpperCase());
+  });
+
+  it('空列表：没有边界可比，宁可拒绝也不放行', () => {
+    try {
+      assertPathInsideAny([], path.join(rootA, 'a.txt'));
+      expect.unreachable('应当抛出异常');
+    } catch (err) {
+      expect((err as { code?: number }).code).toBe(-32012);
+      expect((err as Error).message).toContain('根列表为空');
+    }
+  });
+
+  it('单根时越界文案与 assertPathInside 逐字一致（老用户看到的还是那句话）', () => {
+    const target = path.join(outside, 'secret.txt');
+    let single = '';
+    let multi = '';
+    try {
+      assertPathInside(rootA, target);
+    } catch (err) {
+      single = (err as Error).message;
+    }
+    try {
+      assertPathInsideAny([rootA], target);
+    } catch (err) {
+      multi = (err as Error).message;
+    }
+    expect(single).not.toBe('');
+    expect(multi).toBe(single);
   });
 });

@@ -119,3 +119,74 @@ export function assertPathInside(root: string, target: string): string {
   }
   return targetCanon;
 }
+
+/**
+ * 单值根或根列表。
+ *
+ * 为什么不统一成「永远传数组」：调用点里有 2 处（`allowedDirs` 收窄）与根的个数无关，
+ * 它们是在已判定的边界内再收窄，硬套数组只会凭空多一层循环。单值仍走 `assertPathInside`，
+ * 语义与改动前逐字节一致。
+ */
+export type RootSpec = string | readonly string[];
+
+/** 多根越界文案：列出全部根，避免"只报第一个"被读成"其它根根本没被考虑"。 */
+function outsideAnyMessage(roots: readonly string[], target: string): string {
+  return (
+    `路径越界：${target} 不属于任何工作区文件夹（共 ${roots.length} 个）：\n` +
+    roots.map((r) => `· ${r}`).join('\n') +
+    '\n这些文件夹都在读写范围内，越界说明目标不在其中任何一个 —— 这不是权限问题。'
+  );
+}
+
+/**
+ * 多根版护栏：target 落在**任一**根内即放行，返回解析结果与命中的根。
+ *
+ * 单根直接委派给 `assertPathInside`，而不是把同一段判定抄一遍：多根最终会覆盖几乎所有
+ * 读写通路，「单根分支稍有漂移」的代价是全部通路一起漂移，而单测只会盯着一个函数。
+ *
+ * 相对路径一律按 `roots[0]`（主根）解析，不猜"最像的那个"：猜错时同一条 prompt 在不同
+ * 机器上会落到不同的根，而这种差异在界面上完全看不出来。
+ *
+ * 返回的 `root` 是**调用方声明的写法**，不是 realpath 之后的形式 —— 它会进错误文案和
+ * cwd，而 Windows 上 realpath 可能带 UNC 前缀，给用户看很难认。
+ */
+export function assertPathInsideAny(
+  roots: readonly string[],
+  target: string,
+): { resolved: string; root: string } {
+  const primary = roots[0];
+  // 空列表没有任何边界可比，宁可拒绝也不放行
+  if (!primary) {
+    throw new PathError(`路径越界：${target} 不在任何工作区内（工作区根列表为空）`);
+  }
+  if (roots.length === 1) {
+    return { resolved: assertPathInside(primary, target), root: primary };
+  }
+
+  // 先把每个根 canonical 化：符号链接、Windows 8.3 短名都可能导致两个不同写法指向同一个根。
+  // 解析不了的根（启动后被删除、权限变化）单独跳过，不让一个坏根把其余根一起判死。
+  const parsed: Array<{ declared: string; canon: string }> = [];
+  for (const root of roots) {
+    try {
+      parsed.push({ declared: root, canon: canonicalize(root) });
+    } catch {
+      continue;
+    }
+  }
+  if (parsed.length === 0) {
+    throw new PathError(
+      `路径越界：${target} 不在任何工作区内（${roots.length} 个工作区根均无法解析）`,
+    );
+  }
+
+  const abs = path.isAbsolute(target) ? target : path.resolve(primary, target);
+  const targetCanon = canonicalizeTarget(abs);
+
+  for (const item of parsed) {
+    if (isPathInside(item.canon, targetCanon)) {
+      return { resolved: targetCanon, root: item.declared };
+    }
+  }
+
+  throw new PathError(outsideAnyMessage(roots, target));
+}
