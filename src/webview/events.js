@@ -118,6 +118,8 @@ export function createEvents(ctx) {
           error: '出错中止（详见上方错误）',
         };
         api.addSystem('会话结束：' + (endedLabels[params.reason] || params.reason || '已完成'));
+        // 本场用量/质量汇总（P2）：从已收到的迹线记录聚合，不需要额外 RPC
+        api.renderUsage();
         break;
       }
       case 'history.loaded':

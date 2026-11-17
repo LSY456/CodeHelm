@@ -45,6 +45,9 @@ export function createPanel() {
     connDot: $('conn-dot'),
     agentModeEl: $('agent-mode'),
     balanceEl: $('balance-chip'),
+    // 本场会话用量：状态行 chip + 轨迹抽屉内的汇总块（同一份聚合结果的两种呈现）
+    usageEl: $('usage-chip'),
+    usageSummaryEl: $('usage-summary'),
     metaBar: $('meta-bar'),
     // 输入框与文件选择：下面这些引用要访问 .value / .files / .disabled，
     // 它们只在具体子类型上存在，所以显式带上构造函数；只用到 hidden / textContent 的
@@ -106,6 +109,14 @@ export function createPanel() {
     running: false,
     pinned: true,
     trajCount: 0,
+    /**
+     * 本场会话收到的**全部**迹线记录，只用于结束时聚合用量/质量（P2 成本面板）。
+     *
+     * 不留 DOM 而是留原始记录：聚合要的是 `tokens` / `ok` / `durationMs` / `errorKind`
+     * 这些结构化字段，它们渲染成一行文字后就没了。体积也不是问题 —— 一场会话通常是
+     * 几十到几百条记录，每条几十字节。
+     */
+    usageRecords: [],
     /** 当前生效的 Agent 实现（''=未知）：驱动演示模式横幅与 mock 专属建议项 */
     currentAgent: '',
     /**
