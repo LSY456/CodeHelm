@@ -9,6 +9,10 @@ scripts/**
 daemon/**
 test/**
 out/test/**
+# 这两个产物只给 scripts/smokeReal.js 用，而 scripts/** 不入包；运行期的 out/daemon/index.js
+# 已把 model / toolcall 完整 bundle 进去 —— 留在包里等于把同一份代码存两遍。
+out/daemon/model.js
+out/daemon/toolcall.js
 coverage/**
 dist/**
 .npm-cache/**
