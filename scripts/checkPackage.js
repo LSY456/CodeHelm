@@ -31,6 +31,10 @@ const FORBIDDEN = [
   ['.github/', 'CI 配置'],
   ['.vscode/', '编辑器调试配置'],
   ['out/test/', '集成测试产物'],
+  // 开发期专用产物：只给 scripts/smokeReal.js 用（scripts/** 不入包），运行期的
+  // out/daemon/index.js 已把 model / toolcall 完整 bundle 进去。曾在包里存了两遍（9.9 KB）。
+  ['out/daemon/model.js', '开发期产物（已被 daemon/index.js bundle）'],
+  ['out/daemon/toolcall.js', '开发期产物（已被 daemon/index.js bundle）'],
   ['test/', '测试源码'],
   ['docs/project-review.md', '内部评审文档'],
   ['docs/strategy-agent-kernel.md', '内部设计文档'],
@@ -47,7 +51,6 @@ const REQUIRED = [
   'package.json',
   'out/extension.js',
   'out/daemon/index.js',
-  'out/daemon/toolcall.js',
   'out/media/webview.js',
   'out/media/webview.html',
   'out/media/webview.css',
