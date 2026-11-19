@@ -31,12 +31,26 @@ describe('resolveWorkspaceRoot：没有文件夹就不猜根', () => {
 
   it('单个文件夹 → 取它作为根', () => {
     const r = resolveWorkspaceRoot([folder('/repo')]);
-    expect(r).toEqual({ ok: true, root: '/repo', folderCount: 1 });
+    expect(r).toEqual({ ok: true, root: '/repo', roots: ['/repo'], folderCount: 1 });
   });
 
   it('多根 → 取第一个，并如实报出总数（供调用方决定是否提示）', () => {
     const r = resolveWorkspaceRoot([folder('/a'), folder('/b')]);
-    expect(r).toEqual({ ok: true, root: '/a', folderCount: 2 });
+    expect(r).toEqual({ ok: true, root: '/a', roots: ['/a', '/b'], folderCount: 2 });
+  });
+
+  it('root 恒等于 roots[0]（主根不另算，避免两处取下标不一致）', () => {
+    const cases: WorkspaceFolderLike[][] = [
+      [folder('/a')],
+      [folder('/a'), folder('/b')],
+      [folder('/a'), folder('/b'), folder('/c')],
+    ];
+    for (const folders of cases) {
+      const r = resolveWorkspaceRoot(folders);
+      if (!r.ok) throw new Error('应当可用');
+      expect(r.root).toBe(r.roots[0]);
+      expect(r.roots).toHaveLength(folders.length);
+    }
   });
 
   it('返回值里不含任何"回落目录"的痕迹（旧实现会退到 process.cwd()）', () => {

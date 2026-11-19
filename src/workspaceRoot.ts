@@ -8,7 +8,9 @@
  *
  * 猜一个根不如明确拒绝：没有打开文件夹就**不启动**，并说清"为什么不能用 + 怎么解决"。
  *
- * 多根工作区只取第一个（单根语义清晰，不为此重设计）。是否提示由调用方决定 ——
+ * 多根工作区：`root` 取第一个文件夹（主根 —— `.dsh/` 落盘、相对路径锚点、命令初始 cwd 都以它为准），
+ * `roots` 如实报出全部文件夹的 fsPath，供沙箱边界判定使用。读写范围是否真的放开到全部根由调用方
+ * 决定，本函数只负责「我看到了哪些文件夹」，不替调用方做取舍。是否提示同样由调用方决定 ——
  * 措辞本身由 `multiRootNoticeText()` 提供，见下。
  */
 export interface WorkspaceFolderLike {
@@ -16,7 +18,7 @@ export interface WorkspaceFolderLike {
 }
 
 export type WorkspaceRootResolution =
-  { ok: true; root: string; folderCount: number } | { ok: false; reason: string };
+  { ok: true; root: string; roots: string[]; folderCount: number } | { ok: false; reason: string };
 
 /** 无文件夹时的统一文案：说清"为什么不能用"+"怎么解决" */
 export const NO_WORKSPACE_REASON =
@@ -29,7 +31,10 @@ export function resolveWorkspaceRoot(
   if (!folders || folders.length === 0) {
     return { ok: false, reason: NO_WORKSPACE_REASON };
   }
-  return { ok: true, root: folders[0].uri.fsPath, folderCount: folders.length };
+  const roots = folders.map((f) => f.uri.fsPath);
+  // `root` 恒等于 `roots[0]`，不另算一遍：两处各自取下标，迟早会出现
+  // 「root 取第一个、roots 取全部」却被改成绩 `roots[1]` 的静默换根。
+  return { ok: true, root: roots[0], roots, folderCount: folders.length };
 }
 
 /**
