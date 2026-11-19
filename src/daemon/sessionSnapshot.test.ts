@@ -374,3 +374,57 @@ describe('restore × 索引篡改（path 与 blob 都必须过护栏）', () => 
     expect(isSafeBlobName('blob_0001.txt')).toBe(false);
   });
 });
+
+/**
+ * 多根（S2）：一次会话可以同时改两个文件夹里的文件，回滚必须一次还原两边。
+ *
+ * 不加 `workspaceRoots` 的后果不是"少还一个文件"，而是回滚报告把这些文件列成 `failed`
+ * —— 用户会以为文件坏了，比不提供回滚更误导。
+ */
+describe('restore 跨多根', () => {
+  let otherRoot = '';
+
+  beforeEach(() => {
+    otherRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-snap-b-'));
+  });
+  afterEach(() => {
+    try {
+      fs.rmSync(otherRoot, { recursive: true, force: true });
+    } catch {
+      /* ignore */
+    }
+  });
+
+  it('第二个文件夹里的文件也被还原（声明 workspaceRoots 后）', () => {
+    const a = file('a.txt');
+    const b = path.join(otherRoot, 'b.txt');
+    fs.writeFileSync(a, 'A-before', 'utf8');
+    fs.writeFileSync(b, 'B-before', 'utf8');
+
+    const s = mk({ workspaceRoots: [root, otherRoot] });
+    s.record('sess_multi', a, 'A-before', 'A-after');
+    s.record('sess_multi', b, 'B-before', 'B-after');
+    fs.writeFileSync(a, 'A-after', 'utf8');
+    fs.writeFileSync(b, 'B-after', 'utf8');
+
+    const report = s.restore('sess_multi', () => false);
+    expect(report.failed).toEqual([]);
+    expect(report.restored).toHaveLength(2);
+    expect(fs.readFileSync(a, 'utf8')).toBe('A-before');
+    expect(fs.readFileSync(b, 'utf8')).toBe('B-before');
+  });
+
+  it('未声明 workspaceRoots 时，第二根的文件仍被判越界（单根语义不变）', () => {
+    const b = path.join(otherRoot, 'b.txt');
+    fs.writeFileSync(b, 'B-before', 'utf8');
+
+    const s = mk();
+    s.record('sess_single', b, 'B-before', 'B-after');
+    fs.writeFileSync(b, 'B-after', 'utf8');
+
+    const report = s.restore('sess_single', () => false);
+    expect(report.restored).toEqual([]);
+    expect(report.failed).toHaveLength(1);
+    expect(report.failed[0].error).toContain('路径校验未通过');
+  });
+});

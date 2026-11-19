@@ -48,6 +48,25 @@ describe('confineCwd', () => {
       fs.rmSync(ws, { recursive: true, force: true });
     }
   });
+
+  it('多根：cwd 落在任一文件夹内都保留，越界才回退主根', () => {
+    const a = tempWorkspace();
+    const b = tempWorkspace();
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-out-'));
+    try {
+      const inB = path.join(b, 'sub');
+      fs.mkdirSync(inB, { recursive: true });
+      // 落在第二个根里必须保留 —— 只看主根的话，用户在第二个文件夹里跑命令会被悄悄换目录
+      expect(confineCwd(inB, [a, b])).toBe(fs.realpathSync(inB));
+      // 越界回退**主根**，而不是"上一次命中的根"：后者会让失败在下次调用里变成另一个目录
+      expect(confineCwd(outside, [a, b])).toBe(a);
+      expect(confineCwd('', [a, b])).toBe(a);
+    } finally {
+      fs.rmSync(outside, { recursive: true, force: true });
+      fs.rmSync(a, { recursive: true, force: true });
+      fs.rmSync(b, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('ProcessSandbox', () => {

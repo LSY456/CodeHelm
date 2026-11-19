@@ -129,6 +129,20 @@ export function assertPathInside(root: string, target: string): string {
  */
 export type RootSpec = string | readonly string[];
 
+/**
+ * 取 `RootSpec` 的主根：单值就是它本身，数组取第一个。
+ *
+ * 「默认目录」必须收敛到这里：`list_dir` 不给 path、`grep` / `glob` 不给 dir 时，
+ * 落到哪个根会直接决定模型看到什么。落在「某个根」上等于让同一条指令在不同窗口里
+ * 列出不同目录，而这种差异在结果里完全看不出来。
+ *
+ * 空数组返回空串：此时任何路径都无法通过 `assertPathInsideAny`，由它报「根列表为空」，
+ * 这里不另造一种错误。
+ */
+export function primaryRoot(spec: RootSpec): string {
+  return typeof spec === 'string' ? spec : (spec[0] ?? '');
+}
+
 /** 多根越界文案：列出全部根，避免"只报第一个"被读成"其它根根本没被考虑"。 */
 function outsideAnyMessage(roots: readonly string[], target: string): string {
   return (

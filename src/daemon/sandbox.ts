@@ -10,7 +10,8 @@
  *
  * 检测结果通过 SandboxDetection.warnings 显式上报降级原因，便于运维审阅。
  */
-import { assertPathInside } from './paths';
+import { assertPathInside, assertPathInsideAny, primaryRoot } from './paths';
+import type { RootSpec } from './paths';
 
 /** 交给 child_process.spawn 的一次完整执行规格。 */
 export interface SandboxedCommand {
@@ -59,13 +60,20 @@ export function sanitizeEnv(source: NodeJS.ProcessEnv = process.env): Record<str
   return out;
 }
 
-/** 将 cwd 钳制到工作区内（无法解析/越界时回退工作区根）。 */
-export function confineCwd(cwd: string, workspaceRoot: string): string {
-  if (!cwd) return workspaceRoot;
+/**
+ * 将 cwd 钳制到工作区内（无法解析/越界时回退主根）。
+ *
+ * 多根时 cwd 落在**任一**根内都算合法：用户在哪个文件夹里让 Agent 干活，就在哪个根里跑。
+ * 回退值固定是主根 —— 回退到"命中的那个根"会让一次越界在下次调用里悄悄换目录。
+ */
+export function confineCwd(cwd: string, root: RootSpec): string {
+  const fallback = primaryRoot(root);
+  if (!cwd) return fallback;
   try {
-    return assertPathInside(workspaceRoot, cwd);
+    if (typeof root === 'string') return assertPathInside(root, cwd);
+    return assertPathInsideAny(root, cwd).resolved;
   } catch {
-    return workspaceRoot;
+    return fallback;
   }
 }
 
@@ -79,9 +87,9 @@ function platformShell(command: string): { command: string; args: string[] } {
 
 export class ProcessSandbox implements CommandSandbox {
   readonly kind = 'process';
-  private readonly workspaceRoot: string;
+  private readonly workspaceRoot: RootSpec;
 
-  constructor(opts: { workspaceRoot: string }) {
+  constructor(opts: { workspaceRoot: RootSpec }) {
     this.workspaceRoot = opts.workspaceRoot;
   }
 
@@ -98,14 +106,19 @@ export class ProcessSandbox implements CommandSandbox {
 /** Linux bubblewrap：命名空间隔离 + 只读根 + 工作区外不可写 + 干净环境。 */
 export class BwrapSandbox implements CommandSandbox {
   readonly kind = 'bwrap';
-  private readonly workspaceRoot: string;
+  /** 需要可写的全部根；单根时是长度为 1 的数组 */
+  private readonly roots: readonly string[];
 
-  constructor(opts: { workspaceRoot: string }) {
-    this.workspaceRoot = opts.workspaceRoot;
+  constructor(opts: { workspaceRoot: RootSpec }) {
+    this.roots = typeof opts.workspaceRoot === 'string' ? [opts.workspaceRoot] : opts.workspaceRoot;
   }
 
   prepare(command: string, cwd: string): SandboxedCommand {
-    const safeCwd = confineCwd(cwd, this.workspaceRoot);
+    const safeCwd = confineCwd(cwd, this.roots);
+    // `--ro-bind / /` 把整个根文件系统设成只读，只有显式 --bind 进来的目录才可写。
+    // 多根时必须**逐个** bind：漏掉一个根，那个文件夹在 Linux 下就是「能读不能写」，
+    // 而 Windows / macOS 走的是 ProcessSandbox、一切正常 —— 这种 bug 只在 ubuntu CI 上现形。
+    const rootBinds = this.roots.flatMap((r) => ['--bind', r, r]);
     return {
       command: 'bwrap',
       args: [
@@ -131,9 +144,7 @@ export class BwrapSandbox implements CommandSandbox {
         '/dev',
         '--proc',
         '/proc',
-        '--bind',
-        this.workspaceRoot,
-        this.workspaceRoot,
+        ...rootBinds,
         '--chdir',
         safeCwd,
         '/bin/sh',
@@ -158,7 +169,7 @@ export interface SandboxDetection {
  * 缺省按平台 + 是否具备 bwrap 判断，不可用时显式降级到应用层兜底。
  */
 export function detectSandbox(
-  workspaceRoot: string,
+  workspaceRoot: RootSpec,
   opts: { hasBwrap?: () => boolean; platform?: NodeJS.Platform } = {},
 ): SandboxDetection {
   const platform = opts.platform ?? process.platform;

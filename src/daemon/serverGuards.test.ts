@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -8,6 +8,7 @@ import {
   normalizeDeclaration,
   pendingRespondError,
   resolvePathWithin,
+  rootDeclarationWarning,
   verifyHandshake,
 } from './serverGuards';
 import { ERROR_CODES } from '../../shared/protocol';
@@ -261,5 +262,80 @@ describe('resolvePathWithin（P1-17 路径护栏）', () => {
     const outside = path.join(root, '..', `dsh-outside-${Date.now()}`);
     const r = resolvePathWithin(root, [outside], 'sub');
     expect('error' in r).toBe(true);
+  });
+});
+
+/**
+ * 多根（S2）：边界从「一个文件夹」变成「任一文件夹」。
+ *
+ * 上面那个 describe 的用例**一行未改**仍须全绿 —— 那才是「单根行为没被改坏」的证明。
+ */
+describe('resolvePathWithin 多根', () => {
+  let tmpBase = '';
+  let rootA = '';
+  let rootB = '';
+  let outsideDir = '';
+
+  beforeAll(() => {
+    tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-guard-multi-'));
+    rootA = path.join(tmpBase, 'a');
+    rootB = path.join(tmpBase, 'b');
+    outsideDir = path.join(tmpBase, 'outside');
+    for (const dir of [rootA, rootB, outsideDir]) {
+      fs.mkdirSync(dir, { recursive: true });
+    }
+    fs.writeFileSync(path.join(rootB, 'b.txt'), 'B', 'utf8');
+  });
+
+  afterAll(() => {
+    try {
+      fs.rmSync(tmpBase, { recursive: true, force: true });
+    } catch {
+      /* 临时目录清理失败不该让用例变红 */
+    }
+  });
+
+  it('第二个根内的路径 -> 放行（不是只有第一个根可用）', () => {
+    const r = resolvePathWithin([rootA, rootB], [], path.join(rootB, 'b.txt'));
+    expect('resolved' in r).toBe(true);
+  });
+
+  it('全部根之外 -> error，且文案把两个根都列出来', () => {
+    const r = resolvePathWithin([rootA, rootB], [], path.join(outsideDir, 'x.txt'));
+    expect('error' in r).toBe(true);
+    const msg = (r as { error: string }).error;
+    expect(msg).toContain(rootA);
+    expect(msg).toContain(rootB);
+  });
+
+  it('多根时 allowedDirs 仍然生效（放宽根 ≠ 放宽收窄）', () => {
+    const r = resolvePathWithin([rootA, rootB], [rootA], path.join(rootB, 'b.txt'));
+    expect('error' in r).toBe(true);
+    expect((r as { error: string }).error).toContain('allowedDirs');
+  });
+});
+
+/**
+ * 根声明一致性：只告警、不拒绝。
+ *
+ * 这条此前是缺陷（`initialize.workspaceRoot` 只校验非空），现在至少要能被看见。
+ */
+describe('rootDeclarationWarning', () => {
+  it('声明与启动参数一致（Windows 大小写差异也算一致）-> null', () => {
+    const actual = [path.resolve('/w/a'), path.resolve('/w/b')];
+    expect(rootDeclarationWarning({ workspaceRoots: actual }, actual)).toBeNull();
+    expect(rootDeclarationWarning({ workspaceRoot: actual[0] }, [actual[0]])).toBeNull();
+  });
+
+  it('数量或内容不一致 -> 文案里带上两边，便于排查', () => {
+    const actual = [path.resolve('/w/a')];
+    const msg = rootDeclarationWarning({ workspaceRoots: ['/w/a', '/w/b'] }, actual);
+    expect(msg).toContain('不一致');
+    expect(msg).toContain('/w/b');
+  });
+
+  it('声明缺省或类型非法 -> 不告警（没有可比的声明）', () => {
+    expect(rootDeclarationWarning({}, ['/w/a'])).toBeNull();
+    expect(rootDeclarationWarning({ workspaceRoots: 'not-an-array' }, ['/w/a'])).toBeNull();
   });
 });
