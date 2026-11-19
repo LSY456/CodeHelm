@@ -81,6 +81,57 @@ describe('路径护栏', () => {
   });
 });
 
+/**
+ * 多根（S2）：`root` 放宽为 `RootSpec` 之后，实现只在 `resolveTarget` 一处分流。
+ *
+ * 这里只钉「分流本身是对的」以及「默认目录落主根」；边界细节由 paths.test.ts 负责。
+ */
+describe('多根 root 规格', () => {
+  let other = '';
+
+  beforeAll(() => {
+    other = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-tools-b-'));
+    fs.writeFileSync(path.join(other, 'only-in-b.txt'), 'B', 'utf8');
+  });
+  afterAll(() => {
+    try {
+      fs.rmSync(other, { recursive: true, force: true });
+    } catch {
+      /* ignore */
+    }
+  });
+
+  it('数组时第二个根命中；单值时行为与改动前一致', () => {
+    expect(resolveTarget([root, other], [], path.join(other, 'only-in-b.txt'))).toBe(
+      fs.realpathSync(path.join(other, 'only-in-b.txt')),
+    );
+    expect(resolveTarget(root, [], path.join(root, 'a.txt'))).toBe(
+      fs.realpathSync(path.join(root, 'a.txt')),
+    );
+  });
+
+  it('数组里全不命中 -> 抛 PathError(-32012)', () => {
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-tools-out-'));
+    try {
+      try {
+        resolveTarget([root, other], [], path.join(outside, 'x.txt'));
+        expect.unreachable('应当抛出异常');
+      } catch (err) {
+        expect((err as { code?: number }).code).toBe(-32012);
+      }
+    } finally {
+      fs.rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
+  it('listDirectory 不给 path 时列主根，不会列到第二个根', () => {
+    // 「默认目录」必须确定：落到哪个根会直接决定模型看到什么，而它在结果里看不出来
+    const { names } = listDirectory([root, other], []);
+    expect(names).toContain('a.txt');
+    expect(names).not.toContain('only-in-b.txt');
+  });
+});
+
 describe('只读/写入工具', () => {
   it('listDirectory 返回排序后的条目名', () => {
     const { names } = listDirectory(root, [], root);

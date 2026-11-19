@@ -58,6 +58,7 @@ import {
   normalizeDeclaration,
   pendingRespondError,
   resolvePathWithin,
+  rootDeclarationWarning,
   verifyHandshake,
 } from './serverGuards';
 // 仅作类型使用：显式 `import type` 表明 serverGuards 只借类型、不引入运行时依赖
@@ -73,7 +74,17 @@ import { detectSandbox } from './sandbox';
 
 export interface DaemonServerOptions {
   token: string;
+  /**
+   * 主根：`.dsh/`（会话/轨迹/快照/信任/记忆）、日志、端口文件、相对路径锚点、命令初始 cwd
+   * 全部以它为准。
+   */
   workspaceRoot: string;
+  /**
+   * 全部工作区根（可选，缺省 `[workspaceRoot]`）。
+   *
+   * 只影响「能读写到哪」这一件事：守卫、工具、沙箱的边界用它；存储与锚点仍只用主根。
+   */
+  workspaceRoots?: string[];
   preset?: string;
   apiKey?: string;
   port?: number;
@@ -215,6 +226,9 @@ export function createConnectionRuntime(opts: DaemonServerOptions): ConnectionRu
 }
 
 export async function startDaemonServer(opts: DaemonServerOptions): Promise<DaemonServerHandle> {
+  // 根列表只在这一处归一：下游各取所需 —— 存储拿主根，边界判定拿全部根。
+  // 空数组按"未声明"处理，避免一个坏输入把整个 daemon 的读写全部判成越界。
+  const roots = opts.workspaceRoots?.length ? opts.workspaceRoots : [opts.workspaceRoot];
   const sessions = new SessionManager(opts.workspaceRoot);
   const trajectoryStore = new TrajectoryStore(path.join(opts.workspaceRoot, '.dsh', 'trajectory'));
   // B1 信任记忆：免审批白名单，持久化于 <workspace>/.dsh/trust.json（0600，用户可审阅/删除）
@@ -227,9 +241,11 @@ export async function startDaemonServer(opts: DaemonServerOptions): Promise<Daem
   const snapshots = new SessionSnapshotStore({
     root: path.join(opts.workspaceRoot, '.dsh', 'snapshots'),
     workspaceRoot: opts.workspaceRoot,
+    // 还原时也要认全部根，否则第二个文件夹的文件会被判越界、在回滚报告里显示成 failed
+    workspaceRoots: roots,
   });
   // P3.5+ 命令沙箱：检测 OS 级后端（Linux bwrap），不可用则应用层兜底；降级原因经 warnings 披露
-  const { sandbox, warnings } = detectSandbox(opts.workspaceRoot);
+  const { sandbox, warnings } = detectSandbox(roots);
   if (warnings.length > 0) console.warn(`[dsh-daemon] 命令沙箱：${warnings.join('；')}`);
 
   /**
@@ -336,8 +352,9 @@ export async function startDaemonServer(opts: DaemonServerOptions): Promise<Daem
     caps: NormalizedCapabilities,
     target: string,
   ): { resolved: string } | { error: string } {
-    // 双重约束（工作区 + allowedDirs）抽到 serverGuards.resolvePathWithin（P1-17），此处只注入本实例的工作区根
-    return resolvePathWithin(opts.workspaceRoot, caps.allowedDirs, target);
+    // 双重约束（工作区 + allowedDirs）抽到 serverGuards.resolvePathWithin（P1-17），
+    // 此处只注入本实例的根列表：工作区边界是多根，allowedDirs 收窄与根的个数无关
+    return resolvePathWithin(roots, caps.allowedDirs, target);
   }
 
   /**
@@ -382,6 +399,10 @@ export async function startDaemonServer(opts: DaemonServerOptions): Promise<Daem
             sendError(conn.ws, req.id, ERROR_CODES.InvalidParams, 'initialize 需要 workspaceRoot');
             return;
           }
+          // 声明与启动参数不一致只告警（见 serverGuards.rootDeclarationWarning）：
+          // 同一路径可能被写成另一种形式，硬拒会把正常连接打断；边界始终以启动参数为准
+          const rootWarn = rootDeclarationWarning(p, roots);
+          if (rootWarn) console.warn(`[dsh-daemon] ${rootWarn}`);
           // 能力分级：**本连接**声明、本连接执行（P0-4：不再污染其他窗口/连接）。
           // 收敛（字段类型校验 + TTL 钳制）在 serverGuards.normalizeDeclaration，见 P1-17。
           const decl = normalizeDeclaration(p.capabilities);
@@ -508,6 +529,7 @@ export async function startDaemonServer(opts: DaemonServerOptions): Promise<Daem
           const ctx: AgentContext = {
             sessionId: session.id,
             workspaceRoot: opts.workspaceRoot,
+            workspaceRoots: roots,
             capabilities: conn.capabilities,
             notify: (method, params) => {
               // 挂起类事件由 daemon 统一盖章过期时间：TTL 只有一个来源（initialize 声明 / 缺省 60s），

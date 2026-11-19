@@ -21,9 +21,11 @@
  * —— 记了会让回滚报告凭空多出一个文件。
  */
 import { checkPatchConflict, writeTextFile } from './tools';
+import type { RootSpec } from './paths';
 
 export interface PatchApplyEnv {
-  workspaceRoot: string;
+  /** 单值或根列表；两种都直接透传给 tools 的护栏函数，这里不做判定 */
+  workspaceRoot: RootSpec;
   allowedDirs: string[];
   /** 目标文件当前是否为「编辑器未保存」状态（daemon 脏文档覆盖层命中） */
   isDirty(resolvedPath: string): boolean;

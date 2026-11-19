@@ -11,7 +11,8 @@
  */
 import type { AgentCapabilities } from './agent';
 import { ERROR_CODES } from '../../shared/protocol';
-import { assertPathInside } from './paths';
+import { assertPathInside, assertPathInsideAny, pathKey } from './paths';
+import type { RootSpec } from './paths';
 import { clampApprovalTtlMs } from './sessionManager';
 
 // ---------------------------------------------------------------------------
@@ -158,13 +159,17 @@ export type ResolvePathResult = { resolved: string } | { error: string };
  * 错误码就不准了。
  */
 export function resolvePathWithin(
-  workspaceRoot: string,
+  workspaceRoot: RootSpec,
   allowedDirs: string[],
   target: string,
 ): ResolvePathResult {
   let resolved: string;
   try {
-    resolved = assertPathInside(workspaceRoot, target);
+    // 第二层（allowedDirs）与根的个数无关：它是在已判定的边界内再收窄，故不跟着改。
+    resolved =
+      typeof workspaceRoot === 'string'
+        ? assertPathInside(workspaceRoot, target)
+        : assertPathInsideAny(workspaceRoot, target).resolved;
   } catch (e) {
     return { error: e instanceof Error ? e.message : String(e) };
   }
@@ -182,4 +187,40 @@ export function resolvePathWithin(
     }
   }
   return { resolved };
+}
+
+// ---------------------------------------------------------------------------
+// 根声明一致性（只告警）
+// ---------------------------------------------------------------------------
+
+/**
+ * 比对 initialize 声明的根与 daemon 启动参数；不一致返回告警文案，一致返回 null。
+ *
+ * **只告警、不拒绝**：客户端完全可能把同一条路径写成另一种形式（大小写、8.3 短名、
+ * 多带一段 `..`），硬拒会把一条本来正常的连接直接打断；而真正的裁决点始终是启动参数
+ * —— 它才是实际边界。声明与实际的差异是排查线索，不是该被拒绝的请求。
+ *
+ * 这也是此前的一处缺陷：`initialize.workspaceRoot` 只校验非空，客户端传什么都静默采用
+ * argv，运维完全看不出两边不一致。
+ */
+export function rootDeclarationWarning(
+  declared: { workspaceRoot?: string; workspaceRoots?: unknown },
+  actual: readonly string[],
+): string | null {
+  const list = Array.isArray(declared.workspaceRoots)
+    ? declared.workspaceRoots.filter((r): r is string => typeof r === 'string')
+    : declared.workspaceRoot
+      ? [declared.workspaceRoot]
+      : [];
+  if (list.length === 0) return null;
+
+  // 逐个比对而不是比集合：主根不同就是真的不同，顺序变了也意味着锚点变了
+  const sameItems =
+    list.length === actual.length && list.every((r, i) => pathKey(r) === pathKey(actual[i]));
+  if (sameItems) return null;
+
+  return (
+    'initialize 声明的根与 daemon 启动参数不一致，以启动参数为准：' +
+    `声明 [${list.join(', ')}]，实际 [${actual.join(', ')}]`
+  );
 }

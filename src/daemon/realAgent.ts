@@ -1090,19 +1090,21 @@ async function dispatchTool(
     }
     ctx.notify(EVENTS.ToolStarted, { sessionId, tool, input });
     trajectory('tool', `${tool} ${JSON.stringify(input)}`, { tool });
+    // 只读工具在**全部**根里搜：用户把几个文件夹开在同一窗口，本意就是让 Agent 都看得到
+    const roots = ctx.workspaceRoots?.length ? ctx.workspaceRoots : ctx.workspaceRoot;
     try {
       let output: string;
       if (tool === 'list_dir') {
-        const { names } = listDirectory(ctx.workspaceRoot, allowedDirs, String(input.path ?? ''));
+        const { names } = listDirectory(roots, allowedDirs, String(input.path ?? ''));
         output = names.length ? names.join('\n') : '(空目录)';
       } else if (tool === 'grep') {
-        const res = await grepFiles(ctx.workspaceRoot, allowedDirs, String(input.pattern ?? ''), {
+        const res = await grepFiles(roots, allowedDirs, String(input.pattern ?? ''), {
           dir: String(input.path ?? ''),
           include: input.include ? String(input.include) : undefined,
         });
         output = formatGrepResult(res);
       } else if (tool === 'glob') {
-        const res = await globFiles(ctx.workspaceRoot, allowedDirs, String(input.pattern ?? ''), {
+        const res = await globFiles(roots, allowedDirs, String(input.pattern ?? ''), {
           dir: String(input.path ?? ''),
         });
         output = res.files.length
@@ -1186,7 +1188,9 @@ async function dispatchTool(
     const target = String(input.path ?? '');
     let newContent: string;
     try {
-      const resolved = resolveTarget(ctx.workspaceRoot, allowedDirs, target);
+      // 写入同样覆盖全部根：否则第二个文件夹里的文件只能读不能改，工具会莫名其妙失败
+      const roots = ctx.workspaceRoots?.length ? ctx.workspaceRoots : ctx.workspaceRoot;
+      const resolved = resolveTarget(roots, allowedDirs, target);
       // P0-1：基准内容取「编辑器未保存缓冲区优先」——与模型在上下文里看到的内容同源，
       // 否则 diff 的 old 侧会是过期磁盘内容，用户看到的对比就是错的。
       const oldContent = await ctx.readFile(resolved);

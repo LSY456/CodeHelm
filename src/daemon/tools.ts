@@ -11,7 +11,14 @@
  */
 import * as fs from 'fs';
 import * as path from 'path';
-import { assertPathInside, isPathInside, PathError } from './paths';
+import {
+  assertPathInside,
+  assertPathInsideAny,
+  isPathInside,
+  PathError,
+  primaryRoot,
+} from './paths';
+import type { RootSpec } from './paths';
 import { CommandSandbox, ProcessSandbox, SandboxedCommand } from './sandbox';
 
 export { PathError };
@@ -20,11 +27,16 @@ export { PathError };
  * 将 target 解析为 canonical 绝对路径并校验其位于工作区（且若声明则位于 allowedDirs）内。
  * 返回解析后的规范绝对路径（已解析符号链接/联结）；越界抛 PathError。
  */
-export function resolveTarget(root: string, allowedDirs: string[], target: string): string {
+export function resolveTarget(root: RootSpec, allowedDirs: string[], target: string): string {
   if (!target || typeof target !== 'string') {
     throw new Error('缺少目标路径');
   }
-  const resolved = assertPathInside(root, target);
+  // 单值保持 assertPathInside 的原始语义（含错误文案），数组走多根判定。
+  // 调用方传哪一种由它自己决定，这里不猜。
+  const resolved =
+    typeof root === 'string'
+      ? assertPathInside(root, target)
+      : assertPathInsideAny(root, target).resolved;
   if (allowedDirs.length > 0) {
     const insideAny = allowedDirs.some((d) => {
       try {
@@ -45,8 +57,8 @@ export interface ListResult {
   names: string[];
 }
 
-export function listDirectory(root: string, allowedDirs: string[], dirPath?: string): ListResult {
-  const resolved = resolveTarget(root, allowedDirs, dirPath || root);
+export function listDirectory(root: RootSpec, allowedDirs: string[], dirPath?: string): ListResult {
+  const resolved = resolveTarget(root, allowedDirs, dirPath || primaryRoot(root));
   const entries = fs.readdirSync(resolved, { withFileTypes: true });
   return {
     names: entries.map((e) => (e.isDirectory() ? e.name + '/' : e.name)).sort(),
@@ -59,7 +71,7 @@ export interface ReadTextResult {
 }
 
 export function readTextFile(
-  root: string,
+  root: RootSpec,
   allowedDirs: string[],
   filePath: string,
   maxBytes = 200 * 1024,
@@ -123,7 +135,7 @@ export function sliceLines(
  * `ctx.readFile(...)` 取有效内容后再交给 `sliceLines`，否则会读到过期内容（P0-1）。
  */
 export function readFileRange(
-  root: string,
+  root: RootSpec,
   allowedDirs: string[],
   filePath: string,
   opts: { startLine?: number; endLine?: number; maxLines?: number } = {},
@@ -388,7 +400,7 @@ function readLinesSync(file: string, maxBytes: number = MAX_GREP_FILE_BYTES): st
  * `a|b|c`、`foo.*bar` 这类模型常用写法一次就能命中，不再被误判成"无匹配"。
  */
 export async function grepFiles(
-  root: string,
+  root: RootSpec,
   allowedDirs: string[],
   pattern: string,
   opts: { dir?: string; include?: string; maxResults?: number } = {},
@@ -399,7 +411,7 @@ export async function grepFiles(
     throw new Error(`grep pattern 过长（上限 ${MAX_GREP_PATTERN_LEN} 字符）`);
   }
   const needleRx = compilePattern(needle);
-  const base = resolveTarget(root, allowedDirs, opts.dir || root);
+  const base = resolveTarget(root, allowedDirs, opts.dir || primaryRoot(root));
   const includeRx = opts.include ? globToRegex(String(opts.include)) : null;
   const maxResults = opts.maxResults ?? MAX_GREP_RESULTS;
   const matches: GrepMatch[] = [];
@@ -448,14 +460,14 @@ export async function grepFiles(
 
 /** 在指定目录（默认工作区根）递归匹配 basename 通配模式的文件，返回绝对路径列表。 */
 export async function globFiles(
-  root: string,
+  root: RootSpec,
   allowedDirs: string[],
   pattern: string,
   opts: { dir?: string; maxResults?: number } = {},
 ): Promise<GlobResult> {
   const pat = String(pattern ?? '');
   if (!pat) throw new Error('glob 需要非空 pattern');
-  const base = resolveTarget(root, allowedDirs, opts.dir || root);
+  const base = resolveTarget(root, allowedDirs, opts.dir || primaryRoot(root));
   const rx = globToRegex(pat);
   const maxResults = opts.maxResults ?? MAX_GLOB_RESULTS;
   const files: string[] = [];
@@ -476,7 +488,7 @@ export async function globFiles(
 }
 
 export function writeTextFile(
-  root: string,
+  root: RootSpec,
   allowedDirs: string[],
   filePath: string,
   content: string,
@@ -492,7 +504,7 @@ export function writeTextFile(
  * 目标不存在视为成功（ENOENT 吞掉）：回滚可能被点第二次，而"它已经不在那儿了"
  * 与"我们要的结果"一致，不该报成失败让用户以为没回滚干净。
  */
-export function deleteFile(root: string, allowedDirs: string[], filePath: string): void {
+export function deleteFile(root: RootSpec, allowedDirs: string[], filePath: string): void {
   const resolved = resolveTarget(root, allowedDirs, filePath);
   try {
     fs.unlinkSync(resolved);
@@ -503,7 +515,7 @@ export function deleteFile(root: string, allowedDirs: string[], filePath: string
 
 /** 读取文件旧内容（用于补丁 diff；文件不存在时返回 undefined），仍受 canonical 路径护栏约束。 */
 export function tryReadFile(
-  root: string,
+  root: RootSpec,
   allowedDirs: string[],
   filePath: string,
 ): string | undefined {
@@ -529,7 +541,7 @@ export function tryReadFile(
  * @returns `{ ok: true }` 或 `{ ok: false, conflict: true, currentContent }`
  */
 export function checkPatchConflict(
-  root: string,
+  root: RootSpec,
   allowedDirs: string[],
   filePath: string,
   expectedOldContent: string | undefined,

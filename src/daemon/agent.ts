@@ -24,7 +24,8 @@ import {
   SessionSendParams,
   TrajectoryMeta,
 } from '../../shared/protocol';
-import { assertPathInside } from './paths';
+import { assertPathInside, assertPathInsideAny } from './paths';
+import type { RootSpec } from './paths';
 import { applyPatchDecision, describePatchOutcome, PatchApplyEnv } from './patchApply';
 import { classifyCommandRisk, riskReason } from './tools';
 
@@ -35,7 +36,20 @@ export interface AgentCapabilities {
 
 export interface AgentContext {
   sessionId: string;
+  /**
+   * 主根：`.dsh/` 锚点、相对路径锚点、命令初始 cwd 都以它为准。
+   *
+   * 保留为必填的单值，是为了让所有 `path.join(ctx.workspaceRoot, …)` 兜底与文案
+   * 不必改成「取数组第一个」——那些地方本来也只需要一个确定的目录。
+   */
   workspaceRoot: string;
+  /**
+   * 全部工作区根（可选）。缺省或空数组时按单根处理。
+   *
+   * 只有「边界判定」用它：`safeResolve` 与补丁落地。读写范围是否放开由这里决定，
+   * 而 `workspaceRoot` 永远只负责"锚点在哪"。
+   */
+  workspaceRoots?: readonly string[];
   capabilities?: AgentCapabilities;
   notify(method: string, params: unknown): void;
   /** 等待用户响应：携带完整快照（用于挂起快照与续跑重放） */
@@ -113,7 +127,8 @@ export interface AgentContext {
  */
 export function makePatchEnv(ctx: AgentContext): PatchApplyEnv {
   return {
-    workspaceRoot: ctx.workspaceRoot,
+    // 多根时全部根都可写入；未声明（旧调用方）则退回单根
+    workspaceRoot: ctx.workspaceRoots?.length ? ctx.workspaceRoots : ctx.workspaceRoot,
     allowedDirs: ctx.capabilities?.allowedDirs ?? [],
     isDirty: (target) => ctx.isDirty?.(target) ?? false,
     isAppliedInEditor: (patchId) => ctx.isPatchAppliedInEditor?.(patchId) ?? false,
@@ -449,8 +464,13 @@ function chunk(text: string, size: number): string[] {
 
 /** canonical 解析目标路径；越界时发 Error 事件并返回 null。 */
 function safeResolve(ctx: AgentContext, raw: string): string | null {
+  // 多根时边界是「任一文件夹」：否则第二个文件夹里的文件一律被判越界，
+  // 而用户明明把那个文件夹也开在了同一个窗口里。
+  const roots: RootSpec = ctx.workspaceRoots?.length ? ctx.workspaceRoots : ctx.workspaceRoot;
   try {
-    return assertPathInside(ctx.workspaceRoot, raw);
+    return typeof roots === 'string'
+      ? assertPathInside(roots, raw)
+      : assertPathInsideAny(roots, raw).resolved;
   } catch (e) {
     ctx.notify(EVENTS.Error, {
       sessionId: ctx.sessionId,

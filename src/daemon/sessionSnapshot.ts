@@ -32,7 +32,8 @@
 import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
-import { assertPathInside, pathKey } from './paths';
+import { assertPathInside, assertPathInsideAny, pathKey } from './paths';
+import type { RootSpec } from './paths';
 import { deleteFile, writeTextFile } from './tools';
 
 /** 单文件快照留存上限：超过就不留内容（只记"改过"），回滚时如实报为不可还原。 */
@@ -105,6 +106,13 @@ export interface SessionSnapshotOptions {
   root: string;
   /** 工作区根：还原前对每条路径重做 canonical 越界校验 */
   workspaceRoot: string;
+  /**
+   * 全部工作区根（可选）。声明后还原范围放宽到「任一根」。
+   *
+   * 不加这一项的直接后果：多根会话里第二个文件夹的文件全部被判越界跳过，
+   * 回滚报告显示"这些文件 failed"—— 比不提供回滚更误导，用户会以为文件已经坏了。
+   */
+  workspaceRoots?: readonly string[];
   /** 还原时写入用的 allowedDirs（与连接级能力一致） */
   allowedDirs?: string[];
   maxBytesPerFile?: number;
@@ -263,12 +271,19 @@ export class SessionSnapshotStore {
       unrecorded: index.dropped,
     };
     const dir = this.dirOf(sessionId);
+    // 边界放宽到全部根（未声明则单根）：复核、删除、写回共用同一份，避免三处各算一次
+    const roots: RootSpec = this.opts.workspaceRoots?.length
+      ? this.opts.workspaceRoots
+      : this.opts.workspaceRoot;
 
     for (const entry of index.entries) {
       // ④ 每条路径重新过护栏：index.json 被篡改时也不能写到工作区外
       let resolved: string;
       try {
-        resolved = assertPathInside(this.opts.workspaceRoot, entry.path);
+        resolved =
+          typeof roots === 'string'
+            ? assertPathInside(roots, entry.path)
+            : assertPathInsideAny(roots, entry.path).resolved;
       } catch (e) {
         report.failed.push({ path: entry.path, error: `路径校验未通过，已跳过：${errText(e)}` });
         continue;
@@ -291,7 +306,7 @@ export class SessionSnapshotStore {
 
       try {
         if (!entry.existed) {
-          deleteFile(this.opts.workspaceRoot, this.opts.allowedDirs ?? [], resolved);
+          deleteFile(roots, this.opts.allowedDirs ?? [], resolved);
           report.deleted.push(entry.path);
           continue;
         }
@@ -308,7 +323,7 @@ export class SessionSnapshotStore {
           continue;
         }
         const content = fs.readFileSync(path.join(dir, entry.blob), 'utf8');
-        writeTextFile(this.opts.workspaceRoot, this.opts.allowedDirs ?? [], resolved, content);
+        writeTextFile(roots, this.opts.allowedDirs ?? [], resolved, content);
         report.restored.push(entry.path);
       } catch (e) {
         report.failed.push({ path: entry.path, error: errText(e) });

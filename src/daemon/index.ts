@@ -3,9 +3,12 @@
  *
  * 用法：
  *   node out/daemon/index.js \
- *     [--port <n>] [--port-file <path>] [--workspace <path>] \
+ *     [--port <n>] [--port-file <path>] [--workspace <path>]... \
  *     [--preset <name>] [--api-key <key>] \
  *     [--agent mock|real|auto] [--fake-model]
+ *
+ * `--workspace` 可重复：第一个是主根（`.dsh/`、日志、端口文件、命令初始 cwd 都在它下面），
+ * 其余只放宽读写可达范围。不传则退回进程 cwd。
  *
  * Token 优先取环境变量 DSH_DAEMON_TOKEN，其次 --token 参数。
  * 端口就绪后向 stdout 输出一行 `DSH_DAEMON_PORT=<port>`，便于父进程捕获。
@@ -19,7 +22,13 @@ import { dshDirPath, ensureDshDir } from '../../shared/dshDir';
 interface CliArgs {
   port: number;
   portFile?: string;
-  workspace: string;
+  /**
+   * 全部 `--workspace`（可重复出现），`[0]` 为主根。
+   *
+   * 主根决定 `.dsh/`、日志、端口文件、命令初始 cwd 的落点；其余根只放宽读写可达范围。
+   * 一个进程对应一个窗口，所以根列表在启动时定下来，运行中不再变。
+   */
+  workspaces: string[];
   preset: string;
   apiKey?: string;
   token: string;
@@ -33,7 +42,7 @@ interface CliArgs {
 function parseArgs(argv: string[]): CliArgs {
   const args: CliArgs = {
     port: 0,
-    workspace: process.cwd(),
+    workspaces: [],
     preset: 'default',
     token: process.env.DSH_DAEMON_TOKEN ?? '',
     agent: 'auto',
@@ -52,7 +61,8 @@ function parseArgs(argv: string[]): CliArgs {
         args.portFile = next();
         break;
       case '--workspace':
-        args.workspace = next();
+        // 可重复出现：第一个是主根，其余只放宽读写范围
+        args.workspaces.push(next());
         break;
       case '--preset':
         args.preset = next();
@@ -82,14 +92,18 @@ function parseArgs(argv: string[]): CliArgs {
 
 async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2));
+  // 没给 --workspace 时退回进程 cwd（与改动前一致，单独跑 daemon 调试时用得上）
+  if (args.workspaces.length === 0) args.workspaces.push(process.cwd());
+  const primary = args.workspaces[0];
 
   // P0-3：`.dsh/` 单点创建 —— 先建目录并写下自守的 .gitignore，之后 logFile / trajectory /
   // trustStore 才往里写，不会留下"目录已存在但没有忽略规则"的窗口。
-  ensureDshDir(dshDirPath(args.workspace));
+  // 多根时只建主根这一份：会话记录、信任、记忆、快照都只有一个来源。
+  ensureDshDir(dshDirPath(primary));
 
   // C2 日志落盘：tee stdout/stderr 到日志文件（缺省 <workspace>/.dsh/logs/daemon.log），
   // 覆盖 daemon 全生命周期输出（启动、握手、异常、信任规则等），进程退出后仍可排查。
-  const logFile = args.logFile || path.join(args.workspace, '.dsh', 'logs', 'daemon.log');
+  const logFile = args.logFile || path.join(primary, '.dsh', 'logs', 'daemon.log');
   const restoreLog = attachStreamLog(logFile);
 
   if (!args.token) {
@@ -100,7 +114,9 @@ async function main(): Promise<void> {
 
   const handle = await startDaemonServer({
     token: args.token,
-    workspaceRoot: args.workspace,
+    workspaceRoot: primary,
+    // 多根：全部文件夹都可读写；主根仍是 `.dsh/` 与相对路径的锚点
+    workspaceRoots: args.workspaces,
     preset: args.preset,
     apiKey: args.apiKey,
     agent: args.agent,
@@ -109,14 +125,21 @@ async function main(): Promise<void> {
     port: args.port,
     onPort: (port) => {
       console.log(`DSH_DAEMON_PORT=${port}`);
+      const extra = args.workspaces.length > 1 ? `, +${args.workspaces.length - 1} more` : '';
       console.log(
-        `[dsh-daemon] listening on ws://127.0.0.1:${port} (workspace: ${args.workspace}, preset: ${args.preset})`,
+        `[dsh-daemon] listening on ws://127.0.0.1:${port} (workspace: ${primary}${extra}, preset: ${args.preset})`,
       );
       if (args.portFile) {
         fs.mkdirSync(path.dirname(args.portFile), { recursive: true });
+        // `workspace` 保留为主根：旧读者只认这个字段，删掉就是破坏性变更。
+        // `workspaces` 是新增的全量列表，旧读者会忽略未知字段。
         fs.writeFileSync(
           args.portFile,
-          JSON.stringify({ port, pid: process.pid, workspace: args.workspace }, null, 2),
+          JSON.stringify(
+            { port, pid: process.pid, workspace: primary, workspaces: args.workspaces },
+            null,
+            2,
+          ),
         );
       }
     },

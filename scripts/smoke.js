@@ -1127,6 +1127,86 @@ async function main() {
   await rconn.rpc.request('shutdown', {});
   rconn.ws.close();
 
+  // ---- 10.9 多根工作区（S2）：读写放宽到全部根，但 .dsh/ 只留在主根
+  console.log('[smoke] 多根工作区…');
+  const rootB = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-smoke-b-'));
+  const outsideDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-smoke-out-'));
+  const fileB = path.join(rootB, 'hello.txt');
+  fs.writeFileSync(fileB, 'B-ORIGINAL', 'utf8');
+  fs.writeFileSync(path.join(outsideDir, 'secret.txt'), 'NO', 'utf8');
+
+  const multi = spawnDaemon(['--port', '0', '--workspace', tmpDir, '--workspace', rootB]);
+  const multiPort = await multi.port;
+  const mconn = await openSession(multiPort, {
+    workspaceRoot: tmpDir,
+    workspaceRoots: [tmpDir, rootB],
+    preset: 'default',
+    client: { name: 'smoke-multi', version: '0.0.0' },
+  });
+  const mSession = mconn.init.sessionId;
+
+  // ① 第二个根可读 —— 这是多根存在的全部意义
+  const readB = await mconn.rpc.request('file.read', { path: fileB });
+  assert(readB.content === 'B-ORIGINAL', 'file.read 在第二个文件夹内成功');
+
+  // ② 第三方目录仍被拒绝，且文案把两个根都列出来（只报主根会让人以为 B 根没被考虑）
+  let outsideCode = 0;
+  let outsideMsg = '';
+  try {
+    await mconn.rpc.request('file.read', { path: path.join(outsideDir, 'secret.txt') });
+  } catch (err) {
+    outsideCode = err.code;
+    outsideMsg = err.message;
+  }
+  assert(outsideCode === -32012, '第三方目录仍被拒绝（-32012）', String(outsideCode));
+  assert(
+    outsideMsg.includes(tmpDir) && outsideMsg.includes(rootB),
+    '越界文案列出全部根',
+    outsideMsg,
+  );
+
+  // ③ 第二个根可写 —— patch 落地走 makePatchEnv，与 file.read 不是同一条通路
+  mconn.rpc.resetEvents();
+  await mconn.rpc.request('session.send', {
+    sessionId: mSession,
+    prompt: '请修改这个文件（write edit）',
+    attachments: [
+      {
+        kind: 'file',
+        uri: 'file://' + fileB.replace(/\\/g, '/'),
+        path: fileB,
+        language: 'plaintext',
+        name: 'hello.txt',
+        content: 'B-ORIGINAL',
+      },
+    ],
+  });
+  const mPending = await mconn.rpc.waitFor((m) => m.method === 'file.patch.pending', '多根待审');
+  assert(mPending.params.path === fileB, '多根补丁目标指向第二个文件夹');
+  await mconn.rpc.request('file.patch.respond', {
+    sessionId: mSession,
+    patchId: mPending.params.patchId,
+    accept: true,
+  });
+  await mconn.rpc.waitFor(
+    (m) => m.method === 'file.patch.result' && m.params.accepted && m.params.applied,
+    '多根补丁已应用',
+  );
+  assert(fs.readFileSync(fileB, 'utf8') !== 'B-ORIGINAL', '第二个文件夹内的写入已落盘');
+
+  // ④ .dsh/ 只在主根：会话记录、信任、快照都只有一个来源
+  assert(fs.existsSync(path.join(tmpDir, '.dsh')), '.dsh/ 在主根存在');
+  assert(!fs.existsSync(path.join(rootB, '.dsh')), '第二个文件夹里没有 .dsh/');
+
+  await mconn.rpc.request('shutdown', {});
+  mconn.ws.close();
+  try {
+    fs.rmSync(rootB, { recursive: true, force: true });
+    fs.rmSync(outsideDir, { recursive: true, force: true });
+  } catch {
+    /* 清理失败不影响结论 */
+  }
+
   // ---- 11. ping / shutdown（主 daemon）
   const pong = await conn2.rpc.request('ping', {});
   assert(pong && typeof pong.pong === 'number', 'ping/pong 正常');
