@@ -1448,7 +1448,9 @@ async function dispatchTool(
       trustKind: buildRuleForCommand(command, Date.now()).kind,
       // expiresAt 由 daemon 按 approvalTtlMs 统一盖戳（见 server.ts notify）
     };
-    // B1 信任记忆：命中白名单 -> 免审批直接执行（不发起 approval.request）
+    // B1 信任记忆：命中白名单 -> 免审批直接执行（不发起 approval.request）。
+    // 复合命令（&&、;、|、$(...)、重定向…）不会命中前缀规则 —— 那道判定在
+    // trust.ts#ruleMatches 里做（唯一闸口），这里不重复判定，避免两处口径漂移。
     if (ctx.isTrusted?.(command)) {
       const run = await executeCommand(command, ctx.workspaceRoot, {
         timeoutMs: 30_000,
