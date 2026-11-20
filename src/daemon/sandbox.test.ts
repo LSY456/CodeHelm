@@ -33,6 +33,50 @@ describe('sanitizeEnv', () => {
   });
 });
 
+/**
+ * 大小写：Windows 的环境变量名不区分大小写，系统里真实写法并不统一
+ * （注册表默认 `Path`，本机 `process.env` 里则是 `SYSTEMROOT`），
+ * 而白名单写的是规范名。按原样比对会把写错大小写的那条静默丢掉 ——
+ * 最要命的是 PATH：沙箱子进程找不到 git / node / npm。
+ *
+ * 这里注入 platform，是为了让 Windows 分支在 ubuntu 的 CI 上也能被覆盖。
+ */
+describe('sanitizeEnv 大小写处理', () => {
+  it('Windows：键名大小写与白名单不一致时仍然保留', () => {
+    const env = sanitizeEnv(
+      {
+        Path: 'C:\\Windows\\system32',
+        SYSTEMROOT: 'C:\\Windows',
+        ComSpec: 'C:\\Windows\\system32\\cmd.exe',
+      },
+      'win32',
+    );
+
+    expect(env.Path).toBe('C:\\Windows\\system32');
+    expect(env.SYSTEMROOT).toBe('C:\\Windows');
+    expect(env.ComSpec).toBe('C:\\Windows\\system32\\cmd.exe');
+  });
+
+  it('Windows：键名保持调用方给的原样，过滤不等于重命名', () => {
+    const env = sanitizeEnv({ Path: 'C:\\bin' }, 'win32');
+    expect(Object.keys(env)).toEqual(['Path']);
+  });
+
+  it('Windows：忽略大小写不等于放宽白名单，敏感项照样剥离', () => {
+    const env = sanitizeEnv(
+      { DSH_DAEMON_TOKEN: 't', deepseek_api_key: 'k', my_app_secret: 'x', Path: 'C:\\bin' },
+      'win32',
+    );
+    expect(Object.keys(env)).toEqual(['Path']);
+  });
+
+  it('POSIX：仍严格区分大小写（`Path` 是另一个变量，不能改名混进来）', () => {
+    const env = sanitizeEnv({ Path: '/evil', PATH: '/usr/bin:/bin' }, 'linux');
+    expect(env.PATH).toBe('/usr/bin:/bin');
+    expect(env.Path).toBeUndefined();
+  });
+});
+
 describe('confineCwd', () => {
   it('空值与越界路径回退工作区根，工作区内路径保留', () => {
     const ws = tempWorkspace();
