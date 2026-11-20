@@ -9,6 +9,9 @@
  *  - 已存在目标：realpath 完整解析（含父级 symlink/junction、Windows 8.3 短名）
  *  - 尚不存在的写入目标：从最近存在的祖先 realpath 后拼接剩余段
  * 并显式拒绝 NUL 字符与 Windows 备用数据流（ADS，`file.txt:stream`）。
+ * ADS 判定按「冒号只允许出现在盘符之后」来做，因此 UNC 路径（`\\server\share\...`）
+ * 与长路径写法（`\\?\...`）同样受约束 —— 旧写法以「路径必以盘符开头」为前提，
+ * 在这两种形态下会整条跳过检查。
  */
 import * as fs from 'fs';
 import * as path from 'path';
@@ -55,19 +58,52 @@ export function canonicalize(p: string): string {
   }
 }
 
+/**
+ * 判断 Windows 路径里是否出现了「不该有的冒号」—— 即备用数据流（ADS，`file.txt:stream`）。
+ *
+ * 旧写法是「第一个冒号位于 index 1，且它不是最后一个冒号」，隐含前提是
+ * 「所有 Windows 绝对路径都以盘符开头」。这个前提不成立：
+ * UNC 路径（`\\localhost\c$\repo\a.txt:hidden`）和设备/长路径写法（`\\?\`、`\\.\`）
+ * 都不带盘符，第一个冒号落在 index 1 之外，于是整条检查被静默跳过 ——
+ * `fs.existsSync` / `readFile` 会照常跟随那个数据流。
+ *
+ * 判定规则只有一句：Windows 上冒号唯一合法的位置就是盘符之后那一个（`C:\`）。
+ * 剥掉命名空间前缀后，合法写法至多一个冒号，且必须紧跟单个字母与分隔符。
+ *
+ * 本函数刻意不看 `process.platform`：纯字符串判定，单测在 Linux 上也能覆盖
+ * Windows 分支，不必把这条安全规则交给「CI 里恰好有个 Windows job」来保证。
+ * 它也不做任何文件系统访问 —— ADS 判定必须发生在 `existsSync` 之前。
+ */
+export function hasWindowsAds(abs: string): boolean {
+  let body = abs;
+  // `\\?\` 与 `\\.\` 是命名空间前缀，`\\?\C:\a.txt` 里的冒号仍然属于盘符。
+  // 剥掉前缀再判，免得把合法的长路径写法一并拒掉（那是既有能力，不该被这次修复打掉）。
+  if (body.startsWith('\\\\?\\') || body.startsWith('\\\\.\\')) {
+    body = body.slice(4);
+  }
+
+  let colonCount = 0;
+  for (const ch of body) {
+    if (ch === ':') colonCount += 1;
+  }
+  if (colonCount === 0) return false;
+
+  // 盘符形态只认 `C:\` / `C:/`。`C:foo` 是「盘符相对路径」，本就不该当绝对路径用，一并拒掉；
+  // UNC 路径（`\\server\share`）不带盘符，走到这里就说明它含冒号 —— 那只能是 ADS。
+  const hasDriveLetter = /^[a-zA-Z]:[\\/]/.test(body);
+  if (!hasDriveLetter) return true;
+  return colonCount > 1;
+}
+
 /** 拒绝非法/可疑路径形态（NUL、Windows ADS）。 */
 function rejectSuspicious(abs: string): void {
   if (abs.includes('\0')) {
     throw new PathError('路径包含非法字符（NUL）');
   }
-  if (process.platform === 'win32') {
-    // Windows 正常盘符形如 "C:\..."（冒号位于 index 1，且全局仅此一个冒号）。
-    // 出现第二个冒号即视为备用数据流 "file:stream"。
-    const firstColon = abs.indexOf(':');
-    const lastColon = abs.lastIndexOf(':');
-    if (firstColon === 1 && lastColon > 1) {
-      throw new PathError('路径包含 Windows 备用数据流（ADS），已拒绝');
-    }
+  // 只在 Windows 上判冒号：POSIX 的文件名合法地含冒号（`notes:draft.md`），
+  // 在那里拦下来属于误伤，而 ADS 本身是 NTFS 的概念。
+  if (process.platform === 'win32' && hasWindowsAds(abs)) {
+    throw new PathError('路径包含非法冒号或 Windows 备用数据流（ADS），已拒绝');
   }
 }
 

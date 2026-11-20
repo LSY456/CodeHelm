@@ -2,7 +2,14 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { assertPathInside, assertPathInsideAny, isPathInside, pathKey } from './paths';
+import {
+  assertPathInside,
+  assertPathInsideAny,
+  canonicalizeTarget,
+  hasWindowsAds,
+  isPathInside,
+  pathKey,
+} from './paths';
 
 describe('pathKey（P0-1 覆盖层键归一）', () => {
   const p = path.resolve('/workspace/project/src/a.ts');
@@ -145,6 +152,74 @@ describe('assertPathInside canonical 护栏（防符号链接/联结逃逸）', 
       return;
     }
     expect(() => assertPathInside(root, path.join('link-out', 'secret.txt'))).toThrow();
+  });
+});
+
+/**
+ * Windows 备用数据流（ADS）检测。
+ *
+ * 这组用例刻意**不判平台**：`hasWindowsAds()` 是纯字符串判定，Linux 上跑同一批样本
+ * 才算真的验过这条规则 —— 否则它只在「CI 里那个 Windows job」里成立。
+ * 核心样本是 **UNC 路径下的 ADS**：旧逻辑要求「第一个冒号在 index 1」，
+ * 而 UNC 路径永远不满足这个前提，整条检查因此被静默跳过。
+ */
+describe('hasWindowsAds（Windows 备用数据流检测）', () => {
+  it('普通盘符路径：不算 ADS', () => {
+    expect(hasWindowsAds('C:\\repo\\a.txt')).toBe(false);
+    expect(hasWindowsAds('d:/repo/a.txt')).toBe(false);
+  });
+
+  it('盘符路径带 ADS：拒绝', () => {
+    expect(hasWindowsAds('C:\\repo\\a.txt:hidden')).toBe(true);
+    expect(hasWindowsAds('C:\\repo\\a.txt:$DATA')).toBe(true);
+  });
+
+  it('UNC 路径本身不含冒号：放行', () => {
+    expect(hasWindowsAds('\\\\localhost\\c$\\repo\\a.txt')).toBe(false);
+    expect(hasWindowsAds('\\\\server\\share\\a.txt')).toBe(false);
+  });
+
+  it('UNC 路径带 ADS：拒绝（旧写法在这里完全失效）', () => {
+    expect(hasWindowsAds('\\\\localhost\\c$\\repo\\a.txt:hidden')).toBe(true);
+    expect(hasWindowsAds('\\\\server\\share\\a.txt:$DATA')).toBe(true);
+  });
+
+  it('长路径命名空间 `\\\\?\\` 不被误伤，但它内部的 ADS 仍被拒绝', () => {
+    expect(hasWindowsAds('\\\\?\\C:\\repo\\a.txt')).toBe(false);
+    expect(hasWindowsAds('\\\\?\\C:\\repo\\a.txt:hidden')).toBe(true);
+    // `\\?\UNC\server\share` 剥掉前缀后没有盘符，也不含冒号
+    expect(hasWindowsAds('\\\\?\\UNC\\server\\share\\a.txt')).toBe(false);
+  });
+
+  it('设备命名空间 `\\\\.\\` 同理', () => {
+    expect(hasWindowsAds('\\\\.\\C:\\repo\\a.txt')).toBe(false);
+    expect(hasWindowsAds('\\\\.\\C:\\repo\\a.txt:hidden')).toBe(true);
+  });
+
+  it('盘符相对路径 `C:foo` 不是合法绝对路径：拒绝', () => {
+    expect(hasWindowsAds('C:a.txt')).toBe(true);
+  });
+
+  it('不含冒号的路径一律放行（POSIX 路径不会被误伤）', () => {
+    expect(hasWindowsAds('/repo/a.txt')).toBe(false);
+    expect(hasWindowsAds('repo\\a.txt')).toBe(false);
+    expect(hasWindowsAds('.')).toBe(false);
+  });
+
+  it('UNC + ADS 在护栏入口就抛 -32012，不会走到文件系统', (ctx) => {
+    // 判定发生在 existsSync 之前，所以这条路径既不依赖文件存在，也不会去连那台 SMB 主机 ——
+    // 这正是「拦得住」的关键：若先探存在性，攻击者用一条不存在的 UNC 就能区分拦截与放行。
+    if (process.platform !== 'win32') {
+      ctx.skip();
+      return;
+    }
+    try {
+      canonicalizeTarget('\\\\localhost\\c$\\repo\\a.txt:hidden');
+      expect.unreachable('应当抛出异常');
+    } catch (err) {
+      expect((err as { code?: number }).code).toBe(-32012);
+      expect((err as Error).message).toContain('备用数据流');
+    }
   });
 });
 
