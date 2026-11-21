@@ -9,6 +9,7 @@
  * 不碰 socket。因此可以在单测里离线穷举边界（空 token、大小写、前缀伪造、带 Origin……），
  * 不必起真服务器。抽出的函数必须是纯的，含副作用的一律留在 `server.ts`。
  */
+import * as crypto from 'crypto';
 import type { AgentCapabilities } from './agent';
 import { ERROR_CODES } from '../../shared/protocol';
 import { assertPathInside, assertPathInsideAny, pathKey } from './paths';
@@ -33,13 +34,23 @@ export interface HandshakeInfo {
  * - **Origin 非空即拒绝**：浏览器发起的 WebSocket 一律带 Origin，而扩展宿主用的 Node
  *   `ws` 客户端不带。本机任意页面都能访问 127.0.0.1，若不拒 Origin，一个被注入的网页
  *   就能连上 daemon 发请求（CSWSH，跨站 WebSocket 劫持）。这是本函数存在的主要理由。
- * - **token 用 `===` 精确比对**：不 trim、不忽略大小写、不接受 `Bearer` 之外的 scheme。
- *   任何"宽容一点"的解析都在把鉴权面放大成可探测面 —— 判定要么过、要么不过，没有第三种。
+ * - **token 仍是精确比对，只是改成了恒定时间方式**：不 trim、不忽略大小写、不接受 `Bearer`
+ *   之外的 scheme。任何"宽容一点"的解析都在把鉴权面放大成可探测面 —— 判定要么过、要么不过，
+ *   没有第三种。至于为什么不能直接写 `auth !== expected`，见函数体内注释。
  * - 顺序无关紧要（两个条件都必须为真），但先判 token 再判 Origin 与旧实现一致。
  */
 export function verifyHandshake(info: HandshakeInfo, token: string): boolean {
   const auth = info.authorization ?? '';
-  if (auth !== `Bearer ${token}`) return false;
+
+  // 不用 `auth !== \`Bearer ${token}\``：字符串比较在第一个不同字符处就返回，
+  // 而本机回环延迟极低，攻击者能靠测量响应耗时把 token 逐字节试出来（时序侧信道）。
+  // 两端各自做一次 SHA-256 再比：摘要定长 32 字节，比较耗时与内容长度、公共前缀长度都无关；
+  // 顺带绕开 timingSafeEqual 要求等长输入的限制，不必写"长度不同就提前返回"那一步
+  // （那一步本身又会泄露 token 长度）。
+  const expectedDigest = crypto.createHash('sha256').update(`Bearer ${token}`, 'utf8').digest();
+  const actualDigest = crypto.createHash('sha256').update(auth, 'utf8').digest();
+  if (!crypto.timingSafeEqual(expectedDigest, actualDigest)) return false;
+
   const origin = info.origin ?? '';
   return origin === '';
 }
