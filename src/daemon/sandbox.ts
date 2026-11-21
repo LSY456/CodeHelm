@@ -52,12 +52,43 @@ const ENV_ALLOWLIST = new Set<string>([
   'TZ',
 ]);
 
-export function sanitizeEnv(source: NodeJS.ProcessEnv = process.env): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const [k, v] of Object.entries(source)) {
-    if (v !== undefined && ENV_ALLOWLIST.has(k)) out[k] = v;
+/**
+ * 上面那份白名单的**大写查找表**，只给 Windows 用。
+ *
+ * Windows 的环境变量名不区分大小写，且系统里的真实写法并不统一：本机实测 `process.env` 里
+ * 是 `SYSTEMROOT`（全大写，而上面写的是 `SystemRoot`），注册表里的默认写法又是 `Path`。
+ * 按原样比对等于要求「大小写恰好写对」，写错的那条就被静默丢掉 —— 最要命的是 `PATH`：
+ * 沙箱子进程的 `%PATH%` 就是环境块里那一条，丢了它，git / node / npm / python 在子进程里
+ * 全都变成「不是内部或外部命令」（实测把 PATH 指向不存在的目录，连 System32 里的 `where` 都报这句）。
+ * POSIX 上名字区分大小写（`Path` 与 `PATH` 是两个变量），仍走上面那份精确比对。
+ */
+const ENV_ALLOWLIST_UPPER = new Set([...ENV_ALLOWLIST].map((name) => name.toUpperCase()));
+
+/**
+ * 过滤子进程可见的环境变量：只留白名单里的，其余（token、密钥、代理凭据等）一律剥离。
+ *
+ * `platform` 参数只为单测注入：Windows 的忽略大小写分支需要能在 ubuntu 的 CI 上被覆盖，
+ * 否则这条规则只由「恰好有个 windows job」来保证。正常调用不用传第二个参数。
+ */
+export function sanitizeEnv(
+  source: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+): Record<string, string> {
+  const ignoreCase = platform === 'win32';
+
+  const kept: Record<string, string> = {};
+  for (const [name, value] of Object.entries(source)) {
+    if (value === undefined) continue;
+
+    // 选表 + 选键名：Windows 两边都归一成大写再比，POSIX 两边都保持原样。
+    const allowlist = ignoreCase ? ENV_ALLOWLIST_UPPER : ENV_ALLOWLIST;
+    const lookupName = ignoreCase ? name.toUpperCase() : name;
+    if (!allowlist.has(lookupName)) continue;
+
+    // 键名保持调用方给的原样：过滤只该决定「留不留」，不该顺手把名字也改了。
+    kept[name] = value;
   }
-  return out;
+  return kept;
 }
 
 /**
