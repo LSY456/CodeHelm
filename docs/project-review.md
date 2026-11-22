@@ -221,7 +221,7 @@ npm test           → 18 个测试文件 / 244 个用例 全部通过，耗时 
 | P1-2 | ✅ 已实现 | `src/daemon/tools.ts#walkFiles` 是 `async function*`（B-2），每读一个目录就让出事件循环；预算仍在（`DEFAULT_WALK_LIMITS`：深度 24 / 条目 3 万 / 墙钟 3 秒）。`grepFiles` 分批并发读（8 个在飞）但按遍历序追加结果。实测事件循环最大停顿 2997ms → 15ms，500 文件总耗时 313ms → 70ms。`state.visited` 按 realpath 去重 → symlink 环不会无限递归 |
 | P1-3 | ✅ 已实现 | `src/daemon/model.ts#resolveProviderBaseURL` 是唯一裁决点；判据是"等不等于出厂缺省值"而非域名匹配（否则会误伤 `https://api.deepseek.com/anthropic` 这类兼容入口）；`model.test.ts` 覆盖 |
 | P1-4 | ✅ 已实现 | `src/daemonManager.ts` 三个占位符全用 `replaceAll`，替换值走函数形式（字符串替换值会把 `$&`/`$1` 当模式解释），路径经 `quote()` 包裹 |
-| P1-5 | ✅ 已实现 | `src/daemonManager.ts#readProcessCommandLine` + `isDshDaemonCommandLine`：kill 前必须命令行命中本扩展的 daemon 脚本，pid 被复用/篡改时不误杀 |
+| P1-5 | ✅ 已实现 | `src/daemonManager.ts#readProcessCommandLine` + `isDshDaemonCommandLine`：kill 前先比 daemon 自报的 pid；旧版不报则退回命令行探针。探针要过两关 —— ① 入口脚本必须落在**本扩展安装根**下（含升级前的旧版本目录，但不再承认安装根之外的同名 `daemon/index.js`）；② `--workspace` 必须等于当前工作区。任一关不成立即不杀（失败关闭），pid 被复用/篡改时不误杀 |
 | P1-6 | ✅ 已实现 | `src/daemon/server.ts`：非升级请求返回 **404**，刻意不用 426 —— 426 会带 `Upgrade: websocket`，等于仍然确认"这是 WS 端点" |
 | P1-7 | ✅ 已实现（最小修法） | `sessionManager.ts#registerPending` 登记新条目时 `sweepExpiredPending` 清掉已 `expired` 项；到点未响应的条目**保留一小会儿**，以便 `respond` 仍能回 `expired` 而不是 `not_found`；刻意不加第二个 setTimeout（悬着的定时器会拖住 vitest 退出），内存上界由 P1-1 兜底 |
 | P1-8 | ✅ 已实现 | `Session.nextStep()`，`server.ts` 注入 `ctx.nextStep`；模块级计数器只做裸 context 的兜底；`sessionManager.test.ts` 断言会话内单调 |
