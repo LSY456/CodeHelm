@@ -201,7 +201,8 @@ async function main() {
 
   // ---- 1. 拉起 daemon
   console.log('[smoke] 拉起 daemon…');
-  const port = await spawnDaemon(['--port', '0', '--workspace', tmpDir]).port;
+  const daemon = spawnDaemon(['--port', '0', '--workspace', tmpDir]);
+  const port = await daemon.port;
   console.log('[smoke] daemon 端口:', port);
   const url = 'ws://127.0.0.1:' + port;
 
@@ -312,6 +313,13 @@ async function main() {
   assert(
     connDisabled.init.daemonVersion === pkgVersion,
     `daemon 上报版本与 package.json 一致（期望 ${pkgVersion}，实际 ${connDisabled.init.daemonVersion}）`,
+  );
+  // 自报 pid（回归守卫）：扩展回收陈旧 daemon 时靠它确认"要结束的就是刚连上的这个进程"。
+  // 有它之后扩展侧完全不必 spawn PowerShell 读命令行（Windows 冷启动 0.5~1.5s，且企业环境
+  // 里 AppLocker / 执行策略可能直接拦掉这条查询）——所以这里断的是"端到端真的报上来了"。
+  assert(
+    connDisabled.init.pid === daemon.child.pid,
+    `initialize 自报的 pid 与真进程一致（期望 ${daemon.child.pid}，实际 ${connDisabled.init.pid}）`,
   );
   connDisabled.rpc.resetEvents();
   await connDisabled.rpc.request('session.send', {

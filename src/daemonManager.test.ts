@@ -226,14 +226,16 @@ describe('recycleStaleDaemon：杀进程前先验身份（失败关闭）', () =
   /** 直接驱动 private 方法：要验的是"kill 与否"的决策本身，不该为此真去 spawn 一个 daemon */
   interface RecycleHost {
     workspaceRoot: string;
-    recycleStaleDaemon(): Promise<void>;
+    recycleStaleDaemon(connectedPid?: number): Promise<void>;
   }
 
+  // 生产实现里的探针是异步的（要 spawn 子进程）；用例只关心"读到什么命令行"，
+  // 所以这里统一把同步假值包成 Promise，免得每个用例都写 async。
   function makeRecycler(probe: (pid: number) => string | undefined, dir: string): RecycleHost {
     const m = new DaemonManager({
       extensionPath: '/ext',
       isTrusted: () => true,
-      readProcessCommandLine: probe,
+      readProcessCommandLine: async (pid) => probe(pid),
     });
     (m as unknown as RecycleHost).workspaceRoot = dir;
     return m as unknown as RecycleHost;
@@ -304,6 +306,39 @@ describe('recycleStaleDaemon：杀进程前先验身份（失败关闭）', () =
     });
   });
 
+  it('daemon 自报 pid 与端口文件一致：直接结束，且完全不调用命令行探针', async () => {
+    await withTmpDir(async (dir) => {
+      writePortFile(dir, 4245);
+      const kill = vi.spyOn(process, 'kill').mockImplementation(() => true);
+      const probe = vi.fn(() => 'node /ext/out/daemon/index.js');
+      try {
+        await makeRecycler(probe, dir).recycleStaleDaemon(4245);
+        expect(kill).toHaveBeenCalledWith(4245);
+        // 这条路径存在的意义就是"不 spawn 查询进程"：Windows 上那一步冷启动要 0.5~1.5s，
+        // 企业环境里还可能被 AppLocker 拦掉。探针一旦被调用，这个收益就没了。
+        expect(probe).not.toHaveBeenCalled();
+      } finally {
+        kill.mockRestore();
+      }
+    });
+  });
+
+  it('自报 pid 与端口文件不一致：不杀（文件可能被改写），也不读命令行', async () => {
+    await withTmpDir(async (dir) => {
+      writePortFile(dir, 4246);
+      const kill = vi.spyOn(process, 'kill').mockImplementation(() => true);
+      const probe = vi.fn(() => 'node /ext/out/daemon/index.js');
+      try {
+        await makeRecycler(probe, dir).recycleStaleDaemon(9999);
+        expect(kill).not.toHaveBeenCalled();
+        // 自报 pid 已经给出了否证，没必要再去 spawn 一个进程确认
+        expect(probe).not.toHaveBeenCalled();
+      } finally {
+        kill.mockRestore();
+      }
+    });
+  });
+
   it('端口文件缺失或损坏：不抛错、不 kill', async () => {
     await withTmpDir(async (dir) => {
       const dsh = path.join(dir, '.dsh');
@@ -319,18 +354,13 @@ describe('recycleStaleDaemon：杀进程前先验身份（失败关闭）', () =
     });
   });
 
-  it('readProcessCommandLine 的契约：拿不到就返回 undefined，绝不抛错', () => {
+  it('readProcessCommandLine 的契约：拿不到就返回 undefined，绝不抛错', async () => {
     const pid = 0x7fffffff; // 必然不存在
-    // 只调用一次，两个断言共用同一个结果。
-    // 为什么不能调两次：Windows 分支走 `execFileSync(..., { timeout: 3000 })`
-    // （daemonManager.ts:147），单次调用的硬上限就是 3000ms；两次 → 最坏 6000ms，
-    // 已经超过 vitest 默认的 5000ms 用例上限，在慢的 CI runner 上必判超时
-    // （本机两次实测约 1.6s，windows-latest 上直接撞线）。
-    // 一次调用仍覆盖两条契约：抛错时 `not.toThrow()` 失败；不抛错才拿得到返回值。
-    let cmd: string | undefined;
-    expect(() => {
-      cmd = readProcessCommandLine(pid);
-    }).not.toThrow();
+    // 一次调用即覆盖两条契约：抛错会让本用例直接失败（等价于旧版的 not.toThrow()），
+    // 不抛错才拿得到返回值。
+    // 只调一次是因为 Windows 分支仍要 spawn PowerShell（本机实测 0.8s 级、硬上限 3000ms）——
+    // 改成异步后它不再阻塞事件循环，但仍占用本用例的等待时间。
+    const cmd = await readProcessCommandLine(pid);
     expect(cmd).toBeUndefined();
   });
 });
