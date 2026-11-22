@@ -465,6 +465,8 @@ export async function startDaemonServer(opts: DaemonServerOptions): Promise<Daem
           const result: InitializeResult = {
             daemonVersion: VSD_DSH_VERSION,
             buildId: readBuildId(),
+            // 自报 pid：扩展侧回收陈旧 daemon 时据此确认"要杀的就是这个进程"，不必读命令行
+            pid: process.pid,
             protocolVersion: '1.0',
             capabilities: {
               streaming: true,

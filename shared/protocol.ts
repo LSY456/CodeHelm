@@ -258,6 +258,15 @@ export interface InitializeResult {
   daemonVersion: string;
   /** 每次构建生成的随机指纹（陈旧 daemon 识别用，可选向后兼容） */
   buildId?: string;
+  /**
+   * daemon 自身的 pid（可选，向后兼容）。
+   *
+   * 用途：扩展回收陈旧 daemon 之前，用「刚连上的 daemon 自报的 pid」与端口文件里写的 pid 比对，
+   * 确认要结束的确实是这个进程。此前这个确认靠读对方的命令行（Windows 上要 spawn
+   * powershell.exe 查 CIM，冷启动 0.5~1.5s，且企业环境里 AppLocker / 执行策略可能直接拦掉）。
+   * 旧 daemon 不报这个字段时，扩展侧退回命令行探针，行为与改动前一致。
+   */
+  pid?: number;
   protocolVersion: '1.0';
   capabilities: {
     streaming: boolean;

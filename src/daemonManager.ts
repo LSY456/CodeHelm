@@ -63,12 +63,16 @@ export interface DaemonManagerOptions {
    */
   isTrusted?: () => boolean;
   /**
-   * 进程身份探针（`recycleStaleDaemon` 回收前校验用）。
+   * 进程身份探针（`recycleStaleDaemon` 回收前校验用）；**只在旧 daemon 不报 pid 时才会被调用**。
    *
-   * 可注入的原因：缺省实现要 spawn 一个查询进程（Windows 走 PowerShell/CIM、POSIX 走 ps），
-   * 而单测环境不允许同步 spawn —— 注入假探针才能把"身份不匹配就不杀"这条逻辑测成断言。
+   * 缺省实现要 spawn 一个查询进程（Windows 走 PowerShell/CIM、POSIX 走 ps）。新版 daemon 在
+   * initialize 里自报 pid，扩展侧直接比对就够，走不到这里；只有回收"不报 pid 的旧版 daemon"
+   * 时才需要它。返回 Promise 是刻意的：同步 spawn 会阻塞扩展宿主的事件循环，Windows 上冷启动
+   * 一次 PowerShell 实测 0.8s 级，期间整个窗口的 UI 都是卡着的。
+   *
+   * 可注入的原因：单测环境不允许 spawn 外部进程 —— 注入假探针才能把"身份不匹配就不杀"测成断言。
    */
-  readProcessCommandLine?: (pid: number) => string | undefined;
+  readProcessCommandLine?: (pid: number) => Promise<string | undefined>;
 }
 
 /** 握手后 daemon 回报的运行信息（UI 用：当前是 mock 还是真实模型）。 */
@@ -127,12 +131,36 @@ export function splitCommandLine(cmd: string): string[] {
 }
 
 /**
+ * 异步执行一个命令并取回 stdout。
+ *
+ * 为什么不用 `util.promisify(cp.execFile)`：那个返回值把 stdout/stderr 包在一起，读起来绕；
+ * 这里只要 stdout，失败一律抛给调用方（由它统一降成 `undefined`）。超时与同步版本同为 3000ms，
+ * 差别只在"等的时候是否卡住事件循环"。
+ */
+function runCommand(file: string, args: string[]): Promise<string> {
+  return new Promise((resolve, reject) => {
+    cp.execFile(
+      file,
+      args,
+      { encoding: 'utf8', windowsHide: true, timeout: 3000 },
+      (err, stdout) => {
+        if (err) reject(err);
+        else resolve(stdout);
+      },
+    );
+  });
+}
+
+/**
  * 读取指定进程的命令行；拿不到一律返回 `undefined`（**不抛错**）。
  *
- * Linux 走 `/proc`（最可靠）；Windows 走 CIM（`wmic` 在新系统上已移除）；
- * 其余 POSIX 走 `ps`。任何失败都归一到 `undefined`，由调用方按"身份不明"处理。
+ * Linux 走 `/proc`（最可靠，同步读即可 —— 一次读文件，微秒级，不值得为它起进程）；
+ * Windows 走 CIM（`wmic` 在新系统上已移除），其余 POSIX 走 `ps`。后两个分支要 spawn 子进程，
+ * 因此**必须是异步的**：同步 spawn 会把扩展宿主的事件循环钉住，Windows 上冷启动一次
+ * PowerShell 实测 0.8s 级，期间整个窗口都卡着。任何失败都归一到 `undefined`，
+ * 由调用方按"身份不明"处理。
  */
-export function readProcessCommandLine(pid: number): string | undefined {
+export async function readProcessCommandLine(pid: number): Promise<string | undefined> {
   try {
     if (process.platform === 'linux') {
       // /proc/<pid>/cmdline 用 NUL 分隔参数，不换成空格会拼成一条
@@ -142,24 +170,17 @@ export function readProcessCommandLine(pid: number): string | undefined {
       return text || undefined;
     }
     if (process.platform === 'win32') {
-      const out = cp.execFileSync(
-        'powershell.exe',
-        [
-          '-NoProfile',
-          '-NonInteractive',
-          '-Command',
-          `(Get-CimInstance Win32_Process -Filter "ProcessId=${pid}").CommandLine`,
-        ],
-        { encoding: 'utf8', windowsHide: true, timeout: 3000 },
-      );
-      const text = String(out).trim();
+      const out = await runCommand('powershell.exe', [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        `(Get-CimInstance Win32_Process -Filter "ProcessId=${pid}").CommandLine`,
+      ]);
+      const text = out.trim();
       return text || undefined;
     }
-    const out = cp.execFileSync('ps', ['-p', String(pid), '-o', 'command='], {
-      encoding: 'utf8',
-      timeout: 3000,
-    });
-    const text = String(out).trim();
+    const out = await runCommand('ps', ['-p', String(pid), '-o', 'command=']);
+    const text = out.trim();
     return text || undefined;
   } catch {
     return undefined;
@@ -436,7 +457,8 @@ export class DaemonManager {
           `复用 daemon 构建过旧（报告 ${result.buildId}，期望 ${readBuildId()}），回收并重启`,
         );
         this.setStatus('starting', '回收陈旧 daemon，正在重启…');
-        await this.recycleStaleDaemon();
+        // 把对方自报的 pid 一起带过去：新版 daemon 有它，回收就不必再读命令行
+        await this.recycleStaleDaemon(result.pid);
         await this.start();
         return;
       }
@@ -664,8 +686,12 @@ export class DaemonManager {
   /**
    * 回收陈旧 daemon（升级后工作区里残留的旧构建进程）：
    * 断开连接 -> 读端口文件拿 pid 强杀 -> 删除端口文件，为重新 start 清场。
+   *
+   * @param connectedPid 刚握手成功那台 daemon **自报的** pid（`initialize.pid`）。新版 daemon
+   *   一定带，与端口文件里的 pid 比对即可确认身份，不必 spawn 任何查询进程；旧版不报
+   *   （`undefined`），退回命令行探针。两种判据都不成立就不杀，理由见函数体内注释。
    */
-  private async recycleStaleDaemon(): Promise<void> {
+  private async recycleStaleDaemon(connectedPid?: number): Promise<void> {
     const portFile = path.join(this.getWorkspaceRoot(), PORT_FILE_REL);
     let pid: number | undefined;
     try {
@@ -679,23 +705,39 @@ export class DaemonManager {
 
     if (pid) {
       // 身份校验（失败关闭）：pid 取自 `.dsh/daemon.json`，而这个文件本机任意进程都能写 ——
-      // pid 复用或文件被篡改时，无条件 kill 会杀掉无关进程。核对命令行里确有 dsh daemon 的
-      // 入口脚本才动手；读不到命令行（探针不可用/权限不足）同样按"身份不明"处理，宁可不杀。
-      // 不杀的代价很小：端口文件随即被删除，新的 daemon 会在新端口上照常拉起，
-      // 只是那个旧进程变成孤儿（会随其自身空闲逻辑退出），远比误杀别人的进程可接受。
-      const probe = this.opts.readProcessCommandLine ?? readProcessCommandLine;
-      let cmdline: string | undefined;
-      try {
-        cmdline = probe(pid);
-      } catch {
-        cmdline = undefined;
-      }
-      if (!isDshDaemonCommandLine(cmdline, this.opts.extensionPath)) {
-        logger.warn(
-          `跳过回收 pid=${pid}：无法确认为 dsh daemon 进程` +
-            (cmdline ? `（实际命令行：${cmdline.slice(0, 200)}）` : '（读不到该进程的命令行）'),
-        );
+      // pid 复用或文件被篡改时，无条件 kill 会杀掉无关进程。三条判据按可信度排序：
+      //  ① daemon 自报的 pid 与文件里的 pid 相等 => 文件没被改写，pid 可信。这条还补上了旧
+      //     判据的漏洞：命令行匹配只能证明"命令行里是 dsh daemon"，证明不了"这个 pid 就是
+      //     刚连上的那个"（另一个工作区的 daemon 同样会匹配，照样被误杀）。
+      //  ② 旧版 daemon 不报 pid，只能读它的命令行看入口脚本（异步，不阻塞事件循环）。
+      //  ③ 两条都不成立 => 按"身份不明"处理，宁可不杀。代价是那个旧进程会一直存活
+      //     （daemon 靠 setInterval 保活，没有空闲自退出），需要时得手动结束；
+      //     但这远好过误杀别人的进程。
+      let verified = false;
+      if (connectedPid === undefined) {
+        const probe = this.opts.readProcessCommandLine ?? readProcessCommandLine;
+        let cmdline: string | undefined;
+        try {
+          cmdline = await probe(pid);
+        } catch {
+          cmdline = undefined;
+        }
+        verified = isDshDaemonCommandLine(cmdline, this.opts.extensionPath);
+        if (!verified) {
+          logger.warn(
+            `跳过回收 pid=${pid}：无法确认为 dsh daemon 进程` +
+              (cmdline ? `（实际命令行：${cmdline.slice(0, 200)}）` : '（读不到该进程的命令行）'),
+          );
+        }
+      } else if (connectedPid === pid) {
+        verified = true;
       } else {
+        logger.warn(
+          `跳过回收 pid=${pid}：对方自报 pid=${connectedPid}，与端口文件不一致（文件可能被改写）`,
+        );
+      }
+
+      if (verified) {
         try {
           // Windows 下 process.kill 直接终止进程（无优雅信号）
           process.kill(pid);

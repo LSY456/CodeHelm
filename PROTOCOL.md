@@ -39,7 +39,7 @@ VSCode 扩展与 dsh Agent Daemon 之间通过 **JSON-RPC 2.0 over WebSocket** �
 
 | method | params | result |
 | --- | --- | --- |
-| `initialize` | `{ workspaceRoot, apiKey?, preset?, model?, capabilities?, memoryEnabled?, client: {name, version} }` | `{ daemonVersion, protocolVersion, capabilities, sessionId?, agent, agentReason? }` |
+| `initialize` | `{ workspaceRoot, apiKey?, preset?, model?, capabilities?, memoryEnabled?, client: {name, version} }` | `{ daemonVersion, protocolVersion, capabilities, sessionId?, agent, agentReason?, buildId?, pid? }` |
 | `session.create` | `{ id?, title? }` | `{ sessionId, title? }` |
 | `session.send` | `{ sessionId?, prompt, attachments?, planMode? }` | `{ sessionId, accepted }` |
 | `session.cancel` | `{ sessionId }` | `{ canceled }` |
@@ -56,6 +56,11 @@ VSCode 扩展与 dsh Agent Daemon 之间通过 **JSON-RPC 2.0 over WebSocket** �
 | `memory.clear` | `{}` | `{ ok }` |
 | `ping` | `{}` | `{ pong }` |
 | `shutdown` | `{}` | `{ bye }` |
+
+`initialize` 结果里的两个可选字段都与「陈旧 daemon 回收」有关：`buildId` 是每次构建生成的随机
+指纹，客户端拿它和自己那份比对就能判断对方是不是旧构建；`pid` 是 daemon 自报的进程号，客户端
+用它确认「端口文件里记的 pid 就是刚连上的这个进程」，确认后才动手结束它 —— 只凭端口文件里的
+pid 直接 kill，在文件被改写或 pid 被复用时就会杀错进程。旧版 daemon 不返回 `pid`。
 
 ### 脏文档同步（`workspace.syncDirty`，P0-1）
 
