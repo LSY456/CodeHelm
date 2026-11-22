@@ -160,7 +160,17 @@
   现在 Windows 侧改成忽略大小写比对（额外派生一份大写查找表，原件保持原样），
   POSIX 侧仍严格区分（那里 `Path` 与 `PATH` 是两个变量）；**输出的键名保持调用方给的原样** ——
   过滤只该决定「留不留」，不该顺手把名字也改了。`sanitizeEnv` 增加一个仅供单测注入的
-  `platform` 参数，让 Windows 分支在 ubuntu 的 CI 上也能被覆盖。新增 4 例。
+  `platform` 参数，  让 Windows 分支在 ubuntu 的 CI 上也能被覆盖。新增 4 例。
+- **【安全】握手令牌改为恒定时间比较**。`verifyHandshake` 此前用
+  `auth !== \`Bearer ${token}\`` 比对 Authorization 头：字符串比较在第一个不同字符处就返回，
+  而本机回环延迟极低，理论上可以靠测量响应耗时把一次性 token 逐字节试出来（时序侧信道）。
+  现在两端各自做一次 SHA-256 摘要、再用 `crypto.timingSafeEqual` 比 —— 摘要定长 32 字节，
+  耗时与内容长度、公共前缀长度都无关；顺带绕开了 `timingSafeEqual` 要求等长输入的限制，
+  不必写「长度不同就提前返回」那一步（那一步本身又会泄露 token 长度）。
+  判定语义一字未变：仍不 trim、不忽略大小写、不接受 `Bearer` 之外的 scheme；失败仍是返回
+  `false` 让握手被拒，不会抛异常。新增 2 例，其中一例专门锁「任意长度输入都不抛错」——
+  要是只换成 `timingSafeEqual` 而漏了哈希，长度不等会抛
+  `ERR_CRYPTO_TIMING_SAFE_EQUAL_LENGTH`，把握手打成 500。
 
 ## [0.9.0] - 2026-11-07
 

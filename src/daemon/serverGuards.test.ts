@@ -66,6 +66,27 @@ describe('verifyHandshake（P1-17 握手鉴权）', () => {
     expect(verifyHandshake({ authorization: `Bearer ${TOKEN.slice(0, -1)}` }, TOKEN)).toBe(false); // 少一字符
   });
 
+  it('token 的每一个前缀都不放行（恒定时间比较要防的就是这些前缀）', () => {
+    for (let i = 0; i < TOKEN.length; i++) {
+      expect(verifyHandshake({ authorization: `Bearer ${TOKEN.slice(0, i)}` }, TOKEN)).toBe(false);
+    }
+  });
+
+  it('恒定时间比较：任意长度输入都不抛错（长短不一也必须走到拒绝，而不是异常）', () => {
+    // 这一例锁的是「先各自哈希再比」这个做法：若改回直接
+    // timingSafeEqual(原文, 原文) 而忘了哈希，长度不等会抛
+    // ERR_CRYPTO_TIMING_SAFE_EQUAL_LENGTH —— 那就不再是"拒绝"，而是把握手打成 500。
+    const longAuth = `Bearer ${'x'.repeat(4096)}`;
+    expect(() => verifyHandshake({ authorization: longAuth }, TOKEN)).not.toThrow();
+    expect(verifyHandshake({ authorization: longAuth }, TOKEN)).toBe(false);
+    expect(verifyHandshake({ authorization: 'B' }, TOKEN)).toBe(false);
+    expect(verifyHandshake({ authorization: `Bearer ${TOKEN}`, origin: '' }, 'another-token')).toBe(
+      false,
+    );
+    // 多字节字符按 utf8 编码后字节长度与字符数不同，同样不能抛
+    expect(verifyHandshake({ authorization: 'Bearer 令牌' }, TOKEN)).toBe(false);
+  });
+
   it('token 为空时只接受字面 "Bearer "（服务端不该走到这里，但判定需自洽）', () => {
     expect(verifyHandshake({ authorization: 'Bearer ' }, '')).toBe(true);
     expect(verifyHandshake({ authorization: 'Bearer' }, '')).toBe(false);
