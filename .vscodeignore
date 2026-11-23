@@ -45,3 +45,6 @@ README.md
 # 此前正是这样让两份内部评审文档混进了 VSIX（体积虚涨）。眼下对外可见的只有 mock-agent.md。
 docs/**
 !docs/mock-agent.md
+# ws 的 README 只服务 npm 包页面，运行期只会 require 它的 lib/。
+# 不写 node_modules/ws/**：运行时还需要 index.js / lib/ / package.json / browser.js / wrapper.mjs。
+node_modules/ws/README.md
