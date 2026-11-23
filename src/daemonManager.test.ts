@@ -191,34 +191,88 @@ describe('splitCommandLine：解析用户配置的外部 daemon 启动命令', (
 });
 
 describe('isDshDaemonCommandLine：回收陈旧 daemon 前的身份核对', () => {
-  const EXT = '/ext';
+  // 用真实的 VSIX 安装布局：安装根下按版本分目录，升级后旧目录还留在那里
+  const EXT_ROOT = '/home/u/.vscode/extensions';
+  const EXT = `${EXT_ROOT}/pub.dsh-0.9.0`;
+  const ROOT = '/home/u/proj';
 
-  it('认出本扩展的内置 daemon（含升级后仍跑在旧目录里的那个）', () => {
-    expect(isDshDaemonCommandLine('/usr/bin/node /ext/out/daemon/index.js --port 0', EXT)).toBe(
-      true,
-    );
-    // 扩展升级后目录名会变（…-0.7.0 → …-0.8.0），而"陈旧 daemon"恰恰跑在旧目录里：
-    // 只比完整路径会漏掉它，所以匹配的是入口脚本名
+  it('认出本扩展当前目录拉起的 daemon', () => {
     expect(
       isDshDaemonCommandLine(
-        '/usr/bin/node /home/u/.vscode/extensions/pub.dsh-0.7.0/out/daemon/index.js',
+        `node ${EXT}/out/daemon/index.js --port 0 --workspace ${ROOT}`,
         EXT,
+        ROOT,
+      ),
+    ).toBe(true);
+  });
+
+  it('升级后仍跑在旧版本目录里的那个也认（同安装根、目录名不同）', () => {
+    // 陈旧 daemon 的意义就在这里：它跑在上一版目录里，只比完整路径会漏掉它
+    expect(
+      isDshDaemonCommandLine(
+        `node ${EXT_ROOT}/pub.dsh-0.8.0/out/daemon/index.js --port 0 --workspace ${ROOT}`,
+        EXT,
+        ROOT,
       ),
     ).toBe(true);
   });
 
   it('Windows 反斜杠路径同样识别（大小写与分隔符统一归一化）', () => {
-    expect(isDshDaemonCommandLine('node.exe C:\\Ext\\out\\daemon\\index.js', 'C:\\ext')).toBe(true);
+    expect(
+      isDshDaemonCommandLine(
+        'node.exe C:\\Users\\u\\.vscode\\extensions\\pub.dsh-0.9.0\\out\\daemon\\index.js ' +
+          '--port 0 --workspace C:\\Users\\u\\Proj',
+        'C:\\Users\\u\\.vscode\\extensions\\pub.dsh-0.9.0',
+        'c:\\users\\u\\proj',
+      ),
+    ).toBe(true);
   });
 
-  it('无关进程一律不认 —— 这条判断决定"要不要 kill"', () => {
-    expect(isDshDaemonCommandLine('/usr/bin/node /home/u/server.js', EXT)).toBe(false);
-    expect(isDshDaemonCommandLine('explorer.exe', EXT)).toBe(false);
-    expect(isDshDaemonCommandLine('', EXT)).toBe(false);
+  it('同机别的 Node 应用入口脚本恰好也叫 daemon/index.js：不认（旧实现的误杀口子）', () => {
+    // 这条进程能骗过旧的 `norm.includes('daemon/index.js')`，而它的 pid 完全可能
+    // 正好落在被复用或被改写的端口文件里 —— 那就是一次误杀
+    expect(
+      isDshDaemonCommandLine(
+        'node /opt/other-app/daemon/index.js --workspace /home/u/proj',
+        EXT,
+        ROOT,
+      ),
+    ).toBe(false);
   });
 
-  it('读不到命令行（undefined）= 身份不明 = 不认（失败关闭）', () => {
-    expect(isDshDaemonCommandLine(undefined, EXT)).toBe(false);
+  it('安装根之外的 out/daemon/index.js：不认', () => {
+    expect(
+      isDshDaemonCommandLine(
+        'node /home/u/other/out/daemon/index.js --workspace /home/u/proj',
+        EXT,
+        ROOT,
+      ),
+    ).toBe(false);
+  });
+
+  it('同一个扩展拉起、但服务的是另一个工作区：不认（挡住跨工作区误杀）', () => {
+    // 两关里的第二关就是为它存在的：命令行前半段与"本扩展的 daemon"一字不差
+    expect(
+      isDshDaemonCommandLine(
+        `node ${EXT}/out/daemon/index.js --port 0 --workspace /home/u/other-proj`,
+        EXT,
+        ROOT,
+      ),
+    ).toBe(false);
+  });
+
+  it('命令行里没有 --workspace：身份不明，不认', () => {
+    expect(isDshDaemonCommandLine(`node ${EXT}/out/daemon/index.js --port 0`, EXT, ROOT)).toBe(
+      false,
+    );
+  });
+
+  it('工作区根为空 / 命令行读不到：不认（失败关闭）', () => {
+    expect(
+      isDshDaemonCommandLine(`node ${EXT}/out/daemon/index.js --workspace ${ROOT}`, EXT, ''),
+    ).toBe(false);
+    expect(isDshDaemonCommandLine('', EXT, ROOT)).toBe(false);
+    expect(isDshDaemonCommandLine(undefined, EXT, ROOT)).toBe(false);
   });
 });
 
@@ -275,6 +329,25 @@ describe('recycleStaleDaemon：杀进程前先验身份（失败关闭）', () =
     });
   });
 
+  it('探针读到的是另一个工作区的 daemon：不杀（端口文件照样清掉）', async () => {
+    await withTmpDir(async (dir) => {
+      const portFile = writePortFile(dir, 4251);
+      const kill = vi.spyOn(process, 'kill').mockImplementation(() => true);
+      try {
+        // 入口脚本确实是本扩展的，但 --workspace 指向别处：端口文件被改写或被 pid 复用
+        await makeRecycler(
+          () => 'node /ext/out/daemon/index.js --port 0 --workspace /elsewhere/proj',
+          dir,
+        ).recycleStaleDaemon();
+        expect(kill).not.toHaveBeenCalled();
+        // 不杀的代价只是那个进程继续活着；端口文件仍要清，否则新 daemon 起不来
+        expect(fs.existsSync(portFile)).toBe(false);
+      } finally {
+        kill.mockRestore();
+      }
+    });
+  });
+
   it('探针读不到命令行（抛错 / 权限不足）：同样不 kill（宁可不杀，不误杀）', async () => {
     await withTmpDir(async (dir) => {
       writePortFile(dir, 4243);
@@ -295,8 +368,9 @@ describe('recycleStaleDaemon：杀进程前先验身份（失败关闭）', () =
       writePortFile(dir, 4244);
       const kill = vi.spyOn(process, 'kill').mockImplementation(() => true);
       try {
+        // 命令行要带上 --workspace：身份判定除入口脚本外还要求它指向同一个工作区
         await makeRecycler(
-          () => 'node /ext/out/daemon/index.js --port 0',
+          () => `node /ext/out/daemon/index.js --port 0 --workspace ${dir}`,
           dir,
         ).recycleStaleDaemon();
         expect(kill).toHaveBeenCalledWith(4244);

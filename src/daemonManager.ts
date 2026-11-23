@@ -188,6 +188,17 @@ export async function readProcessCommandLine(pid: number): Promise<string | unde
 }
 
 /**
+ * 把一段文本转成"正则里当字面量"的形式。
+ *
+ * 需要它的原因：下面两关都要拿**路径**去拼正则，而路径里 `(`、`+`、`.` 都不罕见
+ * （`C:\Program Files (x86)\…`）。不转义时 `new RegExp` 会把这些字符当元字符，
+ * 轻则误配、重则直接抛异常。
+ */
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
  * 判定某进程命令行是否确实是"本扩展拉起的 dsh daemon"。
  *
  * 为什么需要它：`recycleStaleDaemon` 会 `process.kill(pid)`，而 pid 的唯一来源是
@@ -195,19 +206,51 @@ export async function readProcessCommandLine(pid: number): Promise<string | unde
  * 无关进程占用）或该文件被篡改，都会让"回收陈旧 daemon"变成"杀掉别人的进程"。
  * `SECURITY.md` 的威胁模型明确把"同机其他进程"算进攻击面，所以这里必须校验身份。
  *
- * 匹配入口脚本名而非完整路径：扩展升级后目录名会变（`…-0.7.0` → `…-0.8.0`），
- * 而"陈旧 daemon"恰恰就是那种跑在旧目录里的进程 —— 只比完整路径会漏掉它。
- * 配合"pid 取自我们自己写的端口文件"这一前提，`daemon/index.js` 已足以排除无关进程。
+ * 判定分两关，顺序不能反：先确认"它跑的是本扩展的入口脚本"，再确认"它服务的是这个工作区"。
+ * 少任何一关都会留下误杀面，理由分别写在两关的注释里。
  */
 export function isDshDaemonCommandLine(
   cmdline: string | undefined,
   extensionPath: string,
+  workspaceRoot: string,
 ): boolean {
   if (!cmdline) return false;
-  const norm = cmdline.replace(/\\/g, '/').toLowerCase();
+
+  // 反斜杠统一成正斜杠、统一小写：Windows 的 `C:\A\b` 与 `c:/a/B` 必须能比较
+  const command = cmdline.replace(/\\/g, '/').toLowerCase();
   const ext = extensionPath.replace(/\\/g, '/').toLowerCase().replace(/\/+$/, '');
-  if (ext && norm.includes(`${ext}/out/daemon/index.js`)) return true;
-  return norm.includes('daemon/index.js');
+  const root = workspaceRoot.replace(/\\/g, '/').toLowerCase().replace(/\/+$/, '');
+  if (!root) return false;
+
+  // 第一关：入口脚本必须落在"本扩展的安装根"下面。
+  //
+  // 不能只比完整路径 —— 扩展升级后目录名会变（…-0.8.0 → …-0.9.0），而陈旧 daemon 恰恰
+  // 跑在旧目录里，直比完整路径会漏掉它。这里放行"安装根 + 任意一层目录 + /out/daemon/index.js"，
+  // 既覆盖当前目录与所有历史版本目录，又不像旧实现那样裸匹配 `daemon/index.js` ——
+  // 后者会把同机任意一个入口脚本恰好叫这个名字的 Node 应用也算成本扩展的 daemon，
+  // 而 pid 复用恰恰可能落在这种进程上，那就是一次误杀。
+  const scriptTail = '/out/daemon/index.js';
+  const extRoot = ext.slice(0, ext.lastIndexOf('/'));
+  const inCurrentExtension = ext !== '' && command.includes(`${ext}${scriptTail}`);
+  const inSiblingExtension =
+    extRoot !== '' &&
+    new RegExp(`${escapeRegExp(extRoot)}/[^/]+${escapeRegExp(scriptTail)}`).test(command);
+  if (!inCurrentExtension && !inSiblingExtension) return false;
+
+  // 第二关：`--workspace` 必须指向当前工作区。
+  //
+  // 同一个安装根下可以同时开着多个工作区，它们的 daemon 命令行长得完全一样 —— 第一关挡不住
+  // "另一个工作区的 daemon"。而端口文件本机任意进程都能写，pid 被复用或文件被改写后完全可能
+  // 指向另一个工作区的 daemon，那一条才是"要结束的是不是它"的直接依据。
+  //
+  // 要求必须有：内置 daemon 从最初的版本起就带这个参数（`spawnBundled` 一直传），读不到就说明
+  // 不是我们拉起的，按身份不明处理（不杀）。宁可留一个孤儿进程，也不误杀别人的进程。
+  //
+  // 已知局限：Linux 的 `/proc/<pid>/cmdline` 用 NUL 分隔参数，探针把 NUL 换成空格后，
+  // "路径内部的空格"与"参数分隔符"就分不清了。若本工作区根恰好是另一个工作区根后面加空格
+  // 再接内容的字符串（`/a/proj` 与 `/a/proj 2`），这条判据会把后者误认成前者。
+  // 触发需要同时满足多个巧合，本次不为它改动探针的返回格式。
+  return new RegExp(`--workspace\\s+"?${escapeRegExp(root)}"?(\\s|$)`).test(command);
 }
 
 export class DaemonManager {
@@ -722,7 +765,11 @@ export class DaemonManager {
         } catch {
           cmdline = undefined;
         }
-        verified = isDshDaemonCommandLine(cmdline, this.opts.extensionPath);
+        verified = isDshDaemonCommandLine(
+          cmdline,
+          this.opts.extensionPath,
+          this.getWorkspaceRoot(),
+        );
         if (!verified) {
           logger.warn(
             `跳过回收 pid=${pid}：无法确认为 dsh daemon 进程` +
