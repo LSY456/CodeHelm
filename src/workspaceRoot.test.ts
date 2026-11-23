@@ -61,27 +61,33 @@ describe('resolveWorkspaceRoot：没有文件夹就不猜根', () => {
 });
 
 /**
- * B-3①：多根工作区只支持单根，但必须**说清楚**。
- * 文案是用户唯一的解释来源，所以措辞本身值得钉住 —— 尤其是"这不是权限问题"这句，
- * 它决定了用户会不会往错误的方向排查（以为要改权限/信任设置）。
+ * S3 之后多根不再"只作用于第一个文件夹"：读写放开到全部根，但 `.dsh/`、快照、日志与
+ * 命令初始目录仍锚主根。文案是用户唯一的解释来源，所以这几件事各钉一条 ——
+ * 漏掉任何一句，用户都会往错的方向排查（以为要改权限、以为记录丢了）。
  */
-describe('multiRootNoticeText：多根时把"只作用于第一个文件夹"说清楚', () => {
+describe('multiRootNoticeText：读写范围与落盘位置的差异要说清楚', () => {
   it('只有一个文件夹 → 没什么可提示的，返回 null', () => {
     expect(multiRootNoticeText('/repo', [])).toBeNull();
   });
 
-  it('多根 → 含第一个根与每个其它根，并点明会报「路径越界」且不是权限问题', () => {
+  it('多根 → 把主根与每个其它根都列出来', () => {
     const text = multiRootNoticeText('/a', ['/b', '/c']);
     if (!text) throw new Error('多根时必须给出文案');
     expect(text).toContain('/a');
     expect(text).toContain('/b');
     expect(text).toContain('/c');
-    expect(text).toContain('路径越界');
-    expect(text).toContain('不是权限问题');
   });
 
-  it('其它根的数量与文案里的数字一致（2 个 → 「其余 2 个文件夹」）', () => {
+  it('总数按「主根 + 其它」算（2 个其它 → 「全部 3 个文件夹」）', () => {
     const text = multiRootNoticeText('/a', ['/b', '/c']);
-    expect(text).toContain('其余 2 个文件夹');
+    expect(text).toContain('全部 3 个文件夹');
+  });
+
+  it('点明 .dsh/ 与命令初始目录仍以主根为准，且找不到记录不是错误', () => {
+    const text = multiRootNoticeText('/a', ['/b']);
+    if (!text) throw new Error('多根时必须给出文案');
+    expect(text).toContain('.dsh/');
+    expect(text).toContain('不是错误');
+    expect(text).toContain('cd');
   });
 });

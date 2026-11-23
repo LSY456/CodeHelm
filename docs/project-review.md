@@ -231,17 +231,16 @@ npm test           → 18 个测试文件 / 244 个用例 全部通过，耗时 
 | P1-13 | ✅ 已实现 | `src/webview/events.js`：`event` 分支 try/catch，未知协议事件走 `reportDiag('debug', ...)` 而非静默吞掉 |
 | P1-14 | ✅ 已实现 | `src/webview/messages.js#resetTurn` 首行调 `finishAssistant()`（幂等）。异常路径（上一轮既无 `message.done` 也无 `session.ended`）不再把新回答续写进旧气泡 |
 | P1-15 | ✅ 已实现 | `shared/dshDir.ts`：`.dsh` 及各子目录统一 `mkdirSync(..., { mode: 0o700 })`，生成的 `.gitignore` 文件 `0o600`；轨迹目录 0700 / 文件 0600 |
-| P1-16 | ✅ 已实现 | `src/workspaceRoot.ts#resolveWorkspaceRoot` 是唯一入口，显式声明单根语义并返回 `folderCount`；`daemonManager.ts` 在多根时 `logger.info` 说明实际作用的是第一个文件夹；面板在首个 `ready` 时推一条 notice（`multiRootNoticeText()`，B-3①），越界文案同时补了范围说明 |
+| P1-16 | ✅ 已实现（S1/S2/S3 完成，真·多根） | `src/workspaceRoot.ts#resolveWorkspaceRoot` 是唯一入口（`root` ≡ `roots[0]`）；`daemonManager.ts#buildDaemonArgs` 把**每个**文件夹都作为一组 `--workspace` 传给 daemon，`initialize` 另附 `workspaceRoots` 供 daemon 核对；读写边界放开到全部根（`assertPathInsideAny` 的 4 个出入口）。`.dsh/`、快照、日志、命令初始 cwd 与相对路径锚点**仍以主根为准** —— 一次会话只有一份记录，按根拆就拼不回来。面板首条 notice 说明「可读写全部 N 个 / 记录只在主根 / 换目录请自己写 cd」 |
 | P1-10 | ✅ 已实现（**只做了类型门禁，ESLint / Prettier 未做**） | 新增 `tsconfig.web.json`：`allowJs + checkJs` + `noEmit`（只查不产出），`lib` 加 DOM，覆盖 `media/webview.js`、`src/webview/**/*.js`、`scripts/**/*.{js,mjs}`、`esbuild.js`；`allowImportingTsExtensions` 让 `import '../../shared/protocol.ts'` 这种带后缀的写法合法。测试文件**暂不纳入**：`panel.test.js` 里 81 处 `.value` / `.click` 需要成片断言，属 jsdom 与 DOM 类型的固有摩擦，不是代码缺陷。启用时修的 28 处分三类：① `$()` 取 DOM 引用没有具体元素类型 → 改成 `$('id', HTMLInputElement)` 显式带构造函数（dom 表是唯一入口，改动集中）；② `marked` 渲染器参数里 `lang` 在 `Code` 上可选 → JSDoc 标 `lang?: string`；③ 给 `Error` 挂 `code` / `httpStatus` 这类自有字段 → JSDoc 交叉类型，其中 `describeHttpError` 改为 `Object.assign`（断言不进产物，产物里的 `err.httpStatus = ` 会被 checkJs 判成非法属性）。**门禁有效性实测过**：故意把 `.value` 写成 `.valuee`，报 `Property 'valuee' does not exist on type 'HTMLInputElement'. Did you mean 'value'?`。另修一处打包清单缺口：`.vscodeignore` 原来写死 `tsconfig.json`，新配置会混进 VSIX，改为 `tsconfig*.json` 后包清单仍是 36 个文件 |
 
 **仍未实现 —— 本表唯一可信的待办**：
 
-- **真·多根工作区**（`workspaceRoot` 由字符串变数组）。当前是「单根 + 显式告知」：多根时
-  面板会明说只作用于第一个文件夹（B-3①），但越界判定、`.dsh/` 锚定、相对路径解析仍按单根写死。
-  要真支持需同时改 `resolveWorkspaceRoot`、`assertPathInside` 的 8 个调用点（其中 3 个在写入通路上）、
-  `.dsh/` 定位、以及 `initialize.workspaceRoot` 的协议字段（变数组属**破坏性变更**，要留兼容）。
-  三个设计决策尚未定：每个根一份 `.dsh/` 还是只在首根？信任白名单是否按根隔离
-  （A 根批准的 `rm` 在 B 根能否免审批）？跨根会话的回滚怎么分组？—— **先出设计文档再动手**。
+- 无。真·多根工作区于 2026-11-23 收尾（S1 底座 → S2 daemon 装配与读写通路 → S3 扩展侧、
+  协议字段与文案）。有意不做的三项：**每根一份 `.dsh/`**（一次会话只有一份记录，按根拆就要在
+  回滚时跨目录合并）、**每根一个 daemon**（端口文件 / 单 token / 单 trust store 都以「一个进程」
+  为前提）、**动态增删根热更新**（本阶段只在 `start()` 解析一次，改文件夹后需重载窗口，与"改
+  `daemon.command` 要重启"同一级别）。
 - 其余：无（P1 表 2026-11-06 全部关闭；ESLint / Prettier 2026-11-09 落地，工程债表自此为空）。
 
 （P1-10 已于 2026-11-03 完成类型门禁那一半，见上表追记与本节末尾「P1-10 追记」；P1-18 已于

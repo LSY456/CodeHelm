@@ -45,6 +45,7 @@ vi.mock('vscode', () => ({
 
 import {
   DaemonManager,
+  buildDaemonArgs,
   isDshDaemonCommandLine,
   readProcessCommandLine,
   splitCommandLine,
@@ -436,5 +437,46 @@ describe('recycleStaleDaemon：杀进程前先验身份（失败关闭）', () =
     // 改成异步后它不再阻塞事件循环，但仍占用本用例的等待时间。
     const cmd = await readProcessCommandLine(pid);
     expect(cmd).toBeUndefined();
+  });
+});
+
+/**
+ * S3：扩展侧必须把**每个**工作区文件夹都作为 `--workspace` 传给 daemon。
+ *
+ * 漏传的后果不是"少一个功能"，而是那个文件夹里的读写全部报 `-32012`，而报错文案说的是
+ * "路径越界" —— 用户会往权限/信任设置的方向查，真实原因只是参数少传了一个。
+ */
+describe('buildDaemonArgs：多根时每个文件夹都要进 argv', () => {
+  it('N 个根 → N 组 `--workspace <dir>`，顺序与 roots 一致（第一个即主根）', () => {
+    const args = buildDaemonArgs('/ext/out/daemon/index.js', '/a/.dsh/daemon.json', [
+      '/a',
+      '/b',
+      '/c',
+    ]);
+    expect(args).toEqual([
+      '/ext/out/daemon/index.js',
+      '--port',
+      '0',
+      '--port-file',
+      '/a/.dsh/daemon.json',
+      '--workspace',
+      '/a',
+      '--workspace',
+      '/b',
+      '--workspace',
+      '/c',
+    ]);
+  });
+
+  it('单根时与旧参数形态逐字一致（多根改造不得改变单根行为）', () => {
+    expect(buildDaemonArgs('/ext/out/daemon/index.js', '/a/.dsh/daemon.json', ['/a'])).toEqual([
+      '/ext/out/daemon/index.js',
+      '--port',
+      '0',
+      '--port-file',
+      '/a/.dsh/daemon.json',
+      '--workspace',
+      '/a',
+    ]);
   });
 });

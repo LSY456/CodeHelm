@@ -220,6 +220,14 @@ export interface ModelConfig {
 export interface InitializeParams {
   /** VSCode 当前打开的工作区根路径 */
   workspaceRoot: string;
+  /**
+   * 多根工作区里**全部**文件夹的路径，第一个即 `workspaceRoot`（主根）。
+   *
+   * 这里只是"申报"，不是裁决点：真正生效的是 daemon 启动参数 `--workspace`（可重复给出）。
+   * 两者不一致时 daemon 只告警、不改行为 —— 旧客户端可能传同一路径的另一种写法
+   * （大小写差异、Windows 8.3 短名），硬拒会把本该正常的连接打断。
+   */
+  workspaceRoots?: string[];
   /** 模型 API Key（daemon 端可按需忽略） */
   apiKey?: string;
   /** Agent 预设名 */
