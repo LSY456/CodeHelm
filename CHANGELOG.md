@@ -98,6 +98,20 @@
 
 ### 修复
 
+- **轨迹脱敏补齐现代凭据格式**。规则表此前只认 OpenAI `sk-`、GitHub `ghp_` 一族、AWS `AKIA`、
+  Slack、`Bearer` 与「键=值」几种形态，于是 Google API Key（`AIza…`）、GitHub fine-grained PAT
+  （`github_pat_…`）、GitLab PAT（`glpat-…`）、Anthropic（`sk-ant-…`）、Stripe（`sk_live_…`，
+  与 `sk-` 只差一个分隔符，旧规则一条都不命中）以及 PEM 私钥都会被原样写进
+  `.dsh/trajectory/*.jsonl` —— 那份文件是明文审计日志，落进去等于泄了。
+  PEM 按**整块**处理，并拆成两条：完整块（BEGIN…END）与**半截块**（输出被截断、END 行丢了）。
+  半截块只吃掉 BEGIN 之后连续的 base64 行、不碰后面的普通文本 —— 一条被截断的私钥不该把整段
+  日志一起吞掉。正文设 16 KB 上限并惰性匹配，避免「只有 BEGIN」时对整段输出反复回溯。
+  刻意**不做**「长度像密钥就脱」：那会把正常哈希、构建 ID、base64 输出一起打码，审计价值归零；
+  没有固定前缀的自建服务随机串仍靠「键=值」规则兜，认不出来就认不出来。
+  规则顺序也随之写进注释：越具体的越靠前，整块的东西（私钥）最先处理。
+  新增 8 例单测（每种格式 1 例 + 完整 PEM + 半截 PEM + 不误伤 + 落盘端到端），并做了反向验证：
+  退回旧规则后 7 例格式用例全部变红。第一版有两例写成了 `KEY=` / `TOKEN=` 形态，结果被
+  「键=值」规则顺手兜住、锁不住新规则，已改成裸串。
 - **回收陈旧 daemon 不再 spawn PowerShell 做身份校验**。回收前要先确认「端口文件里那个 pid
   确实是 dsh daemon」，此前靠读对方的命令行（`Get-CimInstance Win32_Process`）实现：每次判定
   都同步起一个 `powershell.exe`，Windows 冷启动本机实测 0.8s 级、单次硬上限 3s，这期间扩展宿主
