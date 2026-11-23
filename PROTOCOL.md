@@ -314,6 +314,8 @@ session.send ──> (流式事件...) ──> approval.request ──挂起─�
 - **向后兼容是硬要求**：`.dsh/trajectory/*.jsonl` 是已落盘的审计数据，新增字段不得使历史记录不可解析
   （旧记录没有这些字段，消费方按"未知/不适用"处理即可）。
 - **脱敏覆盖所有字符串字段**（不只 `detail`）：新增字段不会成为凭据写入审计日志的旁路。
+  脱敏规则按**形状固定**的凭据前缀识别（含 Google `AIza…`、GitHub `github_pat_`、GitLab `glpat-`、
+  Anthropic `sk-ant-`、Stripe `sk_live_`），PEM 私钥整块替换为 `[REDACTED PRIVATE KEY]`。
 - 典型聚合：按 `tool + ok` 统计"哪类工具最容易失败"；按 `errorKind` 区分"策略拦下"与"用户拒绝"（二者都是
   非错误，却常被笼统记成"失败"）；对 `tokens.total`（`estimated`）求和得到**单会话成本量级**。
   注意估算值与账单无关，不得用于计费核对。

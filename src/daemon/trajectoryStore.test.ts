@@ -92,6 +92,96 @@ describe('redactSecrets', () => {
 });
 
 /**
+ * 覆盖面：现代凭据格式。
+ *
+ * 旧规则集只认 OpenAI `sk-`、GitHub 传统 Token、AWS AKIA、Slack、Bearer 与「键=值」形态，
+ * 于是 Google API Key、GitHub fine-grained PAT、PEM 私钥会整段原样落进
+ * `.dsh/trajectory/*.jsonl` —— 而轨迹是明文审计日志，落进去就等于泄了。
+ *
+ * 这里既钉「认得出来」，也钉「不误伤」：脱敏一旦开始给正常输出打码，审计价值就没了。
+ */
+describe('redactSecrets：现代凭据格式', () => {
+  // 私钥正文用一段固定 base64，各用例共用，避免每处各写一份真实感很强的假密钥
+  const PEM_BODY = 'MIIEowIBAAKCAQEA1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8S9t0U1v2W3x4Y5z6';
+
+  it('Google API Key（AIza + 35 位）整串脱敏，命令其余部分保留', () => {
+    // 故意不带 `key=` / `api_key=` 这类标签：带了就会被「键=值」规则顺手兜住，
+    // 这条用例就锁不住 Google 专用规则了。命令输出里裸奔的密钥才是真实形状。
+    const key = 'AIzaSyA1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q';
+    const out = redactSecrets(`curl 返回：${key} (HTTP 200)`);
+    expect(out).not.toContain(key);
+    expect(out).toContain('[REDACTED]');
+    expect(out).toContain('curl 返回：');
+    expect(out).toContain('(HTTP 200)');
+  });
+
+  it('GitHub fine-grained PAT（github_pat_）整串脱敏', () => {
+    const pat = 'github_pat_11ABCDEFG0abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKL';
+    const out = redactSecrets(`git push 时暴露：${pat}`);
+    expect(out).not.toContain(pat);
+    expect(out).toContain('[REDACTED]');
+  });
+
+  it('GitLab PAT（glpat-）与 Anthropic 密钥（sk-ant-）都认得', () => {
+    const gitlab = 'glpat-AbCdEfGhIjKlMnOpQrSt';
+    const anthropic = 'sk-ant-api03-AbCdEfGhIjKlMnOpQrStUvWxYz0123456789';
+    const out = redactSecrets(`打印配置：${gitlab} 与 ${anthropic}`);
+    expect(out).not.toContain(gitlab);
+    expect(out).not.toContain(anthropic);
+  });
+
+  it('Stripe 密钥用下划线分隔，不能指望 sk- 那条规则兜底', () => {
+    // 这条是真实缺口：`sk_live_…` 与 `sk-…` 只差一个分隔符，旧规则一条都不命中
+    const key = 'sk_live_AbCdEfGhIjKlMnOp1234';
+    const out = redactSecrets(`stripe-cli 输出：${key}`);
+    expect(out).not.toContain(key);
+    expect(out).toContain('[REDACTED]');
+  });
+
+  it('完整 PEM 私钥整块脱敏，块外的文本原样保留', () => {
+    const pem = `-----BEGIN RSA PRIVATE KEY-----\n${PEM_BODY}\n${PEM_BODY}\n-----END RSA PRIVATE KEY-----`;
+    const out = redactSecrets(`部署前检查：\n${pem}\n后续普通输出：done`);
+    expect(out).not.toContain(PEM_BODY);
+    expect(out).not.toContain('BEGIN RSA PRIVATE KEY');
+    expect(out).toContain('[REDACTED PRIVATE KEY]');
+    expect(out).toContain('部署前检查：');
+    expect(out).toContain('后续普通输出：done');
+  });
+
+  it('被截断的 PEM（END 行丢了）也脱敏，且不吃掉后面的输出', () => {
+    // 工具输出撞到长度上限时就是这个形态：BEGIN 与正文还在，END 被切掉
+    const pem = `-----BEGIN OPENSSH PRIVATE KEY-----\n${PEM_BODY}\n${PEM_BODY}`;
+    const out = redactSecrets(`输出（被截断）：\n${pem}\n时间戳：1700000000000`);
+    expect(out).not.toContain(PEM_BODY);
+    expect(out).toContain('[REDACTED PRIVATE KEY]');
+    expect(out).toContain('时间戳：1700000000000');
+  });
+
+  it('形状不符的普通文本原样返回（哈希、构建 ID、前缀提及都不该被打码）', () => {
+    const text = [
+      'AIza 只是前缀，后面不足 35 位不算密钥',
+      'github_pat_ 是文档里提到的前缀',
+      '唯一 ID：9f8e7d6c5b4a39281706f5e4d3c2b1a0',
+      'sha256:1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b',
+    ].join('\n');
+    expect(redactSecrets(text)).toBe(text);
+  });
+
+  it('经 append 落盘的通路上同样脱敏（jsonl 里看不到私钥正文）', () => {
+    const base = mkBase();
+    const store = new TrajectoryStore(base);
+    store.append(
+      's5',
+      rec(1, `-----BEGIN PRIVATE KEY-----\n${PEM_BODY}\n-----END PRIVATE KEY-----`),
+    );
+    store.flush();
+    const raw = fs.readFileSync(path.join(base, 's5.jsonl'), 'utf8');
+    expect(raw).not.toContain(PEM_BODY);
+    expect(raw).toContain('[REDACTED PRIVATE KEY]');
+  });
+});
+
+/**
  * P2-8：结构化字段也要脱敏，且不能破坏历史记录的可读性。
  *
  * 旧实现只对 `detail` 调 redactSecrets —— 每加一个字段就多一条未经脱敏的明文通道。

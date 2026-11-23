@@ -24,7 +24,11 @@
    执行时受 cwd 约束、环境变量最小化（剥离 token/密钥）、超时整棵进程树终止；
    Linux 检测到 bubblewrap 时改用命名空间隔离（只读根 + 工作区外不可写 + 网络隔离）。
 6. **改动人审**：文件修改一律先经 Diff 审查（`file.patch.pending` → 用户 accept 后落盘），Agent 不直接写盘。
-7. **密钥脱敏**：轨迹持久化前对密钥 / Token / 密码词面统一脱敏；轨迹目录 `0700`、文件 `0600`。
+7. **密钥脱敏**：轨迹持久化前对密钥 / Token / 密码 / 私钥词面统一脱敏。格式固定的凭据按前缀与长度
+   精确识别（OpenAI `sk-`、Anthropic `sk-ant-`、Stripe `sk_live_`/`sk_test_`、GitHub `ghp_`/`github_pat_`、
+   GitLab `glpat-`、Google `AIza…`、AWS `AKIA…`、Slack `xox?-`、`Bearer`），PEM 私钥按**整块**处理
+   （含输出被截断、只剩 BEGIN 与正文的半截块）；轨迹目录 `0700`、文件 `0600`。
+   **不覆盖**的是没有固定形状的自建服务随机串 —— 认不出来的宁可漏，也不对普通哈希/构建 ID 打码。
 8. **Webview 隔离**：CSP `default-src 'none'` + nonce 脚本；Webview 无网络权限，仅经扩展中转。
 9. **长期记忆写入必过审批**：模型只能通过 `remember` 工具*提议*一条内容，落地前一律走人工审批
    （`approval.request { tool: 'remember' }`，Webview 渲染为「建议记住」卡片）；拒绝则明确回灌"没有记住"。
