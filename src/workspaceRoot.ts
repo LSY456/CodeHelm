@@ -44,14 +44,19 @@ export function resolveWorkspaceRoot(
  * `NO_WORKSPACE_REASON` 同源同文件，改口径时不会漏掉某个调用点；同时它是纯函数，
  * 单测能直接钉住措辞，不用起一个 vscode 宿主。
  *
- * 措辞上必须点明「会报路径越界」：否则用户在第二个文件夹里被拒时，看到的是"越权"，
- * 会往权限/安全配置的方向排查，而真实原因只是"dsh 只认一个根"。
+ * 措辞必须同时讲清三件事，少一件都会让用户走弯路：
+ * ① 读写范围是**全部**文件夹（此前是"只有第一个"，那句"请单独打开那个文件夹"已作废）；
+ * ② `.dsh/`、快照、日志仍只以主根为准 —— 在别的文件夹里 `ls .dsh` 为空、找不到刚才的
+ *    会话记录都不是 bug，而是"一次会话只有一份记录"的必然结果；
+ * ③ 命令的初始目录也是主根，`bash_execute` 没有 cwd 参数，要换目录只能自己写 `cd`。
  */
 export function multiRootNoticeText(root: string, otherRoots: readonly string[]): string | null {
   if (otherRoots.length === 0) return null;
+  const allRoots = [root, ...otherRoots];
   return (
-    `多根工作区：dsh 只作用于第一个文件夹 ${root}，其余 ${otherRoots.length} 个文件夹不在它的读写范围内：\n` +
-    otherRoots.map((r) => `· ${r}`).join('\n') +
-    '\n在那些文件夹里的文件上读写会报「路径越界」—— 那是范围限制，不是权限问题。需要 Agent 处理它们时，请单独打开那个文件夹。'
+    `多根工作区：dsh 可读写全部 ${allRoots.length} 个文件夹：\n` +
+    allRoots.map((r) => `· ${r}`).join('\n') +
+    `\n会话记录、快照与日志只落在主根的 .dsh/ 下（${root}），在其它文件夹里找不到它们不是错误；` +
+    '命令的初始目录也以主根为准，需要换目录时请在对话里直接写 cd。'
   );
 }

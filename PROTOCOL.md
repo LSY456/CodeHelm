@@ -39,7 +39,7 @@ VSCode 扩展与 dsh Agent Daemon 之间通过 **JSON-RPC 2.0 over WebSocket** �
 
 | method | params | result |
 | --- | --- | --- |
-| `initialize` | `{ workspaceRoot, apiKey?, preset?, model?, capabilities?, memoryEnabled?, client: {name, version} }` | `{ daemonVersion, protocolVersion, capabilities, sessionId?, agent, agentReason?, buildId?, pid? }` |
+| `initialize` | `{ workspaceRoot, workspaceRoots?, apiKey?, preset?, model?, capabilities?, memoryEnabled?, client: {name, version} }` | `{ daemonVersion, protocolVersion, capabilities, sessionId?, agent, agentReason?, buildId?, pid? }` |
 | `session.create` | `{ id?, title? }` | `{ sessionId, title? }` |
 | `session.send` | `{ sessionId?, prompt, attachments?, planMode? }` | `{ sessionId, accepted }` |
 | `session.cancel` | `{ sessionId }` | `{ canceled }` |
@@ -61,6 +61,11 @@ VSCode 扩展与 dsh Agent Daemon 之间通过 **JSON-RPC 2.0 over WebSocket** �
 指纹，客户端拿它和自己那份比对就能判断对方是不是旧构建；`pid` 是 daemon 自报的进程号，客户端
 用它确认「端口文件里记的 pid 就是刚连上的这个进程」，确认后才动手结束它 —— 只凭端口文件里的
 pid 直接 kill，在文件被改写或 pid 被复用时就会杀错进程。旧版 daemon 不返回 `pid`。
+
+`initialize.workspaceRoots`（可选）是多根工作区里**全部**文件夹的路径，第一个即 `workspaceRoot`。
+它只是"客户端申报"：真正生效的边界来自 daemon 启动参数 `--workspace`（可重复出现，第一个为主根）。
+两者不一致时 daemon 只记一条告警、仍以 argv 为准 —— 旧客户端可能传同一路径的另一种写法
+（大小写差异、Windows 8.3 短名），硬拒会把本该正常的连接打断。旧版 daemon 忽略该字段。
 
 ### 脏文档同步（`workspace.syncDirty`，P0-1）
 

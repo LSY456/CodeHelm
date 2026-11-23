@@ -253,6 +253,29 @@ export function isDshDaemonCommandLine(
   return new RegExp(`--workspace\\s+"?${escapeRegExp(root)}"?(\\s|$)`).test(command);
 }
 
+/**
+ * 组装内置 daemon 的启动参数（`--workspace` 每个根一组）。
+ *
+ * 为什么单独成函数：漏传一个根**不会**让 daemon 起不来，只会让那个文件夹在运行时全部报
+ * `-32012`，而文案说的是"路径越界" —— 端到端跑很难认出是参数少了一个。抽成纯函数后
+ * 可以一个断言钉住"N 个根就是 N 组参数，且第一个是主根"。
+ */
+export function buildDaemonArgs(
+  daemonScript: string,
+  portFile: string,
+  roots: readonly string[],
+): string[] {
+  return [
+    daemonScript,
+    '--port',
+    '0',
+    '--port-file',
+    portFile,
+    // daemon 侧按出现顺序收集，`[0]` 即主根：`.dsh/`、命令初始 cwd 都以它为准
+    ...roots.flatMap((dir) => ['--workspace', dir]),
+  ];
+}
+
 export class DaemonManager {
   readonly client = new DshClient({ url: '', token: '' });
   private status: DaemonStatus = 'stopped';
@@ -272,6 +295,14 @@ export class DaemonManager {
   private agentInfo: AgentInfo = {};
   /** 本次启动解析出的工作区根（`start()` 单点写入；握手 / 端口文件 / 陈旧回收都读它） */
   private workspaceRoot = '';
+  /**
+   * 多根工作区里的全部文件夹（`workspaceRoot` 恒等于它的第一个）。
+   *
+   * 与 `workspaceRoot` 分开存而不是每次从 vscode 重算：`handshake()` 与 `spawnBundled()`
+   * 分别发生在「连接」和「拉起」两个时机，各自重算一遍就要解析两次 workspaceFolders ——
+   * 用户中途增删文件夹时两处会读到不同的值，而 daemon 只有一个范围。
+   */
+  private workspaceRoots: string[] = [];
 
   constructor(opts: DaemonManagerOptions) {
     this.opts = opts;
@@ -333,6 +364,7 @@ export class DaemonManager {
     if (gate.blocked) {
       logger.warn(`工作区未受信任，不启动 daemon：${gate.statusDetail}`);
       this.workspaceRoot = '';
+      this.workspaceRoots = [];
       this.setStatus('restricted', gate.statusDetail);
       return;
     }
@@ -342,13 +374,15 @@ export class DaemonManager {
     if (!ws.ok) {
       logger.warn(`未打开文件夹，不启动 daemon：${ws.reason}`);
       this.workspaceRoot = '';
+      this.workspaceRoots = [];
       this.setStatus('disabled', ws.reason);
       return;
     }
     if (ws.folderCount > 1) {
-      logger.info(`多根工作区：dsh 只作用于第一个文件夹 ${ws.root}（共 ${ws.folderCount} 个）`);
+      logger.info(`多根工作区：可读写全部 ${ws.folderCount} 个文件夹，主根为 ${ws.root}`);
     }
     this.workspaceRoot = ws.root;
+    this.workspaceRoots = ws.roots;
     const mode = vscode.workspace.getConfiguration('dsh').get<string>('daemon.mode', 'auto');
     logger.info(`daemon.start: mode=${mode}`);
     if (mode === 'none') {
@@ -411,6 +445,9 @@ export class DaemonManager {
         : cfg.get<string>('apiKey', '');
       const result = await this.client.request<InitializeResult>(METHODS.Initialize, {
         workspaceRoot,
+        // 把全部根一起报上去。daemon 的裁决点始终是启动参数 `--workspace`，这里只是让它
+        // 能核对「客户端以为的范围」；两者不一致时 daemon 只告警，不会因此拒绝连接。
+        workspaceRoots: this.workspaceRoots.length > 0 ? this.workspaceRoots : undefined,
         apiKey,
         preset: cfg.get<string>('preset', 'default'),
         model: {
@@ -608,16 +645,14 @@ export class DaemonManager {
       throw new Error(`未找到内置 daemon: ${daemonScript}（请先运行 npm run build）`);
     }
     const portFile = path.join(workspaceRoot, PORT_FILE_REL);
+    // 兜底成 `[workspaceRoot]`：单测可能直接调到这里而没走 start()，此时字段还是空的
+    const roots = this.workspaceRoots.length > 0 ? this.workspaceRoots : [workspaceRoot];
     return await new Promise<{ port: number; token: string }>((resolve, reject) => {
-      const child = cp.spawn(
-        process.execPath,
-        [daemonScript, '--port', '0', '--port-file', portFile, '--workspace', workspaceRoot],
-        {
-          env: { ...process.env, DSH_DAEMON_TOKEN: token },
-          stdio: ['ignore', 'pipe', 'pipe'],
-          windowsHide: true,
-        },
-      );
+      const child = cp.spawn(process.execPath, buildDaemonArgs(daemonScript, portFile, roots), {
+        env: { ...process.env, DSH_DAEMON_TOKEN: token },
+        stdio: ['ignore', 'pipe', 'pipe'],
+        windowsHide: true,
+      });
       this.child = child;
       let stdout = '';
       const timer = setTimeout(() => {

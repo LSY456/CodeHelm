@@ -360,11 +360,11 @@ export class WebviewPanelHost {
   }
 
   /**
-   * 多根工作区：面板明说「只作用于第一个文件夹」（批次 B-3①）。
+   * 多根工作区：面板明说「读写范围」与「记录落在哪」的差别（批次 B-3①，S3 后改口径）。
    *
-   * 当前口径是**单根 + 显式告知**，不是真支持多根：daemon 的路径护栏只认一个 root，
-   * 越界时只会回「路径越界」。不提前说明的话，用户在第二个文件夹里的读写被拒时，
-   * 读到的是"越权"，会往权限/安全配置方向排查，而真实原因只是范围限制。
+   * 现在的行为是**真·多根**：读写覆盖全部文件夹，但 `.dsh/`、快照、日志与命令初始目录仍以
+   * 主根为准。不提前说明的话，用户在第二个文件夹里 `ls .dsh` 为空、或找不到刚才的对话记录时，
+   * 会往"权限不足"或"数据丢了"的方向排查 —— 两者都不是真实原因。
    *
    * 每个 surface 就绪都会走 `ready`（侧边栏 + 编辑器面板 + 窗口重载），因此必须有一
    * 次性闸门，否则同一条提示会重复出现。folder 一变就要重新提示的场景不在本次范围：
@@ -375,10 +375,8 @@ export class WebviewPanelHost {
     const folders = vscode.workspace.workspaceFolders ?? [];
     const ws = resolveWorkspaceRoot(folders);
     if (!ws.ok) return;
-    const text = multiRootNoticeText(
-      ws.root,
-      folders.slice(1).map((f) => f.uri.fsPath),
-    );
+    // 用 `ws.roots.slice(1)` 而不是再遍历一次 folders：两处取法不同迟早会不一致
+    const text = multiRootNoticeText(ws.root, ws.roots.slice(1));
     if (!text) return;
     this.multiRootNoticePosted = true;
     this.post({ kind: 'event', method: 'notice', params: { text } });
