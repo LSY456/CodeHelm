@@ -126,6 +126,19 @@
   形态：token 为 `undefined` 时模板串会拼出 `"Bearer undefined"` —— 那是一条**可预测的口令**，
   同样被首行拦下（且不抛错）。改写了 1 例（6 条断言，含非字符串）；反向验证：停用短路后该例
   立刻变红（`expected true to be false`）。
+- **高危程序的路径 / 扩展名写法绕过「只允许整条信任」的限制**。信任规则的脱敏模板是「程序 + 首个参数」，
+  高危程序（`rm`/`del`/`format`/`kill`/`chmod`…）只允许生成整条 exact；但判定时是拿 `programOf()` 的
+  原始首 token 与清单做字符串精确比对，于是同一程序的其它写法全部落在清单外：`/bin/rm -rf dist`、
+  `./rm`、`..\bin\del`、`rm.exe`、`DEL.CMD`、`C:\Windows\System32\format.com`、`'rm' -rf /`。
+  这些命令会被**错误地**派生成宽松前缀（`prefix:/bin/rm -rf`）—— 用户批准「删 `dist`」就等于批准了
+  此后的「删 `/`」。现在 `programOf()` 先规范化再比对：引号开头的命令按成对引号取程序（否则引号本身
+  就让 token 解析落空）、取路径最后一段（POSIX 与 Windows 分隔符都当分隔符）、剥掉尾部点与空格
+  （Win32 会吃掉 `del.` 的尾点）、剥掉 `.exe/.com/.cmd/.bat`、统一小写。四步都只会让判定更严，
+  而规则模板仍由原始 token 拼出，因此**既有 prefix 规则与已落盘的 `trust.json` 都不需要迁移**。
+  比对的是「路径最后一段 + 剥扩展名后的全名」，不做子串匹配：`rmtool`、`format-report.js` 照旧走前缀。
+  新增 7 例单测；反向验证（把 `programOf` 退回旧写法）后 6 例变红 —— 剩下的那例是「不误伤」守卫，
+  本就该两个方向都绿。**仍未覆盖**：解释器 / 包装器前缀（`cmd /c`、`sh -c`、`env rm`、`xargs rm`）
+  解析出的是解释器本身，不在这条判定范围内（见 `SECURITY.md` 残余风险）。
 - **轨迹脱敏补齐现代凭据格式**。规则表此前只认 OpenAI `sk-`、GitHub `ghp_` 一族、AWS `AKIA`、
   Slack、`Bearer` 与「键=值」几种形态，于是 Google API Key（`AIza…`）、GitHub fine-grained PAT
   （`github_pat_…`）、GitLab PAT（`glpat-…`）、Anthropic（`sk-ant-…`）、Stripe（`sk_live_…`，

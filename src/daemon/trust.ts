@@ -8,7 +8,9 @@
  *  - 规则脱敏：不是存命令全文，而是生成「程序 + 首个参数」的 prefix 模板
  *    （npm run build -> "npm run"），可疑参数/路径信息不落白名单；
  *  - 高危程序（rm/del/format…）禁止生成宽松前缀规则，只允许整条精确匹配
- *    （exact），迫使用户对破坏性命令逐次审批；
+ *    （exact），迫使用户对破坏性命令逐次审批；判定前程序名先规范化
+ *    （取路径最后一段、剥 .exe/.com/.cmd/.bat、统一小写、剥引号，见 `programOf`），
+ *    否则 `/bin/rm`、`rm.exe`、`'rm'` 这些写法会绕过清单；
  *  - 复合命令（`&&`、`;`、`|`、`$(...)`、重定向…）既**不生成**前缀规则，也**不命中**
  *    前缀规则：前缀只代表"这一个程序 + 这一种用法"，而连接符能在其后追加任意命令，
  *    放行一次就等于把此后所有命令的审批一起关掉（见 `isCompoundCommand`）；
@@ -75,10 +77,41 @@ export function isCompoundCommand(command: string): boolean {
   return COMPOUND_COMMAND_PATTERN.test(command);
 }
 
-/** 从命令串解析出程序名（忽略管道/重定向/环境变量前缀）。 */
+/**
+ * 从命令串解析出「可直接与高危清单比较」的程序名。
+ *
+ * 只做首 token 截取是不够的：高危清单里是 `rm`、`del`、`format.com` 这类短名，
+ * 而命令行里同一程序会写成 `/bin/rm`、`./rm`、`..\bin\del`、`rm.exe`、`DEL.CMD`、
+ * `C:\Windows\System32\format.com`、`'rm' -rf /`。这些写法如果原样去比对，
+ * 一律落在清单外 → 高危判定被击穿 → 派生出 `prefix:/bin/rm -rf` 这种宽松规则，
+ * 用户批准「删 dist」就顺带批准了「删 /」。所以这里统一规范化：
+ *  1. 引号开头的命令按成对引号取程序（否则引号本身会吃掉整个 token）；
+ *  2. 取路径最后一段（POSIX 与 Windows 分隔符都当作分隔符）；
+ *  3. 剥掉尾部点/空格（Win32 会吃掉 `del.`、`del ` 的尾部字符）；
+ *  4. 剥掉可执行扩展名，最后统一小写（Windows 文件名大小写不敏感）。
+ *
+ * 取路径最后一段、按两种分隔符切、统一小写，都只会让判定更严（多要求一次审批），
+ * 不会放宽，因此对既有 prefix 规则没有影响：规则模板仍由原始 token 拼出。
+ *
+ * 已知未覆盖：解释器/包装器前缀（`cmd /c`、`sh -c`、`env rm`、`xargs rm`），
+ * 程序名解析出的是解释器本身，不在这里的判定范围内。
+ */
 export function programOf(command: string): string {
-  const m = command.trim().match(/^([^\s|&;<>()"'`]+)/);
-  return m ? m[1] : '';
+  const trimmed = command.trim();
+  // 引号开头：`"C:\Program Files\rm.exe" -rf x`、`'rm' -rf x`
+  const quoted = trimmed.match(/^(['"])([\s\S]*?)\1/);
+  let token: string;
+  if (quoted) {
+    token = quoted[2];
+  } else {
+    const plain = trimmed.match(/^([^\s|&;<>()"'`]+)/);
+    token = plain ? plain[1] : '';
+  }
+  // 路径最后一段：`/bin/rm` -> `rm`、`..\bin\del` -> `del`
+  const base = token.split(/[\\/]/).pop() ?? '';
+  // 尾部点/空格 -> 可执行扩展名 -> 小写
+  const name = base.replace(/[.\s]+$/, '').replace(/\.(exe|com|cmd|bat)$/i, '');
+  return name.toLowerCase();
 }
 
 /**
