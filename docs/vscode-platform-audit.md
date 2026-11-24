@@ -84,7 +84,7 @@
 2. **Webview 安全三层**：CSP + nonce（脚本）、样式内联、DOMPurify 净化；脚本资源 URI 带内容指纹。
 3. **CI 四段 + 发布流**：`npm audit --omit=dev`（高危阻断）+ OSV-Scanner、双 OS 测试矩阵、
    真实扩展宿主集成测试（xvfb）、main 打包 artifact、tag 触发 GitHub Release。
-4. **体积自守**：日志轮转（`logFile.maxBytes`）、轨迹 5MB 轮转、`.dsh` 0600 权限；
+4. **体积自守**：日志轮转（`logFile.maxBytes`）、轨迹 5MB 轮转、`.dsh` 私有化（POSIX 用 0600 / Windows 改 DACL）；
    `vsce ls` 实测 VSIX 仅 37 文件 / ~230 KB，`node_modules` 只带了 `ws`（必需）。
 5. **测试基线**：25 文件 / 381 例单测 + 端到端冒烟 + 协议"第二实现"冒烟（Python 标准库 daemon）。
 6. `.vscodeignore` 精简、`vscode:prepublish` 挂钩、README/CHANGELOG/LICENSE 由 vsce 强制保留（实测在包内）。

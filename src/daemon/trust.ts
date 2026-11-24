@@ -12,13 +12,16 @@
  *  - 复合命令（`&&`、`;`、`|`、`$(...)`、重定向…）既**不生成**前缀规则，也**不命中**
  *    前缀规则：前缀只代表"这一个程序 + 这一种用法"，而连接符能在其后追加任意命令，
  *    放行一次就等于把此后所有命令的审批一起关掉（见 `isCompoundCommand`）；
- *  - 精确匹配优先于前缀匹配；规则持久化于 .dsh/trust.json（0600），用户可审阅/删除；
+ *  - 精确匹配优先于前缀匹配；规则持久化于 .dsh/trust.json，用户可审阅/删除。可读范围：POSIX 靠
+ *    目录 0700 / 文件 0600；Windows 上 `mode` 只切只读位、碰不到 DACL，实际隔离靠 `.dsh/` 的
+ *    DACL 收紧（`shared/dshDir.ts#hardenDshDirAcl`）—— 承诺"0600"在那边原本等于没做；
  *  - 匹配边界：prefix 规则 "npm run" 命中 "npm run test"，但绝不命中 "npm runall"。
  *
  * 纯逻辑 + 文件依赖注入，便于确定性测试。
  */
 import * as fs from 'fs';
 import * as path from 'path';
+import { ensureDshDir } from '../../shared/dshDir';
 import { TrustRuleData } from '../../shared/protocol';
 
 /** 内部别名：规则数据即规则（id 即键）。 */
@@ -147,7 +150,8 @@ export class TrustStore {
 
   private persist(): void {
     try {
-      fs.mkdirSync(path.dirname(this.opts.file), { recursive: true });
+      // 走 .dsh 的统一入口：目录已存在时是空操作，缺了就建并顺带收紧 ACL / 写自守 .gitignore
+      ensureDshDir(path.dirname(this.opts.file));
       fs.writeFileSync(
         this.opts.file,
         JSON.stringify({ rules: [...this.rules.values()] }, null, 2),

@@ -7,8 +7,14 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { DSH_DIR_NAME, DSH_GITIGNORE_CONTENT, dshDirPath, ensureDshDir } from './dshDir';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  DSH_DIR_NAME,
+  DSH_GITIGNORE_CONTENT,
+  dshDirPath,
+  ensureDshDir,
+  hardenDshDirAcl,
+} from './dshDir';
 
 let base: string;
 
@@ -65,5 +71,102 @@ describe('ensureDshDir：.dsh 的自我封闭', () => {
     const blocker = path.join(base, 'blocker');
     fs.writeFileSync(blocker, 'x');
     expect(() => ensureDshDir(path.join(blocker, DSH_DIR_NAME))).not.toThrow();
+  });
+});
+
+/**
+ * Windows 上没有文件模式：`mode: 0o600` 只切只读位，碰不到 DACL。
+ * 所以"0600"这句话在 Windows 上靠的是这里改 ACL，参数一错就等于什么都没做。
+ */
+describe('hardenDshDirAcl：Windows 上真改 DACL', () => {
+  it('非 Windows 直接跳过（POSIX 的 0o700 已经是真权限位）', () => {
+    const calls: string[][] = [];
+    const result = hardenDshDirAcl(path.join(base, '.dsh'), {
+      platform: 'linux',
+      run: (_file, args) => calls.push([...args]),
+    });
+    expect(result).toBe('skipped');
+    expect(calls).toHaveLength(0);
+  });
+
+  it('Windows：去继承、只授权属主 + SYSTEM + Administrators，且**不带 /T**', () => {
+    const calls: { file: string; args: string[] }[] = [];
+    const result = hardenDshDirAcl(path.join(base, '.dsh'), {
+      platform: 'win32',
+      user: 'PC\\alice',
+      run: (file, args) => calls.push({ file, args: [...args] }),
+    });
+
+    expect(result).toBe('done');
+    expect(calls).toHaveLength(1);
+    expect(calls[0].file).toBe('icacls');
+    const args = calls[0].args;
+    expect(args).toContain('/inheritance:r');
+    expect(args).toContain('PC\\alice:F');
+    expect(args).toContain('PC\\alice:(OI)(CI)F');
+    // 用 SID 而不是名字：多语言 Windows 上 BUILTIN\Administrators 会被本地化
+    expect(args).toContain('*S-1-5-32-544:(OI)(CI)F');
+    expect(args).toContain('*S-1-5-18:(OI)(CI)F');
+    // 回归点：带 /T 时 (OI)(CI) 会把既有子文件的 ACE 清空，之后属主自己读也是 EPERM（实测）
+    expect(args).not.toContain('/T');
+  });
+
+  it('同一目录只起一次 icacls；大小写不同算同一目录（Windows 路径不区分大小写）', () => {
+    let runs = 0;
+    const dir = path.join(base, 'once', '.dsh');
+    const opts = {
+      platform: 'win32' as const,
+      user: 'PC\\alice',
+      run: () => {
+        runs++;
+      },
+    };
+
+    expect(hardenDshDirAcl(dir, opts)).toBe('done');
+    expect(hardenDshDirAcl(dir.toUpperCase(), opts)).toBe('cached');
+    expect(runs).toBe(1);
+  });
+
+  it('icacls 失败（组策略禁用 / FAT 不支持 ACL）不抛错，降级为 failed 并只警告一次', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const dir = path.join(base, 'denied', '.dsh');
+      const opts = {
+        platform: 'win32' as const,
+        user: 'PC\\alice',
+        run: () => {
+          throw new Error('Access is denied.');
+        },
+      };
+      expect(hardenDshDirAcl(dir, opts)).toBe('failed');
+      // 第二次不会再试、也不会再刷一行
+      expect(hardenDshDirAcl(dir, opts)).toBe('cached');
+      expect(warn).toHaveBeenCalledTimes(1);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('取不到用户名时跳过 —— 不能假装收紧成功', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const calls: string[][] = [];
+    try {
+      const result = hardenDshDirAcl(path.join(base, 'nouser', '.dsh'), {
+        platform: 'win32',
+        user: '',
+        run: (_file, args) => calls.push([...args]),
+      });
+      expect(result).toBe('skipped');
+      expect(calls).toHaveLength(0);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it.runIf(process.platform === 'win32')('ensureDshDir 确实调了收紧（第二次必为 cached）', () => {
+    const dir = dshDirPath(base);
+    ensureDshDir(dir);
+    // 没被 ensureDshDir 处理过的目录，这里会再跑一次 → 返回 'done'（本机 icacls 可用时）
+    expect(hardenDshDirAcl(dir)).not.toBe('done');
   });
 });

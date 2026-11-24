@@ -128,6 +128,19 @@
   新增 8 例单测（每种格式 1 例 + 完整 PEM + 半截 PEM + 不误伤 + 落盘端到端），并做了反向验证：
   退回旧规则后 7 例格式用例全部变红。第一版有两例写成了 `KEY=` / `TOKEN=` 形态，结果被
   「键=值」规则顺手兜住、锁不住新规则，已改成裸串。
+- **【安全】`.dsh/` 在 Windows 上原本没有「仅属主可读」这回事**。代码与 `SECURITY.md` 一直声明轨迹
+  目录 `0700`、文件 `0600`，但这只是 POSIX 的文件模式：Windows 上 `fs.chmodSync` 与
+  `mkdirSync({ mode })` 只切只读位，碰不到 NTFS 的 DACL。本机实测 —— 以 `mode: 0o600` 建出来的文件
+  `stat().mode` 仍是 `0o666`，ACL 仍是父目录继承的那几条（含 `CodexSandboxUsers` 与一个陌生 SID）：
+  同机其他标准用户照样能读 `.dsh/` 下的对话全文、工具轨迹与信任规则。
+  现在 Windows 上改为直接改 DACL：`.dsh/` 去掉继承，只留「当前用户 + `SYSTEM` + `Administrators`」，
+  并以 `(OI)(CI)` 让此后创建的子目录与文件自动继承 —— 一次调用覆盖 trajectory / snapshots / logs /
+  trust.json / memory.json / history.json。保留后两者不算放水：它们等价于 POSIX 的 root，而 root 本来
+  就绕得过 `0600`；去掉只会让备份、杀软与管理员排障一起失效。POSIX 行为一字未变，`mode` 保留。
+  两个实测细节写进了注释：① **不能带 `/T`** —— `(OI)(CI)` 只作用于子项、不作用于对象自身，带 `/T`
+  时既有子文件的 ACE 会被清空，之后连属主自己读都是 `EPERM`（本机复现）；② 每个目录每进程只跑一次
+  `icacls`（本机 58ms），失败（组策略禁用 / FAT-exFAT / 不支持 ACL 的网络盘）只警告一次就降级，
+  不允许它挡住 Agent。新增 5 例单测 + 1 例「`ensureDshDir` 确实调了收紧」的接线断言。
 - **回收陈旧 daemon 不再 spawn PowerShell 做身份校验**。回收前要先确认「端口文件里那个 pid
   确实是 dsh daemon」，此前靠读对方的命令行（`Get-CimInstance Win32_Process`）实现：每次判定
   都同步起一个 `powershell.exe`，Windows 冷启动本机实测 0.8s 级、单次硬上限 3s，这期间扩展宿主
