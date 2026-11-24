@@ -62,6 +62,77 @@ describe('programOf / 规则生成（脱敏与高危分级）', () => {
   });
 });
 
+describe('programOf 规范化：路径 / 扩展名 / 大小写 / 引号', () => {
+  it('路径前缀被剥成裸程序名（POSIX 与 Windows 分隔符都算）', () => {
+    expect(programOf('/bin/rm -rf x')).toBe('rm');
+    expect(programOf('./rm -rf x')).toBe('rm');
+    expect(programOf('/usr/local/bin/dd if=a of=b')).toBe('dd');
+    expect(programOf('..\\bin\\del /s /q')).toBe('del');
+    expect(programOf('C:\\Windows\\System32\\format.com C:')).toBe('format');
+  });
+
+  it('可执行扩展名与大小写被归一', () => {
+    expect(programOf('rm.exe -rf dist')).toBe('rm');
+    expect(programOf('DEL.CMD /s /q x')).toBe('del');
+    expect(programOf('RM -rf dist')).toBe('rm');
+    expect(programOf('TaskKill.EXE /F /IM node.exe')).toBe('taskkill');
+    // Win32 会吃掉尾部点与空格：`del.` 与 `del` 是同一个文件
+    expect(programOf('del. /q x')).toBe('del');
+  });
+
+  it('引号包住的程序名按成对引号取（否则引号让 token 解析落空）', () => {
+    expect(programOf("'rm' -rf /")).toBe('rm');
+    expect(programOf('"C:\\Program Files\\Git\\usr\\bin\\rm.exe" -rf dist')).toBe('rm');
+  });
+
+  it('普通命令的解析结果不变（收严不影响既有用法）', () => {
+    expect(programOf('npm run build')).toBe('npm');
+    expect(programOf('git status')).toBe('git');
+    expect(programOf('node.exe script.js')).toBe('node');
+  });
+});
+
+describe('高危判定不被路径/扩展名变体击穿', () => {
+  const destructive = [
+    '/bin/rm -rf dist',
+    './rm -rf dist',
+    '..\\bin\\del /s /q dist',
+    'rm.exe -rf dist',
+    'DEL.CMD /s /q C:\\temp',
+    'C:\\Windows\\System32\\format.com C:',
+    'RM -RF DIST',
+    "'rm' -rf /",
+    '"C:\\Program Files\\Git\\usr\\bin\\rm.exe" -rf dist',
+    'taskkill.exe /F /IM node.exe',
+    'dd.exe if=/dev/zero of=/dev/sda',
+    'kill.EXE -9 1',
+  ];
+
+  it('一律生成 exact，不派生宽松前缀', () => {
+    for (const cmd of destructive) {
+      expect(buildRuleForCommand(cmd, 1000).kind).toBe('exact');
+    }
+  });
+
+  it('批准「删 dist」不会顺带批准「删 /」（真实利用路径）', () => {
+    const rule = buildRuleForCommand('/bin/rm -rf dist', 1000);
+    expect(rule.kind).toBe('exact');
+    expect(ruleMatches(rule, '/bin/rm -rf /')).toBe(false);
+    expect(ruleMatches(rule, '/bin/rm -rf dist')).toBe(true);
+  });
+
+  it('名字里只是含有高危词的程序照旧走前缀（不误伤）', () => {
+    // 只看"路径最后一段 + 扩展名剥离后的全名"，不做子串匹配
+    expect(buildRuleForCommand('rmtool --help', 1).kind).toBe('prefix');
+    expect(buildRuleForCommand('format-report.js --out x', 1).kind).toBe('prefix');
+    expect(buildRuleForCommand('gdd --count', 1).kind).toBe('prefix');
+    // 普通程序的 .exe 写法仍保留前缀（收严只针对高危清单）
+    const r = buildRuleForCommand('git.exe status', 1);
+    expect(r.kind).toBe('prefix');
+    expect(r.pattern).toBe('git.exe status');
+  });
+});
+
 describe('ruleMatches：匹配边界（真实场景）', () => {
   const prefix = { id: 'p', kind: 'prefix' as const, pattern: 'npm run', createdAt: 0 };
   const exact = { id: 'e', kind: 'exact' as const, pattern: 'rm -rf dist', createdAt: 0 };
