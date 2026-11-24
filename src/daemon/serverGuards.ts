@@ -31,6 +31,10 @@ export interface HandshakeInfo {
 /**
  * 握手放行判定：Authorization 必须**精确等于** `Bearer <token>`，且**不得**携带 Origin。
  *
+ * - **空 token 一律拒绝（fail-closed）**：放它过去的话，期望值会退化成 SHA-256(`"Bearer "`)
+ *   —— 那是一条"谁都背得出来"的字符串，一次配置异常就把鉴权降级成"发 `Bearer ` 即通过"。
+ *   `index.ts` 已经在启动时 `if (!args.token) exit(1)`，这里是**第二道门**：判定函数自己不能
+ *   带"空 token 就放行"的语义，否则换一个启动器（库调用、嵌入、测试）就漏了。
  * - **Origin 非空即拒绝**：浏览器发起的 WebSocket 一律带 Origin，而扩展宿主用的 Node
  *   `ws` 客户端不带。本机任意页面都能访问 127.0.0.1，若不拒 Origin，一个被注入的网页
  *   就能连上 daemon 发请求（CSWSH，跨站 WebSocket 劫持）。这是本函数存在的主要理由。
@@ -40,6 +44,10 @@ export interface HandshakeInfo {
  * - 顺序无关紧要（两个条件都必须为真），但先判 token 再判 Origin 与旧实现一致。
  */
 export function verifyHandshake(info: HandshakeInfo, token: string): boolean {
+  // 类型上 token 已是 string，但运行期可能是 undefined / null（JS 调用方、配置透传）：
+  // 不先拦住的话，模板串会拼出 "Bearer undefined"，反而变成一条可预测的"口令"。
+  if (typeof token !== 'string' || token.length === 0) return false;
+
   const auth = info.authorization ?? '';
 
   // 不用 `auth !== \`Bearer ${token}\``：字符串比较在第一个不同字符处就返回，

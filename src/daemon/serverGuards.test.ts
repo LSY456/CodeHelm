@@ -87,10 +87,18 @@ describe('verifyHandshake（P1-17 握手鉴权）', () => {
     expect(verifyHandshake({ authorization: 'Bearer 令牌' }, TOKEN)).toBe(false);
   });
 
-  it('token 为空时只接受字面 "Bearer "（服务端不该走到这里，但判定需自洽）', () => {
-    expect(verifyHandshake({ authorization: 'Bearer ' }, '')).toBe(true);
+  it('空 / 非字符串 token 一律拒绝（fail-closed）', () => {
+    // 旧判定的漏洞形态：空 token 会被拼成 "Bearer "，于是发一条 `Authorization: Bearer `
+    // 就能通过 —— 配置异常不该把鉴权悄悄关掉。现在判定在首行短路，与 authorization 无关。
+    expect(verifyHandshake({ authorization: 'Bearer ' }, '')).toBe(false);
     expect(verifyHandshake({ authorization: 'Bearer' }, '')).toBe(false);
+    expect(verifyHandshake({ authorization: 'Bearer  ' }, '')).toBe(false);
     expect(verifyHandshake({}, '')).toBe(false);
+
+    // 运行期拿到非字符串（JS 调用方、配置透传）：不能抛错，也不能被拼成 "Bearer undefined"
+    const notString = undefined as unknown as string;
+    expect(verifyHandshake({ authorization: 'Bearer ' }, notString)).toBe(false);
+    expect(verifyHandshake({ authorization: 'Bearer undefined' }, notString)).toBe(false);
   });
 
   it('判定不含副作用：重复调用同一输入结果恒定', () => {
