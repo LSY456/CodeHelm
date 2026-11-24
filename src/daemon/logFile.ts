@@ -7,7 +7,8 @@
  *
  *  - 零侵入：无需逐个替换 console 调用，daemon 内全部输出自动双写；
  *  - 轮转：单文件达到上限后归档为 daemon-<ts>.log；
- *  - 权限：日志目录 0700、文件 0600（可能含命令输出/路径）；
+ *  - 权限：可能含命令输出与路径。POSIX 目录 0700 / 文件 0600；Windows 上 `mode` 不生效，
+ *    实际隔离靠 `.dsh/` 的 DACL 收紧（`shared/dshDir.ts#hardenDshDirAcl`，子目录自动继承）；
  *  - 失败静默：落盘非关键路径，写失败不影响 daemon 运行。
  */
 import * as fs from 'fs';

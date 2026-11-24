@@ -7,7 +7,9 @@
  * 加固点：
  *  - 脱敏：写入前对 record 做 redactRecord，剔除 API Key / Token / 密码 / 私钥等敏感词面。
  *  - 异步缓冲：字段以内存 buffer 暂存，flush() 批量落盘，避免在流式热路径里做同步 fsync。
- *  - 权限：目录 0700、文件 0600（仅属主可读），轨迹可能含敏感命令输出。
+ *  - 权限：轨迹可能含敏感命令输出，所以要限制可读范围。POSIX 上靠目录 0700 / 文件 0600；
+ *    Windows 上没有文件模式（`mode` 只切只读位、碰不到 DACL），真正的隔离由 `.dsh/` 的 DACL
+ *    收紧负责（`shared/dshDir.ts#hardenDshDirAcl`，子目录与文件在创建时自动继承）。
  *  - 轮转：命中大小上限归档为 <sessionId>-<ts>.jsonl，重新开始新文件。
  */
 import * as fs from 'fs';
