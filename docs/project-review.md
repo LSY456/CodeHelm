@@ -121,7 +121,7 @@ Webview ──postMessage──> WebviewPanelHost ──JSON-RPC/WS──> Daemo
 
 - **canonical 路径护栏**（`paths.ts:86-97`）—— 不是词法比对，而是 `realpathSync` 解析后判定，显式拒绝 symlink/junction 逃逸、`..`、NUL、Windows ADS（`paths.ts:48-61`）。`tools.ts#walkFiles` 也在进入每个目录前重做 canonical 校验，防止搜索跟随链接出界。
 - **命令默认拒绝是并集而非配置**（`tools.ts:247-291`）—— `DEFAULT_DENY_PATTERNS` 无论用户怎么配都生效，用户策略只能在其之上叠加。
-- **信任白名单的分级设计**（`trust.ts:31-77`）—— 脱敏为"程序 + 首个参数"，高危程序（`rm/dd/mkfs/...`）禁止生成宽松前缀规则，只允许整条精确匹配；边界匹配用 `pattern + ' '` 避免 `npm run` 命中 `npm runall`。
+- **信任白名单的分级设计**（`trust.ts#buildRuleForCommand`）—— 脱敏为"程序 + 首个参数"，高危程序（`rm/dd/mkfs/...`）禁止生成宽松前缀规则，只允许整条精确匹配；边界匹配用 `pattern + ' '` 避免 `npm run` 命中 `npm runall`。判定前程序名先规范化（`programOf`：取路径最后一段、剥 `.exe/.com/.cmd/.bat` 与尾部点、统一小写、剥引号），否则 `/bin/rm`、`rm.exe`、`'rm'` 这些写法会绕过整条 exact 的限制。
 - **诚实披露残余风险**（`SECURITY.md:30-39`）—— 明确写了"非全平台 OS 级沙箱"、"回环内明文传输 apiKey"、"同用户进程可读环境变量"。这种不粉饰的写法值得肯定。
 
 ### 3.3 工程质量：实测基线扎实
@@ -236,12 +236,18 @@ npm test           → 18 个测试文件 / 244 个用例 全部通过，耗时 
 
 **仍未实现 —— 本表唯一可信的待办**：
 
-- 无。真·多根工作区于 2026-11-23 收尾（S1 底座 → S2 daemon 装配与读写通路 → S3 扩展侧、
+- **内置高危拒绝规则对「程序名 + 扩展名」写法不生效**（2026-11-24 新发现，尚未修）：`DEFAULT_DENY_PATTERNS`
+  与 `HIGH_RISK_PATTERNS` 都是正则，且要求程序名之后紧跟空白（`\brm\s+-rf`）。实测 `rm -rf /`、
+  `/bin/rm -rf /`、`./rm -rf /` 命中；`rm.exe -rf /`、`RM.EXE -RF /`、`rm.com -rf /` **全部不命中**
+  （`del` / `format` 同理）。信任分级这一侧已按 `programOf` 的规范化收严（2026-11-24），但「硬拒绝」
+  这一层仍可被扩展名绕开。修法方向：把拒绝/分级判定从「对整串跑正则」改成「先按片段取规范化程序名，
+  再匹配程序名 + 参数形态」，需连带处理 `evaluateCommandPolicy` 的 reason 文案与既有 30 余条规则。
+- 其余：无。真·多根工作区于 2026-11-23 收尾（S1 底座 → S2 daemon 装配与读写通路 → S3 扩展侧、
   协议字段与文案）。有意不做的三项：**每根一份 `.dsh/`**（一次会话只有一份记录，按根拆就要在
   回滚时跨目录合并）、**每根一个 daemon**（端口文件 / 单 token / 单 trust store 都以「一个进程」
   为前提）、**动态增删根热更新**（本阶段只在 `start()` 解析一次，改文件夹后需重载窗口，与"改
-  `daemon.command` 要重启"同一级别）。
-- 其余：无（P1 表 2026-11-06 全部关闭；ESLint / Prettier 2026-11-09 落地，工程债表自此为空）。
+  `daemon.command` 要重启"同一级别）。P1 表 2026-11-06 全部关闭；ESLint / Prettier 2026-11-09
+  落地，工程债表自此为空。
 
 （P1-10 已于 2026-11-03 完成类型门禁那一半，见上表追记与本节末尾「P1-10 追记」；P1-18 已于
 2026-11-02 完成。）
