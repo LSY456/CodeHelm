@@ -116,6 +116,7 @@
 npm install
 
 # 2. 构建（扩展宿主 + daemon + webview 静态资源）
+#    产物已 minify（体积治理）：要读逻辑请看 src/ 与 media/，out/ 里另有 .map 供调试
 npm run build          # 或 npm run watch 增量
 
 # 3. 静态检查与格式（不依赖 VSCode）

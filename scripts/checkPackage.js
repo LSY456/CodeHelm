@@ -36,6 +36,7 @@ const FORBIDDEN = [
   ['out/daemon/model.js', '开发期产物（已被 daemon/index.js bundle）'],
   ['out/daemon/toolcall.js', '开发期产物（已被 daemon/index.js bundle）'],
   ['test/', '测试源码'],
+  ['node_modules/ws/README.md', 'ws 的 npm 页面文档，运行期只用它的 lib/'],
   ['docs/project-review.md', '内部评审文档'],
   ['docs/strategy-agent-kernel.md', '内部设计文档'],
   ['docs/vscode-platform-audit.md', '内部平台审计'],
@@ -67,10 +68,15 @@ const MAX_FILES = 45;
  * 把包从 315.4 KB 撑到 323.5 KB（含同步更新的 README / PROTOCOL / CHANGELOG），直接撞线。这条守卫的职责是**发现意外膨胀**
  * ——历史上真发生过 214 → 573 KB（sourcemap、本地工作记录、内部文档混进包），
  * 而不是"给每个新功能设卡"：卡得太紧的结果是每次都被调高，反而没人再看它。
- * 340 KB 留出约 4 个同规模功能的空间；若再次撞线，先确认是不是又混进了不该进包的东西，
- * 再决定是收窄清单还是继续上调。
+ *
+ * 2026-11-23 由 340 KB **降到** 280 KB：本轮做的是体积治理而不是新增功能 ——
+ * 三份 bundle 开 `minify` + `charset: utf8`、CSS 压缩、剔掉 `ws/README.md`，
+ * VSIX 从 337.5 KB 降到 262.6 KB（−74.9 KB，−22%）。门槛必须跟着实际体量走：
+ * 留着 340 KB 等于给未来 77 KB 的膨胀留白，而这条守卫的全部价值就是"一膨胀就红"。
+ * 280 KB 对当前 262.6 KB 留约 17 KB，够 9 个左右同规模功能（#72 +1.8、#73 +1.9 KB）。
+ * 再次撞线时按上面的老规矩办：先查是不是又混进了不该进包的东西，再决定收窄还是上调。
  */
-const MAX_BYTES = 340 * 1024;
+const MAX_BYTES = 280 * 1024;
 
 /** 跑子进程并收集输出。刻意用异步 spawn：同步版在本机沙箱里一律 EBUSY。 */
 function run(args) {

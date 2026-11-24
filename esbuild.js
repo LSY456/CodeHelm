@@ -33,17 +33,35 @@ const common = {
   external: ['vscode', 'ws'],
   logLevel: 'info',
   legalComments: 'none',
+  // 体积治理（2026-11-23）：包里最大的是三份 bundle，而 VSIX 只剩 2.5 KB 余量。
+  //  - minify：只改产物形态，不改行为；包本身不带 sourcemap（`.vscodeignore` 里 `**/*.map`），
+  //    所以"保留可读产物便于调试"在这里换不到任何东西 —— 装到用户机器上的那几份从来就没人读。
+  //  - charset utf8：esbuild 默认把非 ASCII 转义成 \uXXXX（每字 6 字节），而本项目的
+  //    中文文案在 daemon bundle 里就有 5000 多处，白白多出一截。
+  minify: true,
+  charset: 'utf8',
   define: { __DSH_PKG_VERSION__: JSON.stringify(String(pkgVersion)) },
 };
 
 async function copyMedia() {
-  // 跳过 webview.js：该文件由 esbuild 的 webview entry 打包产出（而非源文件拷贝）
-  fs.cpSync(path.join(__dirname, 'media'), path.join(__dirname, 'out', 'media'), {
+  const srcDir = path.join(__dirname, 'media');
+  const outDir = path.join(__dirname, 'out', 'media');
+  // 跳过两类：webview.js 由 esbuild 的 webview entry 打包产出；*.css 在下面单独压缩。
+  fs.cpSync(srcDir, outDir, {
     recursive: true,
     force: true,
-    filter: (src) => !src.endsWith('webview.js'),
+    filter: (src) => !src.endsWith('webview.js') && !src.endsWith('.css'),
   });
-  console.log('[esbuild] media -> out/media (webview.js excluded, bundled separately)');
+  // 样式在运行期被**内联进 HTML**（`webviewPanel#getHtml` 读 out/media/webview.css），
+  // 所以压缩收益直接算进面板体积，与外部样式表能不能缓存无关。
+  // 源文件 `media/webview.css` 保持可读：`src/webview/panel.test.js` 读的就是那一份。
+  for (const name of fs.readdirSync(srcDir)) {
+    if (!name.endsWith('.css')) continue;
+    const css = fs.readFileSync(path.join(srcDir, name), 'utf8');
+    const minified = await esbuild.transform(css, { loader: 'css', minify: true, charset: 'utf8' });
+    fs.writeFileSync(path.join(outDir, name), minified.code);
+  }
+  console.log('[esbuild] media -> out/media (webview.js excluded, css minified)');
 }
 
 async function main() {
@@ -105,6 +123,9 @@ async function main() {
     target: 'es2020',
     logLevel: 'info',
     legalComments: 'none',
+    // 同 `common`：这是包里最大的一份产物（原始 374 KB）
+    minify: true,
+    charset: 'utf8',
     entryPoints: { webview: 'media/webview.js' },
     outdir: 'out/media',
   });
