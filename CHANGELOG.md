@@ -114,6 +114,18 @@
 
 ### 修复
 
+- **握手判定补齐「空 token」的 fail-closed 短路**。`verifyHandshake` 此前无条件把 token 拼成
+  `Bearer ${token}` 再比摘要：token 为空时期望值退化成 `SHA-256("Bearer ")` —— 一条谁都背得出来的
+  字符串，等于"发一条 `Authorization: Bearer ` 即通过"，一次配置异常就把鉴权关掉。
+  **先说清可达性**：① 内置 daemon 在 `index.ts` 启动时就 `if (!args.token) exit(1)`，正常启动走不到
+  这里；② 实测 Node 的 HTTP 解析器会把头部值的尾随 OWS 吃掉（发 `Authorization: Bearer `、甚至
+  `Bearer  `，到达 `req.headers.authorization` 时都是 `"Bearer"`），所以经真实网络也命中不了
+  `"Bearer "`。**结论：当前代码路径下不可利用**，缺的是判定函数自己的 fail-closed —— 换一个启动器
+  （库调用 / 嵌入 / 测试）就漏，而这正是安全边界不该有的语义。
+  现在首行短路：非字符串或空串一律 `return false`，与 `authorization` 无关。顺带钉住一个更隐蔽的
+  形态：token 为 `undefined` 时模板串会拼出 `"Bearer undefined"` —— 那是一条**可预测的口令**，
+  同样被首行拦下（且不抛错）。改写了 1 例（6 条断言，含非字符串）；反向验证：停用短路后该例
+  立刻变红（`expected true to be false`）。
 - **高危程序的路径 / 扩展名写法绕过「只允许整条信任」的限制**。信任规则的脱敏模板是「程序 + 首个参数」，
   高危程序（`rm`/`del`/`format`/`kill`/`chmod`…）只允许生成整条 exact；但判定时是拿 `programOf()` 的
   原始首 token 与清单做字符串精确比对，于是同一程序的其它写法全部落在清单外：`/bin/rm -rf dist`、

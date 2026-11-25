@@ -17,6 +17,8 @@
 1. **网络边界**：daemon 仅绑定 `127.0.0.1` 随机端口，不暴露公网；端口经 stdout/端口文件上报。
 2. **握手鉴权**：WebSocket 打开必须携带 `Authorization: Bearer <token>`（一次一进程的随机 24 字节 token，
    经环境变量传递、不写盘）；任何带浏览器 `Origin` 的连接一律拒绝（防 CSWSH）。
+   **token 为空或非字符串直接拒绝**（fail-closed）：判定函数不会为"空 token"拼出 `Bearer `
+   这条可预测的期望值，启动侧另有 `index.ts` 的 `if (!args.token) exit(1)` 一道。
 3. **路径护栏（canonical）**：所有文件读写以 `fs.realpathSync` 解析后的**规范路径**做包含判断，
    拒绝符号链接 / 目录联结（Windows junction）逃逸、`..` 逃逸、NUL 字符与 Windows 备用数据流（ADS）。
 4. **能力分级**：握手声明 `allowedTools / allowedDirs / maxConcurrency`，越权工具直接禁用、越界路径拒绝（`-32012`）。
