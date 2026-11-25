@@ -20,7 +20,13 @@
    **token 为空或非字符串直接拒绝**（fail-closed）：判定函数不会为"空 token"拼出 `Bearer `
    这条可预测的期望值，启动侧另有 `index.ts` 的 `if (!args.token) exit(1)` 一道。
 3. **路径护栏（canonical）**：所有文件读写以 `fs.realpathSync` 解析后的**规范路径**做包含判断，
-   拒绝符号链接 / 目录联结（Windows junction）逃逸、`..` 逃逸、NUL 字符与 Windows 备用数据流（ADS）。
+   拒绝符号链接 / 目录联结（Windows junction）逃逸、`..` 逃逸、NUL 字符、Windows 备用数据流（ADS）
+   与 Windows **保留设备名**（`CON`/`PRN`/`AUX`/`NUL`/`COM1-9`/`LPT1-9`/`CONIN$`/`CONOUT$`）。
+   设备名这一条只拦**裸名**：实测 Node 能创建同名字面文件（libuv 走 `\\?\`，设备名解析被绕过），
+   而 `cmd /c del CON` 与 PowerShell `Remove-Item -LiteralPath CON` 都删不掉 —— 放行等于允许在工作区里
+   制造用户清理不掉的幽灵文件。带扩展名的 `con.txt`/`nul.log` 实测是普通文件（建、读、删都正常），
+   不拦。**残余**：`bash_execute` 里的 `type CON` 会阻塞到命令超时 —— 那是命令层（有超时兜底），
+   路径护栏管不到命令串。
 4. **能力分级**：握手声明 `allowedTools / allowedDirs / maxConcurrency`，越权工具直接禁用、越界路径拒绝（`-32012`）。
 5. **命令执行防护**：`bash_execute` 经内置高危拒绝规则（默认拒绝 + 用户策略并集）+ 人工审批，
    执行时受 cwd 约束、环境变量最小化（剥离 token/密钥）、超时整棵进程树终止；
