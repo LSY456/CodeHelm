@@ -29,7 +29,10 @@
 7. **密钥脱敏 + 目录私有化**：轨迹持久化前对密钥 / Token / 密码 / 私钥词面统一脱敏。格式固定的凭据按前缀与长度
    精确识别（OpenAI `sk-`、Anthropic `sk-ant-`、Stripe `sk_live_`/`sk_test_`、GitHub `ghp_`/`github_pat_`、
    GitLab `glpat-`、Google `AIza…`、AWS `AKIA…`、Slack `xox?-`、`Bearer`），PEM 私钥按**整块**处理
-   （含输出被截断、只剩 BEGIN 与正文的半截块）。
+   （含输出被截断、只剩 BEGIN 与正文的半截块）。没有固定前缀的「键=值」形态（`password` / `passwd` /
+   `secret` / `token` / `api_key`）按值的三种形状识别：成对引号（含空格，`password="a b c"`）、
+   单引号、裸值（到空白为止）；引号未闭合（输出被截断）时吃到行尾、不跨行；键名本身可带引号，
+   以覆盖 JSON 形态（`{"password": "…"}`）。
    **不覆盖**的是没有固定形状的自建服务随机串 —— 认不出来的宁可漏，也不对普通哈希/构建 ID 打码。
    `.dsh/` 的可读范围**按平台收紧**：POSIX 用目录 `0700` / 文件 `0600`；Windows 上 `mode` 只切只读位、
    拦不住 NTFS 的 DACL（实测以 `mode: 0o600` 建出的文件 ACL 仍是父目录继承的那几条），因此改为直接

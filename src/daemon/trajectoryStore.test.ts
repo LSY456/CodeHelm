@@ -182,6 +182,55 @@ describe('redactSecrets：现代凭据格式', () => {
 });
 
 /**
+ * 覆盖面：引号包裹的凭据值。
+ *
+ * 旧规则的取值部分是 `[^\s'"]+`，遇到第一个空格就收尾，于是
+ * `password="my pass word 123"` 只会被脱成 `password="[REDACTED] pass word 123"` ——
+ * 后半截明文照样落进 `.dsh/trajectory/*.jsonl`。这里钉住四种形状：成对引号、
+ * 引号值后面还跟着参数、被截断的未闭合引号，以及 JSON 的「带引号键名」。
+ * 末一条钉「不误伤」：脱敏一旦咬到正常日志，审计价值就没了。
+ */
+describe('redactSecrets：引号包裹的值', () => {
+  it('双引号内的空格不再截断脱敏', () => {
+    const out = redactSecrets('password="my pass word 123"');
+    expect(out).toBe('password=[REDACTED]');
+    expect(out).not.toContain('pass word');
+  });
+
+  it('单引号同款处理', () => {
+    const out = redactSecrets("secret: 'super secret key'");
+    expect(out).toBe('secret: [REDACTED]');
+    expect(out).not.toContain('secret key');
+  });
+
+  it('引号值之后的参数原样保留', () => {
+    expect(redactSecrets('--password="my pass" --verbose')).toBe('--password=[REDACTED] --verbose');
+  });
+
+  it('未闭合引号（输出被截断）也整段脱敏，且不跨行吞掉后续日志', () => {
+    // 钉整串而不只是 not.toContain：旧规则会脱成 `password="[REDACTED] def`，
+    // 「不含 abc def」这种断言照样过，测不出半截泄漏。
+    const out = redactSecrets('mysql 报错：password="abc def\n时间戳：1700000000000');
+    expect(out).toBe('mysql 报错：password=[REDACTED]\n时间戳：1700000000000');
+  });
+
+  it('api_key 与 token 规则同样支持引号值', () => {
+    expect(redactSecrets('api_key="a b c"')).toBe('api_key=[REDACTED]');
+    expect(redactSecrets("token='x y z'")).toBe('token=[REDACTED]');
+  });
+
+  it('JSON 形态的「带引号键名」也能命中', () => {
+    expect(redactSecrets('{"password": "my pass"}')).toBe('{"password": [REDACTED]}');
+    expect(redactSecrets('{"token": "abc def"}')).toBe('{"token": [REDACTED]}');
+  });
+
+  it('不含分隔符的普通文本不被误伤（token 计数、密码提示语）', () => {
+    const text = 'tokens: 15，password 是必填项';
+    expect(redactSecrets(text)).toBe(text);
+  });
+});
+
+/**
  * P2-8：结构化字段也要脱敏，且不能破坏历史记录的可读性。
  *
  * 旧实现只对 `detail` 调 redactSecrets —— 每加一个字段就多一条未经脱敏的明文通道。
