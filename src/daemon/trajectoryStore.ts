@@ -57,10 +57,27 @@ const REDACTION_RULES: { re: RegExp; repl: string }[] = [
   { re: /xox[baprs]-[A-Za-z0-9-]{10,}/g, repl: '[REDACTED]' }, // Slack Token
 
   // ---- 通用「键=值」形态，兜住没有固定前缀的自建服务 ----
+  // 值有三种形态，按顺序试：① 双引号包裹 ② 单引号包裹 ③ 裸值（吃到空白）。
+  //   - 引号成对时**连引号一起**换成 [REDACTED]：旧写法只吃到第一个空格，`password="my pass word"`
+  //     会落盘成 `password="[REDACTED] pass word"` —— 后半截明文照样泄进审计日志。整段替换
+  //     比"保留引号 + 部分打码"更不容易误读。
+  //   - 闭合引号写成 `"?` 而不是 `"`：命令输出撞到长度上限时是 `password="abc def` 这种半截形态，
+  //     要求闭合就一个字符都匹配不上、整段明文留下；可选闭合能把它整段脱掉。
+  //   - `[^"\n]` 里的 `\n` 不能省：引号没闭合时若允许跨行，会把后续整段日志一起打成 [REDACTED]。
+  //   - 键名侧加 `['"]?`：JSON 形态 `{"password": "…"}` 的键名自带引号，不加则整条规则不命中。
   { re: /(Bearer\s+)[A-Za-z0-9._-]{8,}/gi, repl: '$1[REDACTED]' }, // Bearer 令牌
-  { re: /(api[_-]?key\s*[:=]\s*['"]?)[^\s'"]+/gi, repl: '$1[REDACTED]' },
-  { re: /(token\s*[:=]\s*['"]?)[^\s'"]+/gi, repl: '$1[REDACTED]' },
-  { re: /((?:password|passwd|secret)\s*[:=]\s*['"]?)[^\s'"]+/gi, repl: '$1[REDACTED]' },
+  {
+    re: /(api[_-]?key['"]?\s*[:=]\s*)("[^"\n]*"?|'[^'\n]*'?|[^\s'"]+)/gi,
+    repl: '$1[REDACTED]',
+  },
+  {
+    re: /(token['"]?\s*[:=]\s*)("[^"\n]*"?|'[^'\n]*'?|[^\s'"]+)/gi,
+    repl: '$1[REDACTED]',
+  },
+  {
+    re: /((?:password|passwd|secret)['"]?\s*[:=]\s*)("[^"\n]*"?|'[^'\n]*'?|[^\s'"]+)/gi,
+    repl: '$1[REDACTED]',
+  },
 ];
 
 export function redactSecrets(text: string): string {
