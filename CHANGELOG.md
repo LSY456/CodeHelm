@@ -114,6 +114,21 @@
 
 ### 修复
 
+- **`file.read` / `readTextFile` 会把整个文件读进内存（大文件可把 daemon 打到 OOM）**。两处都是
+  `fs.readFileSync` 拿全份文本、截断后只回一小段，于是工作区里放一个几百 MB 的日志 / SQL 备份 /
+  模型权重时，一次读取就先把整份内容摊进 V8 堆。实测 256MB 文件：整份读 `heapUsed` 260.8MB、
+  `rss` 294.8MB；同一个文件按前缀读是 4.8MB / 38.9MB。daemon 是**单进程多窗口复用**，
+  这种读取一次就能把所有会话一起拖垮。
+  现在统一走新增的 `readTextCapped()`：先 `statSync` 拿大小，再 `openSync` + `readSync` 只读
+  `min(size, maxBytes)` 个字节，内存占用与文件大小解耦。三处细节：① `truncated` 按**文件大小**判定
+  —— 截断后的字符数永远不超过上限，拿它比会恒为假，于是"读了一半"被当成"读完了"；② 末尾切在多字节
+  字符中间时用 `StringDecoder` 丢掉那半个字符，输出里不会出现 U+FFFD；③ 读是循环的，`readSync`
+  允许短读（信号中断、网络盘）。`file.read` 的 `maxBytes` 另加硬上限（16MB，与范围读取同一档）：
+  以前调用方传多大就读多大。
+  补丁链路一并收口：`tryReadFile` 只读前缀，`checkPatchConflict` 对**超过 16MB 的文件一律判冲突** ——
+  不拿"前 N 字节与快照相同"去覆盖整个文件（那会丢掉文件余下部分）。新增 6 例单测；
+  两处反向验证：退回整份读取 → 2 例变红（多字节切半、目录当普通文件），去掉大文件冲突判定 →
+  该例变红（回传的是 16MB 前缀而不是 `undefined`）。
 - **引号包裹的凭据值只脱掉第一个词**。通用「键=值」规则的取值部分是 `[^\s'"]+` —— 遇空白即收尾，
   于是 `password="my pass word 123"` 落盘成 `password="[REDACTED] pass word 123"`，后半截明文照样进了
   `.dsh/trajectory/*.jsonl`。`secret: 'super secret key'`、`api_key="a b c"`、`token='x y z'` 同理。

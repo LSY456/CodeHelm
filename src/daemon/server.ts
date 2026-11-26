@@ -18,7 +18,6 @@
  *  - 写盘 / 改编辑器之前留影子快照（`.dsh/snapshots/<会话>/`），`session.rollback` 一键还原
  *  - 运行中的会话拒绝回滚；编辑器里有未保存改动的文件一律跳过并如实回报
  */
-import * as fs from 'fs';
 import * as http from 'http';
 import * as path from 'path';
 import { WebSocket, WebSocketServer, RawData } from 'ws';
@@ -71,6 +70,9 @@ import { readBuildId } from '../../shared/buildId';
 import { TrustStore } from './trust';
 import { MemoryStore } from './memoryStore';
 import { detectSandbox } from './sandbox';
+// 只借「按上限读前缀」这一个工具：file.read 的旧实现是整份 readFileSync 再截断，
+// 工作区里出现几百 MB 的文件时会把 daemon 打到 OOM（见 tools.ts#readTextCapped）
+import { MAX_RANGE_FILE_BYTES, readTextCapped } from './tools';
 
 export interface DaemonServerOptions {
   token: string;
@@ -363,17 +365,30 @@ export async function startDaemonServer(opts: DaemonServerOptions): Promise<Daem
    * `resolved` 必须是 canonical 路径（resolvePath / resolveTarget 的产物），否则覆盖层查不到：
    * 覆盖层的键与护栏产出的 canonical 路径同源（都过 `pathKey`）。
    *
-   * `dirty` 的含义严格限定为「**内容取自覆盖层**」；超大文件只上报脏状态、不上报内容，
-   * 此时回落磁盘且 dirty 为 false（写入安全由 `conn.dirty.has()` 单独保证，与其无关）。
+   * 内容一律按 `maxBytes`（字节）截断后返回，且**磁盘侧只读前缀**（`readTextCapped`）：
+   * 旧实现是整份 `readFileSync` 再截断，几百 MB 的文件会先被完整读进 V8 堆 —— 一次 file.read
+   * 就足以把 daemon 打到 OOM。覆盖层本来就是内存里的字符串，按字符截断即可，无需再限制。
+   *
+   * `dirty` 的含义严格限定为「**内容取自覆盖层**」；`size` 是文件真实字节数（截断前）。
    */
   function readEffective(
     conn: Connection,
     resolved: string,
-  ): { content: string; dirty: boolean } | undefined {
+    maxBytes: number,
+  ): { content: string; truncated: boolean; size: number; dirty: boolean } | undefined {
     const overlay = conn.dirty.get(resolved);
-    if (overlay !== undefined) return { content: overlay, dirty: true };
+    if (overlay !== undefined) {
+      const truncated = overlay.length > maxBytes;
+      return {
+        content: truncated ? overlay.slice(0, maxBytes) : overlay,
+        truncated,
+        size: Buffer.byteLength(overlay, 'utf8'),
+        dirty: true,
+      };
+    }
     try {
-      return { content: fs.readFileSync(resolved, 'utf8'), dirty: false };
+      const read = readTextCapped(resolved, maxBytes);
+      return { content: read.content, truncated: read.truncated, size: read.size, dirty: false };
     } catch {
       return undefined;
     }
@@ -610,12 +625,11 @@ export async function startDaemonServer(opts: DaemonServerOptions): Promise<Daem
             readFile: async (target, maxBytes) => {
               const r = resolvePath(conn.capabilities, target);
               if ('error' in r) return undefined;
-              const eff = readEffective(conn, r.resolved);
+              // 上限来自模型/连接配置，钳到范围读取的硬上限，避免调用方把上限开到没有上限
+              const cap = Math.min(maxBytes ?? MAX_READ_BYTES, MAX_RANGE_FILE_BYTES);
+              const eff = readEffective(conn, r.resolved, cap);
               if (!eff) return undefined;
-              const cap = maxBytes ?? MAX_READ_BYTES;
-              return eff.content.length > cap
-                ? eff.content.slice(0, cap) + '\n…[truncated]'
-                : eff.content;
+              return eff.truncated ? eff.content + '\n…[truncated]' : eff.content;
             },
             // P0-1：目标是否处于「编辑器未保存」状态（供 agent 给输出加标注）
             isDirty: (target) => {
@@ -863,15 +877,15 @@ export async function startDaemonServer(opts: DaemonServerOptions): Promise<Daem
             return;
           }
           try {
+            // 上限由客户端指定，但不得突破硬上限（否则"读一个大文件"就等价于"整份读进内存"）
+            const cap = Math.min(p.maxBytes ?? MAX_READ_BYTES, MAX_RANGE_FILE_BYTES);
             // P0-1：脏文档优先——用户未保存时的磁盘内容已过期，读到旧版本会让 Agent 误判
-            const eff = readEffective(conn, r.resolved);
+            const eff = readEffective(conn, r.resolved, cap);
             if (!eff) throw new Error('文件不存在或不可读');
-            const cap = p.maxBytes ?? MAX_READ_BYTES;
-            const truncated = eff.content.length > cap;
             sendResult(conn.ws, req.id, {
-              content: truncated ? eff.content.slice(0, cap) : eff.content,
-              truncated,
-              size: Buffer.byteLength(eff.content, 'utf8'),
+              content: eff.content,
+              truncated: eff.truncated,
+              size: eff.size,
               dirty: eff.dirty,
             });
           } catch (e) {
