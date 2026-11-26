@@ -114,6 +114,22 @@
 
 ### 修复
 
+- **Windows 保留设备名可以被写进工作区，写进去就删不掉**。`paths.ts` 此前只拦 NUL 字符与 ADS，
+  `CON`/`NUL`/`COM1` 这类裸设备名一路放行。**先把可达性测清楚**（Windows 11 + Node 22，逐项实测）：
+  ① 报告说的「`readFileSync("…\\CON")` 无限期挂起」**在 Node 这一层不成立** —— 不存在的 `CON` 直接
+  `ENOENT`，不碰控制台（阻塞只发生在 shell 层：`cmd /c "type CON"` 3s 未返回）；
+  ② 报告说的「写入 `nul.txt` 被黑洞静默丢弃」**也不成立** —— 得到的是一个真文件，`size` 与内容都能
+  原样回读；带扩展名的 `con.txt` 更彻底：Node 与 `cmd` 都能建、能读、能删，是普通文件；
+  ③ **真正的危害是另一回事**：Node 的 fs 能创建裸名文件（libuv 给路径加了 `\\?\` 前缀，设备名解析
+  被绕过 —— 同一机制下 `a.` 也是按字面名建出来的），但 `cmd /c del CON` 报「文件名、目录名或卷标
+  语法不正确」、PowerShell `Remove-Item -LiteralPath CON` 同样失败、explorer 里也看不见。
+  一次 `file.write {path:"CON"}` 就能在工作区留下用户几乎无法清理的幽灵文件。9 个名字逐个验过：
+  `CON`/`PRN`/`AUX`/`NUL`/`COM1`/`COM2`/`LPT1`/`CONIN$`/`CONOUT$` 全部「写得进、删不掉」。
+  现在 `paths.ts` 新增 `hasWindowsDosDevice()`，在 `rejectSuspicious` 里随 ADS 一并拒绝，**任意一层**
+  目录名也算（`D:\proj\aux\a.txt` 同样拒），并处理 Win32 会吃掉的尾点/尾空格（`CON.`）。
+  **只拦裸名**：正则里刻意**没有** `(\..*)?` —— `con.txt`/`nul.log`/`com1.bak` 实测是普通文件，
+  拦下来纯属误伤。新增 8 例单测（含 2 例按平台分工的端到端）；两项反向验证：停用判定 → 端到端用例红；
+  把 `(\..*)?` 加回去 → 「带扩展名放行」用例红。
 - **引号包裹的凭据值只脱掉第一个词**。通用「键=值」规则的取值部分是 `[^\s'"]+` —— 遇空白即收尾，
   于是 `password="my pass word 123"` 落盘成 `password="[REDACTED] pass word 123"`，后半截明文照样进了
   `.dsh/trajectory/*.jsonl`。`secret: 'super secret key'`、`api_key="a b c"`、`token='x y z'` 同理。

@@ -7,6 +7,7 @@ import {
   assertPathInsideAny,
   canonicalizeTarget,
   hasWindowsAds,
+  hasWindowsDosDevice,
   isPathInside,
   pathKey,
 } from './paths';
@@ -220,6 +221,84 @@ describe('hasWindowsAds（Windows 备用数据流检测）', () => {
       expect((err as { code?: number }).code).toBe(-32012);
       expect((err as Error).message).toContain('备用数据流');
     }
+  });
+});
+
+/**
+ * Windows 保留设备名拦截。
+ *
+ * 同样是纯字符串判定，Linux 上跑同一批样本；真正「抛 -32012」的那一条按平台分工。
+ *
+ * 这组的重点是钉住**拦什么、不拦什么**。实测（Windows 11 + Node 22）：
+ *  - 裸名 `CON`/`NUL`/`COM1` 由 Node 创建出来是字面文件，但 cmd 的 `del` 与 PowerShell 的
+ *    `Remove-Item` 都删不掉 —— 放行等于允许在工作区里制造用户清理不掉的垃圾；
+ *  - 带扩展名的 `con.txt`/`nul.log` 是**普通文件**（建、读、删都正常），拦下来纯属误伤；
+ *  - 读取不会挂起、写入不会被黑洞吞掉，「挂起」只发生在 shell 层的 `type CON`。
+ * 因此正则只认裸名，且不出现 `(\..*)?`。
+ */
+describe('hasWindowsDosDevice（Windows 保留设备名）', () => {
+  it('裸设备名：拒绝（大小写不敏感）', () => {
+    expect(hasWindowsDosDevice('C:\\repo\\CON')).toBe(true);
+    expect(hasWindowsDosDevice('C:\\repo\\con')).toBe(true);
+    expect(hasWindowsDosDevice('D:/repo/Nul')).toBe(true);
+    expect(hasWindowsDosDevice('C:\\repo\\PRN')).toBe(true);
+    expect(hasWindowsDosDevice('C:\\repo\\AUX')).toBe(true);
+  });
+
+  it('COM1-9 / LPT1-9 与控制台句柄名：拒绝', () => {
+    expect(hasWindowsDosDevice('C:\\repo\\COM1')).toBe(true);
+    expect(hasWindowsDosDevice('C:\\repo\\com9')).toBe(true);
+    expect(hasWindowsDosDevice('C:\\repo\\LPT1')).toBe(true);
+    expect(hasWindowsDosDevice('C:\\repo\\CONIN$')).toBe(true);
+    expect(hasWindowsDosDevice('C:\\repo\\CONOUT$')).toBe(true);
+  });
+
+  it('目录层是设备名同样拒绝', () => {
+    expect(hasWindowsDosDevice('D:\\proj\\aux\\a.txt')).toBe(true);
+    expect(hasWindowsDosDevice('\\\\server\\share\\NUL\\a.txt')).toBe(true);
+  });
+
+  it('尾点 / 尾空格写法：拒绝（Win32 会吃掉它们）', () => {
+    expect(hasWindowsDosDevice('C:\\repo\\CON.')).toBe(true);
+    expect(hasWindowsDosDevice('C:\\repo\\CON ')).toBe(true);
+  });
+
+  it('带扩展名的同名写法：放行（实测就是普通文件）', () => {
+    expect(hasWindowsDosDevice('C:\\repo\\con.txt')).toBe(false);
+    expect(hasWindowsDosDevice('C:\\repo\\nul.log')).toBe(false);
+    expect(hasWindowsDosDevice('C:\\repo\\com1.bak')).toBe(false);
+    expect(hasWindowsDosDevice('C:\\repo\\CONIN$.md')).toBe(false);
+  });
+
+  it('只是以 con / com 开头的正常名字不受影响', () => {
+    expect(hasWindowsDosDevice('C:\\repo\\console.ts')).toBe(false);
+    expect(hasWindowsDosDevice('C:\\repo\\context\\a.txt')).toBe(false);
+    expect(hasWindowsDosDevice('C:\\repo\\conifer.md')).toBe(false);
+    expect(hasWindowsDosDevice('C:\\repo\\commands\\COM10')).toBe(false);
+    expect(hasWindowsDosDevice('/repo/notes.md')).toBe(false);
+  });
+
+  it('Windows 上护栏入口直接抛 -32012（判定发生在文件系统访问之前）', (ctx) => {
+    if (process.platform !== 'win32') {
+      ctx.skip();
+      return;
+    }
+    try {
+      canonicalizeTarget(path.join(os.tmpdir(), 'CON'));
+      expect.unreachable('应当抛出异常');
+    } catch (err) {
+      expect((err as { code?: number }).code).toBe(-32012);
+      expect((err as Error).message).toContain('保留设备名');
+    }
+  });
+
+  it('POSIX 上同名路径照常放行（`con` 在那里只是普通目录名）', (ctx) => {
+    if (process.platform === 'win32') {
+      ctx.skip();
+      return;
+    }
+    const target = path.join(os.tmpdir(), 'con', 'a.txt');
+    expect(canonicalizeTarget(target)).toBe(target);
   });
 });
 

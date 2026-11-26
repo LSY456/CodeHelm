@@ -8,7 +8,7 @@
  * 因此本模块一律以 `fs.realpathSync`（canonicalize）作为最终裁判：
  *  - 已存在目标：realpath 完整解析（含父级 symlink/junction、Windows 8.3 短名）
  *  - 尚不存在的写入目标：从最近存在的祖先 realpath 后拼接剩余段
- * 并显式拒绝 NUL 字符与 Windows 备用数据流（ADS，`file.txt:stream`）。
+ * 并显式拒绝 NUL 字符、Windows 备用数据流（ADS，`file.txt:stream`）与保留设备名（`CON`/`NUL`/`COM1`…）。
  * ADS 判定按「冒号只允许出现在盘符之后」来做，因此 UNC 路径（`\\server\share\...`）
  * 与长路径写法（`\\?\...`）同样受约束 —— 旧写法以「路径必以盘符开头」为前提，
  * 在这两种形态下会整条跳过检查。
@@ -95,7 +95,45 @@ export function hasWindowsAds(abs: string): boolean {
   return colonCount > 1;
 }
 
-/** 拒绝非法/可疑路径形态（NUL、Windows ADS）。 */
+/**
+ * Windows 保留设备名（**裸名**，不带扩展名）。
+ *
+ * 这些名字在 Win32 层指向设备而不是文件：`CON` 是控制台、`NUL` 是黑洞、
+ * `PRN` 是打印机、`COM1`/`LPT1` 是串口/并口，`CONIN$`/`CONOUT$` 是控制台的输入输出句柄。
+ *
+ * 本机实测（Windows 11 + Node 22）三件事，决定了这条护栏到底在防什么：
+ *  ① **Node 的 fs 能创建同名字面文件**：libuv 给路径加了 `\\?\` 命名空间前缀，设备名解析
+ *     被整体绕过（同一机制下 `a.` 也是按字面名建出来的，而 Win32 本会吃掉尾点）。
+ *  ② **但常规 Win32 工具删不掉它**：`cmd /c del CON` 报「文件名、目录名或卷标语法不正确」，
+ *     PowerShell `Remove-Item -LiteralPath CON` 同样失败，explorer 里也看不到。
+ *     于是工作区里会多一个用户几乎无法清理的幽灵文件 —— **这才是真实危害**。
+ *  ③ 读取**不会挂起**（不存在的 `CON` 直接 ENOENT），写入也**不会**被黑洞吞掉
+ *     （`nul.txt` 实测是普通文件，内容能原样回读）。报告里说的「挂起 / 静默丢弃」
+ *     在 Node 这一层复现不出来，`type CON` 那种阻塞只发生在 shell 层（`bash_execute`）。
+ *
+ * **只认裸名**：`con.txt` / `nul.log` 这类带扩展名的写法实测是普通文件（Node 与 cmd
+ * 都能建、能读、能删），拦下来纯属误伤，因此正则里没有 `(\..*)?`。
+ */
+const DOS_DEVICE_NAME = /^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[1-9]|LPT[1-9])$/i;
+
+/**
+ * 判断路径的**任意一层**是否是 Windows 保留设备名（见上面 `DOS_DEVICE_NAME` 的实测说明）。
+ *
+ * 目录层也要判：`D:\proj\aux\a.txt` 里的 `aux` 本身仍是设备名，指向它下面的文件没有意义。
+ *
+ * 与 `hasWindowsAds` 同一套约定：纯字符串判定、不看 `process.platform`、不做任何 fs 访问 ——
+ * 判定必须发生在 `existsSync` 之前，否则「这个名字存不存在」本身就成了可探测的信号。
+ */
+export function hasWindowsDosDevice(abs: string): boolean {
+  for (const segment of abs.split(/[\\/]/)) {
+    // Win32 会吃掉文件名尾部的点与空格：`CON.`、`CON ` 与 `CON` 是同一个设备
+    const name = segment.replace(/[. ]+$/, '');
+    if (name && DOS_DEVICE_NAME.test(name)) return true;
+  }
+  return false;
+}
+
+/** 拒绝非法/可疑路径形态（NUL、Windows ADS、DOS 保留设备名）。 */
 function rejectSuspicious(abs: string): void {
   if (abs.includes('\0')) {
     throw new PathError('路径包含非法字符（NUL）');
@@ -104,6 +142,12 @@ function rejectSuspicious(abs: string): void {
   // 在那里拦下来属于误伤，而 ADS 本身是 NTFS 的概念。
   if (process.platform === 'win32' && hasWindowsAds(abs)) {
     throw new PathError('路径包含非法冒号或 Windows 备用数据流（ADS），已拒绝');
+  }
+  // 同理，`CON` / `nul` / `com1` 在 POSIX 上是完全正常的地名式文件名（`/repo/con/a.txt`）。
+  if (process.platform === 'win32' && hasWindowsDosDevice(abs)) {
+    throw new PathError(
+      '路径包含 Windows 保留设备名（CON / PRN / AUX / NUL / COM1-9 / LPT1-9 / CONIN$ / CONOUT$），已拒绝',
+    );
   }
 }
 
