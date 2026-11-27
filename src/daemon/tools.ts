@@ -11,6 +11,7 @@
  */
 import * as fs from 'fs';
 import * as path from 'path';
+import { StringDecoder } from 'string_decoder';
 import {
   assertPathInside,
   assertPathInsideAny,
@@ -70,6 +71,52 @@ export interface ReadTextResult {
   truncated: boolean;
 }
 
+export interface TextReadResult {
+  content: string;
+  /** 内容是否因超过上限被截断（即本次只看到文件的前一段） */
+  truncated: boolean;
+  /** 文件真实大小（字节），截断前的大小 */
+  size: number;
+}
+
+/**
+ * 按字节上限读取文本文件：只读前 `maxBytes` 个字节，**不把整个文件读进内存**。
+ *
+ * 为什么不能用 `fs.readFileSync` 再截断：那是先整份读进 V8 堆、再丢掉超出的部分。
+ * 工作区里存在几百 MB 的日志 / SQL 备份 / 模型权重时，一次 `file.read` 就足以把 daemon
+ * 打到 OOM（整份读入 → 解码成超长字符串 → 再切掉 99%）。
+ *
+ * 三个关键点：
+ * 1. `truncated` 必须按**文件大小**判定 —— 截断后的字符串永远不超过上限，拿它的长度去比
+ *    会恒为假，于是"读了一半"被当成"读完了"。
+ * 2. 末尾可能切在多字节字符中间，用 `StringDecoder` 丢掉那半个字符，避免输出里出现替换符。
+ * 3. 读必须是循环的：`readSync` 允许短读（被信号打断、网络盘），不能假定一次读满。
+ */
+export function readTextCapped(file: string, maxBytes: number): TextReadResult {
+  const cap = Number.isFinite(maxBytes) ? Math.max(0, Math.floor(maxBytes)) : 0;
+  const st = fs.statSync(file);
+  if (!st.isFile()) throw new Error(`${file} 不是普通文件`);
+  const size = st.size;
+  const want = Math.min(size, cap);
+  if (want === 0) return { content: '', truncated: size > 0, size };
+
+  const fd = fs.openSync(file, 'r');
+  try {
+    const buf = Buffer.allocUnsafe(want);
+    let filled = 0;
+    while (filled < want) {
+      const n = fs.readSync(fd, buf, filled, want - filled, filled);
+      if (n <= 0) break; // 文件在读的过程中被截短，按已读到的部分返回
+      filled += n;
+    }
+    // 末尾不完整的多字节字符会被 StringDecoder 留在内部状态里丢弃，不出替换符
+    const content = new StringDecoder('utf8').write(buf.subarray(0, filled));
+    return { content, truncated: filled < size, size };
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 export function readTextFile(
   root: RootSpec,
   allowedDirs: string[],
@@ -77,9 +124,8 @@ export function readTextFile(
   maxBytes = 200 * 1024,
 ): ReadTextResult {
   const resolved = resolveTarget(root, allowedDirs, filePath);
-  const raw = fs.readFileSync(resolved, 'utf8');
-  const truncated = raw.length > maxBytes;
-  return { content: truncated ? raw.slice(0, maxBytes) : raw, truncated };
+  const read = readTextCapped(resolved, maxBytes);
+  return { content: read.content, truncated: read.truncated };
 }
 
 export interface FileRangeResult {
@@ -513,7 +559,13 @@ export function deleteFile(root: RootSpec, allowedDirs: string[], filePath: stri
   }
 }
 
-/** 读取文件旧内容（用于补丁 diff；文件不存在时返回 undefined），仍受 canonical 路径护栏约束。 */
+/**
+ * 读取文件旧内容（用于补丁 diff；文件不存在时返回 undefined），仍受 canonical 路径护栏约束。
+ *
+ * 只读前 `MAX_RANGE_FILE_BYTES` 个字节：调用方是补丁落地前的乐观锁比较，而目标文件可能是
+ * 任意大的日志 / SQL 备份 —— 为了比一次就把整个文件读进内存不值得。截断只会让"与快照一致"
+ * 更保守（多半判成冲突，由 `checkPatchConflict` 拒绝覆盖），不会放过真实冲突。
+ */
 export function tryReadFile(
   root: RootSpec,
   allowedDirs: string[],
@@ -521,7 +573,7 @@ export function tryReadFile(
 ): string | undefined {
   const resolved = resolveTarget(root, allowedDirs, filePath);
   try {
-    return fs.readFileSync(resolved, 'utf8');
+    return readTextCapped(resolved, MAX_RANGE_FILE_BYTES).content;
   } catch {
     return undefined;
   }
@@ -546,6 +598,16 @@ export function checkPatchConflict(
   filePath: string,
   expectedOldContent: string | undefined,
 ): { ok: true } | { ok: false; conflict: true; currentContent: string | undefined } {
+  // 超过读取上限的文件只能看到前缀，逐字比较已不可信 —— 直接判冲突。
+  // 拿"前 N 字节"与快照相同就去覆盖整个文件，代价（丢掉文件余下部分）远高于
+  // 让用户重新发起一次修改，所以这里宁可误判冲突也不放行。
+  try {
+    if (fs.statSync(resolveTarget(root, allowedDirs, filePath)).size > MAX_RANGE_FILE_BYTES) {
+      return { ok: false, conflict: true, currentContent: undefined };
+    }
+  } catch {
+    // 取不到大小（文件不存在 / 无权限）：交给下面的 tryReadFile 按既有语义判定
+  }
   const current = tryReadFile(root, allowedDirs, filePath);
   if (current === expectedOldContent) return { ok: true };
   return { ok: false, conflict: true, currentContent: current };

@@ -91,6 +91,11 @@
   `format.com C:` 这类带扩展名的写法**不会**命中 `DEFAULT_DENY_PATTERNS`（`/bin/rm -rf /` 会命中）。
   这类命令仍需人工审批、且按上面的规范化只会生成 exact 规则，但**硬拒绝这一层对它不生效**。
 
+- **单次读取有硬上限（16MB），超限时只返回前缀**：`file.read` / `read_text` 与补丁链路的旧内容比较
+  都改成"只读前 N 字节"（不再整份进内存），因此超过上限的文件只能看到开头一段；范围读取
+  （`startLine` / `endLine`）此时返回的"总行数"也只反映前缀，不是文件的真实行数。要读超大文件的
+  尾部，请先用 `grep` 定位，或改用命令行工具（`tail` / `sed`）。
+
 ## 报告漏洞
 
 请通过 **GitHub Security Advisory**（仓库 Settings → Security → 报告漏洞）私下报告，避免公开披露。

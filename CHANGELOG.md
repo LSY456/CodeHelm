@@ -114,22 +114,21 @@
 
 ### 修复
 
-- **Windows 保留设备名可以被写进工作区，写进去就删不掉**。`paths.ts` 此前只拦 NUL 字符与 ADS，
-  `CON`/`NUL`/`COM1` 这类裸设备名一路放行。**先把可达性测清楚**（Windows 11 + Node 22，逐项实测）：
-  ① 报告说的「`readFileSync("…\\CON")` 无限期挂起」**在 Node 这一层不成立** —— 不存在的 `CON` 直接
-  `ENOENT`，不碰控制台（阻塞只发生在 shell 层：`cmd /c "type CON"` 3s 未返回）；
-  ② 报告说的「写入 `nul.txt` 被黑洞静默丢弃」**也不成立** —— 得到的是一个真文件，`size` 与内容都能
-  原样回读；带扩展名的 `con.txt` 更彻底：Node 与 `cmd` 都能建、能读、能删，是普通文件；
-  ③ **真正的危害是另一回事**：Node 的 fs 能创建裸名文件（libuv 给路径加了 `\\?\` 前缀，设备名解析
-  被绕过 —— 同一机制下 `a.` 也是按字面名建出来的），但 `cmd /c del CON` 报「文件名、目录名或卷标
-  语法不正确」、PowerShell `Remove-Item -LiteralPath CON` 同样失败、explorer 里也看不见。
-  一次 `file.write {path:"CON"}` 就能在工作区留下用户几乎无法清理的幽灵文件。9 个名字逐个验过：
-  `CON`/`PRN`/`AUX`/`NUL`/`COM1`/`COM2`/`LPT1`/`CONIN$`/`CONOUT$` 全部「写得进、删不掉」。
-  现在 `paths.ts` 新增 `hasWindowsDosDevice()`，在 `rejectSuspicious` 里随 ADS 一并拒绝，**任意一层**
-  目录名也算（`D:\proj\aux\a.txt` 同样拒），并处理 Win32 会吃掉的尾点/尾空格（`CON.`）。
-  **只拦裸名**：正则里刻意**没有** `(\..*)?` —— `con.txt`/`nul.log`/`com1.bak` 实测是普通文件，
-  拦下来纯属误伤。新增 8 例单测（含 2 例按平台分工的端到端）；两项反向验证：停用判定 → 端到端用例红；
-  把 `(\..*)?` 加回去 → 「带扩展名放行」用例红。
+- **`file.read` / `readTextFile` 会把整个文件读进内存（大文件可把 daemon 打到 OOM）**。两处都是
+  `fs.readFileSync` 拿全份文本、截断后只回一小段，于是工作区里放一个几百 MB 的日志 / SQL 备份 /
+  模型权重时，一次读取就先把整份内容摊进 V8 堆。实测 256MB 文件：整份读 `heapUsed` 260.8MB、
+  `rss` 294.8MB；同一个文件按前缀读是 4.8MB / 38.9MB。daemon 是**单进程多窗口复用**，
+  这种读取一次就能把所有会话一起拖垮。
+  现在统一走新增的 `readTextCapped()`：先 `statSync` 拿大小，再 `openSync` + `readSync` 只读
+  `min(size, maxBytes)` 个字节，内存占用与文件大小解耦。三处细节：① `truncated` 按**文件大小**判定
+  —— 截断后的字符数永远不超过上限，拿它比会恒为假，于是"读了一半"被当成"读完了"；② 末尾切在多字节
+  字符中间时用 `StringDecoder` 丢掉那半个字符，输出里不会出现 U+FFFD；③ 读是循环的，`readSync`
+  允许短读（信号中断、网络盘）。`file.read` 的 `maxBytes` 另加硬上限（16MB，与范围读取同一档）：
+  以前调用方传多大就读多大。
+  补丁链路一并收口：`tryReadFile` 只读前缀，`checkPatchConflict` 对**超过 16MB 的文件一律判冲突** ——
+  不拿"前 N 字节与快照相同"去覆盖整个文件（那会丢掉文件余下部分）。新增 6 例单测；
+  两处反向验证：退回整份读取 → 2 例变红（多字节切半、目录当普通文件），去掉大文件冲突判定 →
+  该例变红（回传的是 16MB 前缀而不是 `undefined`）。
 - **引号包裹的凭据值只脱掉第一个词**。通用「键=值」规则的取值部分是 `[^\s'"]+` —— 遇空白即收尾，
   于是 `password="my pass word 123"` 落盘成 `password="[REDACTED] pass word 123"`，后半截明文照样进了
   `.dsh/trajectory/*.jsonl`。`secret: 'super secret key'`、`api_key="a b c"`、`token='x y z'` 同理。

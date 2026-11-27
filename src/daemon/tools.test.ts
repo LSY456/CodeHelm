@@ -12,8 +12,10 @@ import {
   globFiles,
   grepFiles,
   listDirectory,
+  MAX_RANGE_FILE_BYTES,
   PathError,
   readFileRange,
+  readTextCapped,
   readTextFile,
   resolveTarget,
   riskReason,
@@ -163,6 +165,64 @@ describe('只读/写入工具', () => {
   });
 });
 
+describe('按上限读前缀（readTextCapped）', () => {
+  /**
+   * 这组用例锁的是「不把整个文件读进内存」这件事的可观测后果：
+   * 内容不超过上限、大小如实上报、多字节字符不被切成半个。
+   * 每个用例自建临时目录，避免污染共享的 root（那里的清单被 listDirectory 断言锁着）。
+   */
+  function withTempFile(content: string | Buffer, run: (file: string) => void): void {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-tools-capped-'));
+    try {
+      const file = path.join(dir, 'target.txt');
+      fs.writeFileSync(file, content);
+      run(file);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  it('只返回前 maxBytes 个字节，并如实上报文件真实大小', () => {
+    withTempFile('abcdefghij', (file) => {
+      const r = readTextCapped(file, 4);
+      expect(r.content).toBe('abcd');
+      expect(r.truncated).toBe(true); // 按文件大小判定，不是拿截断后的长度比
+      expect(r.size).toBe(10);
+    });
+  });
+
+  it('未超上限时 truncated 为假', () => {
+    withTempFile('abc', (file) => {
+      expect(readTextCapped(file, 99)).toEqual({ content: 'abc', truncated: false, size: 3 });
+    });
+  });
+
+  it('切在多字节字符中间时不产生替换符', () => {
+    // '中' / '文' 各 3 字节：上限 4 会落在第二个字的第一字节上
+    withTempFile('中文内容', (file) => {
+      const r = readTextCapped(file, 4);
+      expect(r.content).toBe('中');
+      expect(r.content).not.toContain('\uFFFD');
+      expect(r.truncated).toBe(true);
+    });
+  });
+
+  it('上限为 0 时不读内容，但仍报告大小', () => {
+    withTempFile('abc', (file) => {
+      expect(readTextCapped(file, 0)).toEqual({ content: '', truncated: true, size: 3 });
+    });
+  });
+
+  it('目录不是普通文件：抛错而不是当成空内容', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-tools-capped-'));
+    try {
+      expect(() => readTextCapped(dir, 10)).toThrow('不是普通文件');
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('行号范围精读（sliceLines / readFileRange）', () => {
   const lines = ['L1', 'L2', 'L3', 'L4', 'L5'];
 
@@ -231,6 +291,23 @@ describe('checkPatchConflict（P0-2 乐观并发校验）', () => {
   it('快照 undefined + 文件仍不存在 -> ok（新建语义，不算冲突）', () => {
     const p = path.join(root, 'opt-absent.txt');
     expect(checkPatchConflict(root, [], p, undefined)).toEqual({ ok: true });
+  });
+
+  it('文件超过读取上限 -> 一律 conflict（不拿前 N 字节去覆盖整个文件）', () => {
+    // 大文件只能看到前缀，逐字比较已不可信；这里锁住"直接判冲突、且不整份读入内存"的行为
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-tools-huge-'));
+    try {
+      const p = path.join(dir, 'huge.log');
+      fs.writeFileSync(p, Buffer.alloc(MAX_RANGE_FILE_BYTES + 1, 0x61));
+      const r = checkPatchConflict(dir, [], p, 'a'.repeat(1024));
+      expect(r.ok).toBe(false);
+      if (!r.ok) {
+        expect(r.conflict).toBe(true);
+        expect(r.currentContent).toBeUndefined();
+      }
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('快照有内容但文件被删除 -> conflict（不能盲写覆盖为新建）', () => {
