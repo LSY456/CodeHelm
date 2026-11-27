@@ -86,7 +86,7 @@
 | | `src/daemon/agent.ts` | mock Agent 循环（关键字驱动） |
 | | `src/daemon/model.ts` | OpenAI 兼容 / Anthropic SSE 适配 + Fake 模型 |
 | | `src/daemon/tools.ts` | 工具沙箱（read/list/grep/glob/write/patch/bash）+ 命令策略 |
-| | `src/daemon/paths.ts` | canonical 路径护栏（realpath + ADS/NUL 拒绝） |
+| | `src/daemon/paths.ts` | canonical 路径护栏（realpath + ADS/NUL/设备名拒绝） |
 | | `src/daemon/sandbox.ts` | bwrap / ProcessSandbox 可插拔后端 |
 | | `src/daemon/trust.ts` | 免审批白名单（脱敏 + 高危程序仅 exact） |
 | | `src/daemon/memoryStore.ts` | 长期记忆（跨会话偏好；模型侧唯一写入通路是 `remember` + 审批，面板可逐条改写 / 删除；原子写 + 三处上限） |
@@ -120,6 +120,7 @@ Webview ──postMessage──> WebviewPanelHost ──JSON-RPC/WS──> Daemo
 ### 3.2 安全：超出同类的细度
 
 - **canonical 路径护栏**（`paths.ts:86-97`）—— 不是词法比对，而是 `realpathSync` 解析后判定，显式拒绝 symlink/junction 逃逸、`..`、NUL、Windows ADS（`paths.ts:48-61`）。`tools.ts#walkFiles` 也在进入每个目录前重做 canonical 校验，防止搜索跟随链接出界。
+  > **2026-11-25 追记：补了 Windows 保留设备名**（`hasWindowsDosDevice`）。实测结论与直觉相反：Node 的 fs 能创建 `CON`/`NUL`/`COM1` 这类**裸名**字面文件（libuv 走 `\\?\` 前缀，设备名解析被绕过），但 `cmd /c del CON` 与 PowerShell 的 `Remove-Item -LiteralPath CON` 都删不掉 —— 所以这里防的是「制造删不掉的幽灵文件」，不是「读挂起 / 写被黑洞吞掉」（这两条在 Node 层都复现不出来：不存在的 `CON` 是 `ENOENT`，`nul.txt` 是真文件）。带扩展名的 `con.txt` 是普通文件，**不拦**（正则没有 `(\..*)?`）。
 - **命令默认拒绝是并集而非配置**（`tools.ts:247-291`）—— `DEFAULT_DENY_PATTERNS` 无论用户怎么配都生效，用户策略只能在其之上叠加。
 - **信任白名单的分级设计**（`trust.ts#buildRuleForCommand`）—— 脱敏为"程序 + 首个参数"，高危程序（`rm/dd/mkfs/...`）禁止生成宽松前缀规则，只允许整条精确匹配；边界匹配用 `pattern + ' '` 避免 `npm run` 命中 `npm runall`。判定前程序名先规范化（`programOf`：取路径最后一段、剥 `.exe/.com/.cmd/.bat` 与尾部点、统一小写、剥引号），否则 `/bin/rm`、`rm.exe`、`'rm'` 这些写法会绕过整条 exact 的限制。
 - **诚实披露残余风险**（`SECURITY.md:30-39`）—— 明确写了"非全平台 OS 级沙箱"、"回环内明文传输 apiKey"、"同用户进程可读环境变量"。这种不粉饰的写法值得肯定。
