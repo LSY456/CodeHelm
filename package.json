@@ -1,10 +1,10 @@
 {
-  "name": "vscode-dsh",
-  "displayName": "dsh · DeepSeek Harness Agent for VSCode",
-  "description": "VSCode 与 dsh Agent Daemon 的联动：上下文捕获、流式推理、工具审批与原生 Diff 审查。",
+  "name": "codehelm",
+  "displayName": "CodeHelm · 轻量可控的本地 AI 编程助手",
+  "description": "轻量可控的本地 AI 编程助手：支持 DeepSeek / Ollama 本地自动发现 / Claude，@ 上下文引用、报错行 Quick Fix、原生 Diff 审查与一键会话回滚。",
   "version": "0.9.0",
   "publisher": "LSY456",
-  "icon": "resources/dsh-icon.png",
+  "icon": "resources/codehelm-icon.png",
   "galleryBanner": {
     "color": "#16307A",
     "theme": "dark"
@@ -27,217 +27,233 @@
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": "limited",
-      "description": "受限模式（工作区未被信任）下允许激活 —— 面板要能打开、要能说清「为什么不能用」并给出信任入口；但本地 daemon 不会被启动：它会读写工作区文件、执行命令，并在 .dsh/ 下落盘会话记录。",
+      "description": "受限模式（工作区未被信任）下允许激活 —— 面板要能打开、要能说清「为什么不能用」并给出信任入口；但本地 daemon 不会被启动：它会读写工作区文件、执行命令，并在 .codehelm/ 下落盘会话记录。",
       "restrictedConfigurations": [
-        "dsh.daemon.mode",
-        "dsh.daemon.command",
-        "dsh.daemon.port",
-        "dsh.daemon.token",
-        "dsh.capabilities.allowedTools",
-        "dsh.model.baseURL",
-        "dsh.apiKey"
+        "codehelm.daemon.mode",
+        "codehelm.daemon.command",
+        "codehelm.daemon.port",
+        "codehelm.daemon.token",
+        "codehelm.capabilities.allowedTools",
+        "codehelm.model.baseURL",
+        "codehelm.apiKey"
       ]
     },
     "virtualWorkspaces": {
       "supported": false,
-      "description": "Agent 需要真实文件系统：读取工作区文件、应用补丁、在 .dsh/ 下落盘会话历史与轨迹。"
+      "description": "Agent 需要真实文件系统：读取工作区文件、应用补丁、在 .codehelm/ 下落盘会话历史与轨迹。"
     }
   },
   "categories": [
-    "Other",
-    "Machine Learning"
+    "Chat",
+    "AI",
+    "Programming Languages",
+    "Other"
   ],
   "keywords": [
+    "codehelm",
     "deepseek",
+    "ollama",
     "ai",
     "agent",
     "llm",
     "assistant",
     "code-assistant",
+    "coding-agent",
+    "diff",
     "chat"
   ],
   "activationEvents": [
-    "onView:dsh.agentView",
-    "onCommand:dsh.openPanel",
-    "onCommand:dsh.openEditor",
-    "onCommand:dsh.newSession",
-    "onCommand:dsh.rollbackSession",
-    "onCommand:dsh.sendSelection",
-    "onCommand:dsh.daemon.restart",
-    "onCommand:dsh.daemon.status",
-    "onCommand:dsh.debug.captureContext"
+    "onView:codehelm.agentView",
+    "onCommand:codehelm.openPanel",
+    "onCommand:codehelm.openEditor",
+    "onCommand:codehelm.newSession",
+    "onCommand:codehelm.rollbackSession",
+    "onCommand:codehelm.sendSelection",
+    "onCommand:codehelm.daemon.restart",
+    "onCommand:codehelm.daemon.status",
+    "onCommand:codehelm.debug.captureContext"
   ],
   "main": "./out/extension.js",
   "contributes": {
     "viewsContainers": {
       "activitybar": [
         {
-          "id": "dsh",
-          "title": "dsh Agent",
-          "icon": "resources/dsh-activity.svg"
+          "id": "codehelm",
+          "title": "CodeHelm",
+          "icon": "resources/codehelm-activity.svg"
         }
       ]
     },
     "views": {
-      "dsh": [
+      "codehelm": [
         {
-          "id": "dsh.agentView",
+          "id": "codehelm.agentView",
           "name": "Agent",
           "type": "webview",
-          "contextualTitle": "dsh Agent"
+          "contextualTitle": "CodeHelm"
         }
       ]
     },
     "commands": [
       {
-        "command": "dsh.openPanel",
-        "category": "dsh",
+        "command": "codehelm.openPanel",
+        "category": "CodeHelm",
         "title": "打开 Agent 面板"
       },
       {
-        "command": "dsh.sendSelection",
-        "category": "dsh",
+        "command": "codehelm.sendSelection",
+        "category": "CodeHelm",
         "title": "将选中代码发送给 Agent"
       },
       {
-        "command": "dsh.daemon.restart",
-        "category": "dsh",
+        "command": "codehelm.daemon.restart",
+        "category": "CodeHelm",
         "title": "重启 Daemon"
       },
       {
-        "command": "dsh.daemon.status",
-        "category": "dsh",
+        "command": "codehelm.daemon.status",
+        "category": "CodeHelm",
         "title": "查看 Daemon 状态"
       },
       {
-        "command": "dsh.trustWorkspace",
-        "category": "dsh",
+        "command": "codehelm.trustWorkspace",
+        "category": "CodeHelm",
         "title": "信任此工作区（启用 Agent）",
         "enablement": "!isWorkspaceTrusted"
       },
       {
-        "command": "dsh.diff.accept",
-        "category": "dsh",
+        "command": "codehelm.diff.accept",
+        "category": "CodeHelm",
         "title": "应用此补丁",
         "icon": "$(check)"
       },
       {
-        "command": "dsh.diff.reject",
-        "category": "dsh",
+        "command": "codehelm.diff.reject",
+        "category": "CodeHelm",
         "title": "拒绝此补丁",
         "icon": "$(x)"
       },
       {
-        "command": "dsh.diff.applyEdited",
-        "category": "dsh",
+        "command": "codehelm.diff.applyEdited",
+        "category": "CodeHelm",
         "title": "应用 Diff 中的编辑（编辑后应用）",
         "icon": "$(edit)"
       },
       {
-        "command": "dsh.debug.captureContext",
-        "category": "dsh",
+        "command": "codehelm.debug.captureContext",
+        "category": "CodeHelm",
         "title": "调试 - 打印捕获的上下文"
       },
       {
-        "command": "dsh.newSession",
-        "category": "dsh",
+        "command": "codehelm.newSession",
+        "category": "CodeHelm",
         "title": "新建会话",
         "icon": "$(add)"
       },
       {
-        "command": "dsh.rollbackSession",
-        "category": "dsh",
+        "command": "codehelm.rollbackSession",
+        "category": "CodeHelm",
         "title": "回滚本次会话的文件改动",
         "icon": "$(discard)"
       },
       {
-        "command": "dsh.openEditor",
-        "category": "dsh",
+        "command": "codehelm.openEditor",
+        "category": "CodeHelm",
         "title": "在编辑器列打开 Agent",
         "icon": "$(open-preview)"
+      },
+      {
+        "command": "codehelm.fixDiagnostic",
+        "category": "CodeHelm",
+        "title": "用 CodeHelm 修复此诊断问题"
       }
     ],
     "menus": {
       "editor/context": [
         {
-          "command": "dsh.sendSelection",
+          "command": "codehelm.sendSelection",
           "when": "editorHasSelection",
           "group": "navigation@100"
         }
       ],
       "view/title": [
         {
-          "command": "dsh.newSession",
-          "when": "view == dsh.agentView",
+          "command": "codehelm.newSession",
+          "when": "view == codehelm.agentView",
           "group": "navigation@1"
         },
         {
-          "command": "dsh.openEditor",
-          "when": "view == dsh.agentView",
+          "command": "codehelm.openEditor",
+          "when": "view == codehelm.agentView",
           "group": "navigation@2"
         },
         {
-          "command": "dsh.rollbackSession",
+          "command": "codehelm.rollbackSession",
           "comment": "P2-6 会话回滚：破坏性操作，入口放视图标题栏（点击后有模态确认，误点不会直接执行）",
-          "when": "view == dsh.agentView",
+          "when": "view == codehelm.agentView",
           "group": "navigation@3"
         }
       ],
       "editor/title": [
         {
-          "command": "dsh.diff.accept",
-          "when": "resourceScheme == dsh-patch",
+          "command": "codehelm.diff.accept",
+          "when": "resourceScheme == codehelm-patch",
           "group": "navigation@1"
         },
         {
-          "command": "dsh.diff.applyEdited",
-          "when": "resourceScheme == dsh-patch",
+          "command": "codehelm.diff.applyEdited",
+          "when": "resourceScheme == codehelm-patch",
           "group": "navigation@2"
         },
         {
-          "command": "dsh.diff.reject",
-          "when": "resourceScheme == dsh-patch",
+          "command": "codehelm.diff.reject",
+          "when": "resourceScheme == codehelm-patch",
           "group": "navigation@3"
         }
       ],
       "commandPalette": [
         {
-          "command": "dsh.debug.captureContext",
+          "command": "codehelm.debug.captureContext",
           "comment": "调试命令：只在排障时用，不该占据命令面板的搜索位",
           "when": "false"
         },
         {
-          "command": "dsh.diff.accept",
+          "command": "codehelm.diff.accept",
           "comment": "补丁操作只在补丁 Diff 打开时才可调用（没补丁时点了没反应 = 假入口）",
-          "when": "resourceScheme == dsh-patch"
+          "when": "resourceScheme == codehelm-patch"
         },
         {
-          "command": "dsh.diff.applyEdited",
-          "when": "resourceScheme == dsh-patch"
+          "command": "codehelm.diff.applyEdited",
+          "when": "resourceScheme == codehelm-patch"
         },
         {
-          "command": "dsh.diff.reject",
-          "when": "resourceScheme == dsh-patch"
+          "command": "codehelm.diff.reject",
+          "when": "resourceScheme == codehelm-patch"
+        },
+        {
+          "command": "codehelm.fixDiagnostic",
+          "comment": "诊断快速修复仅从编辑器 Quick Fix 灯泡触发（需要诊断上下文参数）",
+          "when": "false"
         }
       ]
     },
     "keybindings": [
       {
-        "command": "dsh.openPanel",
+        "command": "codehelm.openPanel",
         "key": "ctrl+alt+d",
         "mac": "cmd+alt+d"
       },
       {
-        "command": "dsh.sendSelection",
+        "command": "codehelm.sendSelection",
         "key": "ctrl+alt+k",
         "mac": "cmd+alt+k",
         "when": "editorTextFocus && editorHasSelection"
       }
     ],
     "configuration": {
-      "title": "dsh Agent",
+      "title": "CodeHelm",
       "properties": {
-        "dsh.daemon.mode": {
+        "codehelm.daemon.mode": {
           "type": "string",
           "enum": [
             "auto",
@@ -251,33 +267,33 @@
           ],
           "default": "auto",
           "scope": "machine",
-          "description": "dsh daemon 的运行模式。机器作用域：指向哪个 daemon 决定了信任谁，不能由工作区设置改写。"
+          "description": "CodeHelm daemon 的运行模式。机器作用域：指向哪个 daemon 决定了信任谁，不能由工作区设置改写。"
         },
-        "dsh.daemon.command": {
+        "codehelm.daemon.command": {
           "type": "string",
           "default": "",
           "scope": "machine",
           "description": "外部 daemon 启动命令模板（auto 模式也优先使用它）。留空则使用插件内置的参考 daemon。机器作用域：这是会被当作可执行文件直接启动的字符串，绝不允许工作区设置改写（否则打开恶意仓库即等于执行任意进程）。"
         },
-        "dsh.daemon.port": {
+        "codehelm.daemon.port": {
           "type": "number",
           "default": 0,
           "scope": "machine",
           "description": "external 模式下的 daemon 端口（0 表示从端口文件中读取）。机器作用域：决定连到哪个 daemon。"
         },
-        "dsh.daemon.token": {
+        "codehelm.daemon.token": {
           "type": "string",
           "default": "",
           "scope": "machine",
           "description": "external 模式下的握手令牌。留空时使用插件生成的随机令牌（需与 daemon 端一致）。机器作用域：属于凭据，不接受工作区设置下发的值。"
         },
-        "dsh.apiKey": {
+        "codehelm.apiKey": {
           "type": "string",
           "default": "",
           "description": "【已弃用】模型 API Key 的旧明文存放位置。",
           "deprecationMessage": "请勿在此填写：模型 Key 现存放于系统密钥库（SecretStorage），通过面板「设置」写入。保留此项仅用于首次启动时把旧明文自动迁移一次（迁移后会被清除）；机器作用域之外的工作区设置一律不被接受。"
         },
-        "dsh.preset": {
+        "codehelm.preset": {
           "type": "string",
           "enum": [
             "default"
@@ -288,17 +304,17 @@
           "default": "default",
           "description": "Agent 预设：握手时交给 daemon 的行为档位名（不是模型名）。当前 daemon 只提供 default 一档，保持缺省即可。"
         },
-        "dsh.model.baseURL": {
+        "codehelm.model.baseURL": {
           "type": "string",
           "default": "https://api.deepseek.com/v1",
-          "description": "模型 API 端点 base（OpenAI 兼容协议）。留空或保持此缺省值时，若 dsh.model.provider 为 anthropic 会自动改用 Anthropic 官方端点（不会把 DeepSeek 地址发给 Claude 通道）；一旦填了别的地址，则一律以填的为准。"
+          "description": "模型 API 端点 base（OpenAI 兼容协议）。留空或保持此缺省值时，若 codehelm.model.provider 为 anthropic 会自动改用 Anthropic 官方端点（不会把 DeepSeek 地址发给 Claude 通道）；一旦填了别的地址，则一律以填的为准。"
         },
-        "dsh.model.model": {
+        "codehelm.model.model": {
           "type": "string",
           "default": "deepseek-flash",
           "description": "模型名。推荐在侧边栏「模型设置」里从下拉选择（列表会自动跟随 DeepSeek 官方更新）；手写请注意旧名 deepseek-chat / deepseek-reasoner 已于 2026/07/24 弃用。"
         },
-        "dsh.model.provider": {
+        "codehelm.model.provider": {
           "type": "string",
           "enum": [
             "auto",
@@ -308,80 +324,80 @@
           "default": "auto",
           "description": "模型 provider：auto/openai（OpenAI 兼容，含 DeepSeek/通义/本地推理等）、anthropic（Claude Messages）。"
         },
-        "dsh.model.idleTimeoutSeconds": {
+        "codehelm.model.idleTimeoutSeconds": {
           "type": "number",
           "default": 60,
           "minimum": 0,
           "maximum": 1800,
           "description": "模型请求空闲超时（秒）：距上一个流式增量超过该时长即中断本次请求，避免模型端静默时会话永久挂起；0 表示关闭。"
         },
-        "dsh.model.temperature": {
+        "codehelm.model.temperature": {
           "type": "number",
           "minimum": 0,
           "maximum": 2,
           "description": "采样温度（0–2）：数字越小，回答越稳定、越保守；数字越大，回答越随机、越有发挥空间。不确定就留空，使用内置缺省 0.2。注意 Anthropic 的合法区间是 0–1，超出部分会被钳制到 1。"
         },
-        "dsh.model.maxTokens": {
+        "codehelm.model.maxTokens": {
           "type": "number",
           "minimum": 1,
           "maximum": 131072,
           "description": "单次输出上限（max_tokens）。留空 = 不发送该字段，由服务端决定上限（OpenAI 兼容端点）；Anthropic 把 max_tokens 列为必填，留空时回落到 4096。"
         },
-        "dsh.agent.maxToolRounds": {
+        "codehelm.agent.maxToolRounds": {
           "type": "number",
           "default": 8,
           "minimum": 1,
           "maximum": 50,
           "description": "工具调用轮数上限：一次对话里最多连续调用多少次工具。用尽后 Agent 会自动收束成一次「不能再调用工具」的最终回答。调大可处理更复杂的任务，但更耗 token。"
         },
-        "dsh.agent.maxContextTokens": {
+        "codehelm.agent.maxContextTokens": {
           "type": "number",
           "default": 49152,
           "minimum": 4000,
           "maximum": 1000000,
           "description": "上下文 token 预算：发送前按此估算并裁剪历史，超出时整轮丢弃最旧的工具轮次。调小可省 token，调大能带上更长的上下文。"
         },
-        "dsh.agent.maxWriteFailures": {
+        "codehelm.agent.maxWriteFailures": {
           "type": "number",
           "default": 3,
           "minimum": 1,
           "maximum": 20,
           "description": "写入类工具连续失败多少次就停止尝试：只统计「写入文件 / 修改文件」的系统侧失败（路径越界、原文未匹配、文件被改动、读写错误）。一次写入成功即清零。命令执行的失败与你的拒绝都不计入 —— 命令非零退出是正常信息（如 grep 无匹配），计入会让正常提问被误判为故障。"
         },
-        "dsh.agent.maxToolCallsPerRound": {
+        "codehelm.agent.maxToolCallsPerRound": {
           "type": "number",
           "default": 8,
           "minimum": 1,
           "maximum": 50,
           "description": "单轮最多执行多少个工具调用。模型在一轮里要几十个工具时会一次吃掉整个上下文预算，导致它丢失已读到的内容。超出的调用不执行，但会告诉模型「这一批没执行」，让它下一轮重新挑重点。"
         },
-        "dsh.agent.maxSessionTokens": {
+        "codehelm.agent.maxSessionTokens": {
           "type": "number",
           "default": 524288,
           "minimum": 0,
           "description": "一场会话累计最多消耗多少 token（约数，含每轮重复发送的历史）。达到上限后不再调用工具，只让模型基于已有信息给出结论。设 0 表示不限制。注意这是本地估算，用来止损，不是账单。"
         },
-        "dsh.memory.enabled": {
+        "codehelm.memory.enabled": {
           "type": "boolean",
           "default": true,
-          "description": "长期记忆：让 Agent 记住你明确要求过的偏好（如「本项目用 pnpm」「不要用 tab 缩进」），之后每场会话都会带上。每条都由你点「记住」才写入，存于工作区 .dsh/memory.json，可在设置面板随时查看和删除。关掉后不再读取也不再新增。"
+          "description": "长期记忆：让 Agent 记住你明确要求过的偏好（如「本项目用 pnpm」「不要用 tab 缩进」），之后每场会话都会带上。每条都由你点「记住」才写入，存于工作区 .codehelm/memory.json，可在设置面板随时查看和删除。关掉后不再读取也不再新增。"
         },
-        "dsh.context.gitStatus": {
+        "codehelm.context.gitStatus": {
           "type": "boolean",
           "default": true,
           "description": "发送 Prompt 时附带 git status 摘要（需要 git 可用，失败则静默跳过）。"
         },
-        "dsh.context.maxFileBytes": {
+        "codehelm.context.maxFileBytes": {
           "type": "number",
           "default": 200000,
           "description": "作为附件发送的文件内容上限（字节），超出部分截断。"
         },
-        "dsh.diff.autoOpen": {
+        "codehelm.diff.autoOpen": {
           "type": "boolean",
           "default": true,
           "description": "daemon 发出 file.patch.pending 时自动打开原生 Diff 视图。"
         },
-        "dsh.log.level": {
+        "codehelm.log.level": {
           "type": "string",
           "enum": [
             "info",
@@ -390,7 +406,7 @@
           "default": "info",
           "description": "扩展日志级别。"
         },
-        "dsh.capabilities.allowedTools": {
+        "codehelm.capabilities.allowedTools": {
           "type": "array",
           "items": {
             "type": "string"
@@ -398,25 +414,25 @@
           "default": [],
           "description": "允许 daemon 使用的工具白名单（如 bash_execute）；空数组 = 全部允许。"
         },
-        "dsh.capabilities.maxConcurrency": {
+        "codehelm.capabilities.maxConcurrency": {
           "type": "number",
           "default": 0,
           "minimum": 0,
           "description": "daemon 全局并发会话上限；0 = 不限制。"
         },
-        "dsh.approval.ttlSeconds": {
+        "codehelm.approval.ttlSeconds": {
           "type": "number",
           "default": 60,
           "minimum": 10,
           "maximum": 3600,
           "description": "工具审批 / 文件补丁挂起的超时秒数：超过该时间未响应按拒绝处理。修改后需重启 daemon 生效。"
         },
-        "dsh.history.maxSessions": {
+        "codehelm.history.maxSessions": {
           "type": "number",
           "default": 50,
           "minimum": 0,
           "maximum": 10000,
-          "description": "会话历史保留条数（面板「历史」列表与 .dsh/history.json）：超出后按创建时间裁剪最旧的；0 = 不限制。历史含对话全文，长期使用会持续增长，故设缺省上限。"
+          "description": "会话历史保留条数（面板「历史」列表与 .codehelm/history.json）：超出后按创建时间裁剪最旧的；0 = 不限制。历史含对话全文，长期使用会持续增长，故设缺省上限。"
         }
       }
     }
@@ -442,6 +458,8 @@
     "check:package": "node scripts/checkPackage.js",
     "check:workflows": "node scripts/checkWorkflows.js",
     "package": "node scripts/packageVsix.js",
+    "publish:marketplace": "vsce publish --packagePath dist/codehelm.vsix",
+    "publish:openvsx": "npx ovsx publish dist/codehelm.vsix",
     "vscode:prepublish": "npm run build"
   },
   "dependencies": {

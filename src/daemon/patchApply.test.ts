@@ -8,7 +8,7 @@ let root: string;
 let target: string;
 
 beforeAll(() => {
-  root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-patchapply-'));
+  root = fs.mkdtempSync(path.join(os.tmpdir(), 'codehelm-patchapply-'));
   target = path.join(root, 'a.txt');
 });
 afterAll(() => {

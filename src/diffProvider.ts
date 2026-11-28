@@ -8,7 +8,7 @@
  *    扩展把决策回传 daemon（file.patch.respond），由 daemon 写盘并回执。
  *
  * 关键实现约束（P2 修正，集成测试 T6 守住）：
- *  scheme `dsh-patch` 必须由 **FileSystemProvider** 提供，而不是 TextDocumentContentProvider——
+ *  scheme `codehelm-patch` 必须由 **FileSystemProvider** 提供，而不是 TextDocumentContentProvider——
  *  后者在 VS Code 中被判定为只读文档，用户在 Diff 右侧根本敲不进字（输入通道被拦），
  *  "编辑后应用" 会退化成只能看。改用可写文件系统提供器后，右侧是可编辑的脏文档，
  *  applyEdited 直接读编辑器缓冲区即可（无需先保存）。
@@ -18,7 +18,7 @@ import * as vscode from 'vscode';
 import { EventFilePatchPending, EventFilePatchResult, METHODS } from '../shared/protocol';
 import { DshClient } from './wsClient';
 
-const SCHEME = 'dsh-patch';
+const SCHEME = 'codehelm-patch';
 /** 已回执的补丁视图保留数量（可回看，不再可写） */
 const MAX_RESOLVED_RECORDS = 20;
 
@@ -49,7 +49,7 @@ interface PatchRecord {
   resolved?: boolean;
 }
 
-export class DshDiffManager implements vscode.FileSystemProvider {
+export class CodeHelmDiffManager implements vscode.FileSystemProvider {
   private readonly records = new Map<string, PatchRecord>();
   /** patchId -> 用户在新内容侧编辑后的缓冲区（仅内存，落盘由 daemon 执行） */
   private readonly edited = new Map<string, string>();
@@ -68,20 +68,20 @@ export class DshDiffManager implements vscode.FileSystemProvider {
         isCaseSensitive: true,
         isReadonly: false,
       }),
-      vscode.commands.registerCommand('dsh.diff.open', (arg?: unknown) => {
+      vscode.commands.registerCommand('codehelm.diff.open', (arg?: unknown) => {
         const patchId = this.resolvePatchId(arg);
         if (patchId) void this.openDiff(patchId);
       }),
-      vscode.commands.registerCommand('dsh.diff.accept', (arg?: unknown) => {
+      vscode.commands.registerCommand('codehelm.diff.accept', (arg?: unknown) => {
         const patchId = this.resolvePatchId(arg);
         if (patchId) void this.respond(patchId, true);
       }),
-      vscode.commands.registerCommand('dsh.diff.reject', (arg?: unknown) => {
+      vscode.commands.registerCommand('codehelm.diff.reject', (arg?: unknown) => {
         const patchId = this.resolvePatchId(arg);
         if (patchId) void this.respond(patchId, false);
       }),
       // P2 编辑后应用：读取用户在 diff 新内容侧编辑后的文本，作为最终内容回传写盘
-      vscode.commands.registerCommand('dsh.diff.applyEdited', (arg?: unknown) => {
+      vscode.commands.registerCommand('codehelm.diff.applyEdited', (arg?: unknown) => {
         const patchId = this.resolvePatchId(arg);
         if (patchId) void this.applyEdited(patchId);
       }),
@@ -105,7 +105,9 @@ export class DshDiffManager implements vscode.FileSystemProvider {
     this.fire(this.makeUri(p.patchId, 'new'));
     this.fire(this.makeUri(p.patchId, 'old'));
 
-    const autoOpen = vscode.workspace.getConfiguration('dsh').get<boolean>('diff.autoOpen', true);
+    const autoOpen = vscode.workspace
+      .getConfiguration('codehelm')
+      .get<boolean>('diff.autoOpen', true);
     if (autoOpen) {
       void this.openDiff(p.patchId);
     }
@@ -126,7 +128,7 @@ export class DshDiffManager implements vscode.FileSystemProvider {
     }
     const oldUri = this.makeUri(patchId, 'old');
     const newUri = this.makeUri(patchId, 'new');
-    const title = `dsh 补丁: ${path.basename(record.filePath)}`;
+    const title = `CodeHelm 补丁: ${path.basename(record.filePath)}`;
     try {
       await vscode.commands.executeCommand('vscode.diff', oldUri, newUri, title, {
         preview: true,
@@ -166,13 +168,13 @@ export class DshDiffManager implements vscode.FileSystemProvider {
           // 仍照常回执：applyInEditor 为 false，daemon 会因"目标是脏文档"而拒绝落盘并给出原因，
           // Agent 因此不会一直挂着等 TTL 超时。
           void vscode.window.showWarningMessage(
-            `dsh: ${path.basename(record.filePath)} 在审阅期间已被修改，未自动应用，请重新发起修改。`,
+            `CodeHelm: ${path.basename(record.filePath)} 在审阅期间已被修改，未自动应用，请重新发起修改。`,
           );
         } else if (await applyToDocument(doc, finalContent)) {
           applyInEditor = true;
         } else {
           void vscode.window.showErrorMessage(
-            `dsh: 无法写入编辑器缓冲区 ${path.basename(record.filePath)}`,
+            `CodeHelm: 无法写入编辑器缓冲区 ${path.basename(record.filePath)}`,
           );
           return;
         }
@@ -188,7 +190,7 @@ export class DshDiffManager implements vscode.FileSystemProvider {
         applyInEditor,
       });
       void vscode.window.setStatusBarMessage(
-        `dsh: 已${accept ? (applyInEditor ? '应用到编辑器（未保存）' : '应用') : '拒绝'}补丁 ${path.basename(record.filePath)}`,
+        `CodeHelm: 已${accept ? (applyInEditor ? '应用到编辑器（未保存）' : '应用') : '拒绝'}补丁 ${path.basename(record.filePath)}`,
         4000,
       );
     } catch (err) {
@@ -228,7 +230,7 @@ export class DshDiffManager implements vscode.FileSystemProvider {
     const { patchId, side } = parsePatchUri(uri);
     const record = this.records.get(patchId);
     if (!record || side !== 'new') {
-      throw vscode.FileSystemError.NoPermissions('dsh 补丁视图不可写');
+      throw vscode.FileSystemError.NoPermissions('CodeHelm 补丁视图不可写');
     }
     if (record.resolved) {
       throw vscode.FileSystemError.NoPermissions('补丁已处理，无法再编辑');
@@ -261,15 +263,15 @@ export class DshDiffManager implements vscode.FileSystemProvider {
   }
 
   createDirectory(): void {
-    throw vscode.FileSystemError.NoPermissions('dsh 补丁视图为只读目录');
+    throw vscode.FileSystemError.NoPermissions('CodeHelm 补丁视图为只读目录');
   }
 
   delete(): void {
-    throw vscode.FileSystemError.NoPermissions('dsh 补丁视图不支持删除');
+    throw vscode.FileSystemError.NoPermissions('CodeHelm 补丁视图不支持删除');
   }
 
   rename(): void {
-    throw vscode.FileSystemError.NoPermissions('dsh 补丁视图不支持重命名');
+    throw vscode.FileSystemError.NoPermissions('CodeHelm 补丁视图不支持重命名');
   }
 
   // ------------------------------------------------------------------ 内部

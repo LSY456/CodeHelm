@@ -11,7 +11,7 @@ let tmpDir: string;
 let sampleFile: string;
 
 beforeAll(() => {
-  tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-agent-test-'));
+  tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'codehelm-agent-test-'));
   sampleFile = path.join(tmpDir, 'sample.txt');
   fs.writeFileSync(sampleFile, 'line1\nTODO: fix\nline3\n', 'utf8');
 });
@@ -147,7 +147,7 @@ describe('Agent：文件修改（补丁流程 + 路径护栏）', () => {
 
     const created = path.join(tmpDir, 'test.txt');
     expect(fs.existsSync(created)).toBe(true);
-    expect(fs.readFileSync(created, 'utf8')).toContain('edited by dsh mock agent');
+    expect(fs.readFileSync(created, 'utf8')).toContain('edited by CodeHelm mock agent');
   });
 
   it('相对路径含目录（components/App.tsx）-> 解析到工作区内', async () => {
@@ -208,7 +208,7 @@ describe('Agent：文件修改（补丁流程 + 路径护栏）', () => {
     // 真实场景：落盘的应是用户编辑后的内容，而非 mock 默认 newContent（含签名 banner）
     const written = fs.readFileSync(ownFile, 'utf8');
     expect(written).toBe(edited);
-    expect(written).not.toContain('edited by dsh mock agent');
+    expect(written).not.toContain('edited by CodeHelm mock agent');
   });
 });
 
@@ -352,7 +352,7 @@ describe('Agent × P2-6：改动之后能回滚', () => {
     fs.writeFileSync(target, 'line1\nTODO: fix\nline3\n', 'utf8');
 
     const store = new SessionSnapshotStore({
-      root: path.join(tmpDir, '.dsh', 'snapshots'),
+      root: path.join(tmpDir, '.codehelm', 'snapshots'),
       workspaceRoot: tmpDir,
       log: () => {},
     });
@@ -388,7 +388,7 @@ describe('Agent × P2-6：改动之后能回滚', () => {
     fs.writeFileSync(target, 'line1\nTODO: fix\nline3\n', 'utf8');
 
     const store = new SessionSnapshotStore({
-      root: path.join(tmpDir, '.dsh', 'snapshots'),
+      root: path.join(tmpDir, '.codehelm', 'snapshots'),
       workspaceRoot: tmpDir,
       log: () => {},
     });

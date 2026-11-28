@@ -2,8 +2,8 @@
  * Webview 宿主：承载对话 UI，并作为 Extension Host 与 Webview 之间的消息桥。
  *
  * 承载形态（两个 surface 共享同一套状态与消息协议）：
- *  - 侧边栏 View（`dsh.agentView`）：常驻入口，点活动栏图标即可用；
- *  - 编辑器面板（命令 `dsh.openEditor`）：需要大屏审阅长回答 / Diff 时使用。
+ *  - 侧边栏 View（`codehelm.agentView`）：常驻入口，点活动栏图标即可用；
+ *  - 编辑器面板（命令 `codehelm.openEditor`）：需要大屏审阅长回答 / Diff 时使用。
  *
  * 消息协议（webview <-> extension，均通过 postMessage）：
  *   extension -> webview:
@@ -28,11 +28,13 @@
  *     { kind: 'trust.list'|'trust.clear' } { kind: 'trust.manage' }
  *     { kind: 'balance.refresh' }            // 点余额 chip 手动重取
  */
+import * as cp from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import {
   Attachment,
+  Diagnostic,
   ERROR_CODES,
   EVENTS,
   EventApprovalRequest,
@@ -49,6 +51,8 @@ import {
 } from '../shared/protocol';
 import { captureContext } from './contextCapture';
 import { sanitizeImageAttachments, type ImageAttachmentInput } from '../shared/imageAttachment';
+import { type MentionItem, filterMentionItems, sanitizeMentions } from './mentionSupport';
+import { detectModelPreset, getModelPreset } from './modelPresets';
 import { ConfigAccessor } from './configAccessor';
 import {
   BALANCE_TTL_MS,
@@ -61,7 +65,7 @@ import {
 } from './accountBalance';
 import { DaemonManager } from './daemonManager';
 import { renderWebviewHtml } from './webviewHtml';
-import { DshDiffManager } from './diffProvider';
+import { CodeHelmDiffManager } from './diffProvider';
 import { DirtyTracker } from './dirtyTracker';
 import { logger } from './logger';
 import {
@@ -91,7 +95,7 @@ import { multiRootNoticeText, resolveWorkspaceRoot } from './workspaceRoot';
 import { resolveTrustGate, TrustGate } from './workspaceTrust';
 
 /** 侧边栏视图 id（package.json contributes.views 必须与此一致） */
-export const VIEW_ID = 'dsh.agentView';
+export const VIEW_ID = 'codehelm.agentView';
 
 /** 待审批 / 待审查快照：surface 重建时用于恢复挂起卡片与待办条 */
 type PendingApproval = EventApprovalRequest & { expiresAt?: number };
@@ -136,6 +140,8 @@ interface FromWebview {
     | 'history.open'
     | 'settings.get'
     | 'settings.apply'
+    | 'settings.probeModels'
+    | 'mention.query'
     | 'daemon.restart'
     | 'trust.list'
     | 'trust.clear'
@@ -152,6 +158,17 @@ interface FromWebview {
   /** webview 侧诊断（事件渲染抛错 / 未知事件）：只落 OutputChannel，不改变产品行为 */
   diag?: { level: 'warn' | 'debug'; method?: string; message?: string };
   prompt?: string;
+  /** `@` 输入框引用的文件 / 诊断 / git diff 列表（需在扩展侧经过 sanitizeMentions 清洗） */
+  mentions?: MentionItem[];
+  /** `mention.query` 的检索词 */
+  query?: string;
+  /** `settings.probeModels`：切换预设或点击刷新时立即探测目标端点的可用模型 */
+  probe?: {
+    baseURL?: string;
+    apiKey?: string;
+    provider?: string;
+    currentModel?: string;
+  };
   /**
    * 面板暂存的图片（粘贴 / 拖放 / 选择文件）。
    * 到这里**还没校验过** —— 它是 webview 传来的任意数据，doSend 里一律先过
@@ -213,7 +230,7 @@ export class WebviewPanelHost {
   constructor(
     private readonly context: vscode.ExtensionContext,
     private readonly daemon: DaemonManager,
-    private readonly diff: DshDiffManager,
+    private readonly diff: CodeHelmDiffManager,
     private readonly configAccessor: ConfigAccessor,
     /** P0-1：发消息前冲刷脏文档快照，确保 daemon 看到的是此刻的缓冲区 */
     private readonly dirty?: DirtyTracker,
@@ -222,7 +239,7 @@ export class WebviewPanelHost {
       // 保留条数每次裁剪时现读配置：用户在设置里改动后立刻生效，无需重开面板
       maxSessions: () =>
         vscode.workspace
-          .getConfiguration('dsh')
+          .getConfiguration('codehelm')
           .get<number>('history.maxSessions', DEFAULT_MAX_SESSIONS),
     });
 
@@ -352,18 +369,18 @@ export class WebviewPanelHost {
     return extra;
   }
 
-  /** 历史文件路径：优先工作区 .dsh/history.json，无工作区时退化为扩展全局存储。 */
+  /** 历史文件路径：优先工作区 .codehelm/history.json，无工作区时退化为扩展全局存储。 */
   private resolveHistoryFile(): string {
     const ws = resolveWorkspaceRoot(vscode.workspace.workspaceFolders);
-    if (ws.ok) return path.join(ws.root, '.dsh', 'history.json');
+    if (ws.ok) return path.join(ws.root, '.codehelm', 'history.json');
     return path.join(this.context.globalStorageUri.fsPath, 'history.json');
   }
 
   /**
    * 多根工作区：面板明说「读写范围」与「记录落在哪」的差别（批次 B-3①，S3 后改口径）。
    *
-   * 现在的行为是**真·多根**：读写覆盖全部文件夹，但 `.dsh/`、快照、日志与命令初始目录仍以
-   * 主根为准。不提前说明的话，用户在第二个文件夹里 `ls .dsh` 为空、或找不到刚才的对话记录时，
+   * 现在的行为是**真·多根**：读写覆盖全部文件夹，但 `.codehelm/`、快照、日志与命令初始目录仍以
+   * 主根为准。不提前说明的话，用户在第二个文件夹里 `ls .codehelm` 为空、或找不到刚才的对话记录时，
    * 会往"权限不足"或"数据丢了"的方向排查 —— 两者都不是真实原因。
    *
    * 每个 surface 就绪都会走 `ready`（侧边栏 + 编辑器面板 + 窗口重载），因此必须有一
@@ -387,7 +404,7 @@ export class WebviewPanelHost {
   // -------------------------------------------------------------------------
 
   /** globalState 里的缓存 key。放全局而非工作区：模型列表属于**端点**，不随工作区变。 */
-  private static readonly CATALOG_STATE_KEY = 'dsh.modelCatalog';
+  private static readonly CATALOG_STATE_KEY = 'codehelm.modelCatalog';
 
   /**
    * 读缓存：首次从 globalState 载入，之后走内存。
@@ -422,6 +439,11 @@ export class WebviewPanelHost {
     }
   }
 
+  private fallbackModelsFor(baseURL?: string, provider?: string) {
+    const preset = getModelPreset(detectModelPreset(baseURL, provider));
+    return preset?.fallbackModels;
+  }
+
   /**
    * 组装给面板的载荷（列表一律经 buildModelCatalog，保证"当前配置项永远在列表里"）。
    * 「列表从哪来」只经 modelsHint 这一条通道告诉用户 —— 不另发一个机器可读的字段，
@@ -431,8 +453,14 @@ export class WebviewPanelHost {
     currentModel: string,
     live: string[] | undefined,
     meta: ModelCatalogMeta,
+    fallbackModels?: readonly { id: string; label: string }[],
   ): { models: ModelOption[]; modelsHint: string } {
-    const { models, hint } = buildModelCatalog({ current: currentModel, live, meta });
+    const { models, hint } = buildModelCatalog({
+      current: currentModel,
+      live,
+      fallbackModels,
+      meta,
+    });
     return { models, modelsHint: hint };
   }
 
@@ -444,6 +472,7 @@ export class WebviewPanelHost {
     currentModel: string,
     baseURL: string,
     hasApiKey: boolean,
+    provider?: string,
   ): { models: ModelOption[]; modelsHint: string } {
     const endpoints = modelEndpointCandidates(baseURL);
     const cache = this.getCatalogCache();
@@ -452,14 +481,19 @@ export class WebviewPanelHost {
       hasApiKey,
       officialBase: isOfficialDeepSeekEndpoint(baseURL),
     });
-    return this.buildCatalogPayload(currentModel, fresh ? cache?.models : undefined, {
-      source: fresh ? 'cache' : 'builtin',
-      endpointHost: endpointHostOf(endpoints[0]),
-      fetchedAt: cache?.fetchedAt,
-      hasApiKey,
-      // 还没发请求，就已经能说清"为什么拿不到在线列表"
-      failure: !fresh && !canFetch ? 'no-key' : undefined,
-    });
+    return this.buildCatalogPayload(
+      currentModel,
+      fresh ? cache?.models : undefined,
+      {
+        source: fresh ? 'cache' : 'builtin',
+        endpointHost: endpointHostOf(endpoints[0]),
+        fetchedAt: cache?.fetchedAt,
+        hasApiKey,
+        // 还没发请求，就已经能说清"为什么拿不到在线列表"
+        failure: !fresh && !canFetch ? 'no-key' : undefined,
+      },
+      this.fallbackModelsFor(baseURL, provider),
+    );
   }
 
   /**
@@ -467,7 +501,7 @@ export class WebviewPanelHost {
    * 结果（成功或失败原因）都经 settings.models 推给已打开的面板。
    */
   private refreshModelCatalog(
-    config: { baseURL: string; model: string },
+    config: { baseURL: string; model: string; provider?: string },
     hasApiKey: boolean,
   ): Promise<void> {
     // 多个 surface 同时打开设置时只打一次网络
@@ -478,25 +512,109 @@ export class WebviewPanelHost {
       return Promise.resolve();
 
     const endpointHost = endpointHostOf(modelEndpointCandidates(baseURL)[0]);
+    const fallback = this.fallbackModelsFor(baseURL, config.provider);
     if (
       !shouldAttemptModelFetch({ hasApiKey, officialBase: isOfficialDeepSeekEndpoint(baseURL) })
     ) {
       // 没配 Key + 官方端点：/models 必然 401，不发。把原因直接说给用户听。
-      this.pushCatalog(config.model, undefined, {
-        source: 'builtin',
-        endpointHost,
-        hasApiKey,
-        failure: 'no-key',
-      });
+      this.pushCatalog(
+        config.model,
+        undefined,
+        {
+          source: 'builtin',
+          endpointHost,
+          hasApiKey,
+          failure: 'no-key',
+        },
+        fallback,
+      );
       return Promise.resolve();
     }
 
-    this.catalogRefresh = this.runCatalogRefresh(config.model, baseURL, endpointHost).finally(
-      () => {
-        this.catalogRefresh = undefined;
-      },
-    );
+    this.catalogRefresh = this.runCatalogRefresh(
+      config.model,
+      baseURL,
+      endpointHost,
+      config.provider,
+    ).finally(() => {
+      this.catalogRefresh = undefined;
+    });
     return this.catalogRefresh;
+  }
+
+  /**
+   * 主动探测指定端点的模型列表（切换预设如 Ollama 或点「刷新模型」时触发）。
+   * 不修改持久化配置，仅返回实时列表或当前预设的兜底候选。
+   */
+  private async probeModelCatalog(probe: {
+    baseURL?: string;
+    apiKey?: string;
+    provider?: string;
+    currentModel?: string;
+  }): Promise<void> {
+    const baseURL = normalizeModelBaseUrl(probe.baseURL);
+    const fallback = this.fallbackModelsFor(baseURL, probe.provider);
+    const storedKey = await this.configAccessor.getApiKey().catch(() => '');
+    const apiKey = (probe.apiKey ?? '').trim() || storedKey;
+    const hasApiKey = !!apiKey;
+    const candidates = modelEndpointCandidates(baseURL);
+    const endpointHost = endpointHostOf(candidates[0]);
+    const currentModel = (probe.currentModel ?? '').trim();
+
+    if (
+      !shouldAttemptModelFetch({ hasApiKey, officialBase: isOfficialDeepSeekEndpoint(baseURL) })
+    ) {
+      this.pushCatalog(
+        currentModel,
+        undefined,
+        {
+          source: 'builtin',
+          endpointHost,
+          hasApiKey,
+          failure: 'no-key',
+        },
+        fallback,
+      );
+      return;
+    }
+
+    const result = await fetchModelIds({ candidates, apiKey });
+    const host = endpointHostOf(result.endpoint ?? candidates[0]);
+    if (result.ok) {
+      const fetchedAt = Date.now();
+      await this.writeCatalogCache({
+        baseURL,
+        fetchedAt,
+        models: result.ids,
+        endpoint: result.endpoint,
+      });
+      this.pushCatalog(
+        currentModel,
+        result.ids,
+        {
+          source: 'live',
+          endpointHost: host,
+          fetchedAt,
+          hasApiKey,
+        },
+        fallback,
+      );
+      return;
+    }
+
+    const failure: ModelFetchFailure = result.failure ?? 'network';
+    this.pushCatalog(
+      currentModel,
+      undefined,
+      {
+        source: 'builtin',
+        endpointHost: host || endpointHost,
+        hasApiKey,
+        failure,
+        failureDetail: result.detail,
+      },
+      fallback,
+    );
   }
 
   /** 真正发请求的那一段：成功写缓存；失败只记日志 + 把具体原因推给面板（下次打开会重试）。 */
@@ -504,8 +622,10 @@ export class WebviewPanelHost {
     currentModel: string,
     baseURL: string,
     endpointHost: string,
+    provider?: string,
   ): Promise<void> {
     const candidates = modelEndpointCandidates(baseURL);
+    const fallback = this.fallbackModelsFor(baseURL, provider);
     const apiKey = await this.configAccessor.getApiKey().catch(() => '');
     const result = await fetchModelIds({ candidates, apiKey });
     const host = endpointHostOf(result.endpoint ?? candidates[0]);
@@ -518,12 +638,17 @@ export class WebviewPanelHost {
         models: result.ids,
         endpoint: result.endpoint,
       });
-      this.pushCatalog(currentModel, result.ids, {
-        source: 'live',
-        endpointHost: host,
-        fetchedAt,
-        hasApiKey: !!apiKey,
-      });
+      this.pushCatalog(
+        currentModel,
+        result.ids,
+        {
+          source: 'live',
+          endpointHost: host,
+          fetchedAt,
+          hasApiKey: !!apiKey,
+        },
+        fallback,
+      );
       logger.info(`在线模型列表已更新：${result.ids.length} 个（${host}）`);
       return;
     }
@@ -532,13 +657,18 @@ export class WebviewPanelHost {
     logger.info(
       `在线模型列表获取失败：${describeFetchFailure(failure, result.detail)}（端点 ${host || endpointHost}）`,
     );
-    this.pushCatalog(currentModel, undefined, {
-      source: 'builtin',
-      endpointHost: host || endpointHost,
-      hasApiKey: !!apiKey,
-      failure,
-      failureDetail: result.detail,
-    });
+    this.pushCatalog(
+      currentModel,
+      undefined,
+      {
+        source: 'builtin',
+        endpointHost: host || endpointHost,
+        hasApiKey: !!apiKey,
+        failure,
+        failureDetail: result.detail,
+      },
+      fallback,
+    );
   }
 
   /** 推送出口：只换下拉选项与来源说明，不动用户此刻的选择（保留逻辑在 webview 侧）。 */
@@ -546,11 +676,12 @@ export class WebviewPanelHost {
     currentModel: string,
     live: string[] | undefined,
     meta: ModelCatalogMeta,
+    fallbackModels?: readonly { id: string; label: string }[],
   ): void {
     this.post({
       kind: 'event',
       method: 'settings.models',
-      params: this.buildCatalogPayload(currentModel, live, meta),
+      params: this.buildCatalogPayload(currentModel, live, meta, fallbackModels),
     });
   }
 
@@ -623,7 +754,7 @@ export class WebviewPanelHost {
 
     if (!result.ok) {
       // 失败**保留上一次已知值**：一次网络抖动就显示"没有余额"，比显示一个稍旧的数字更误导。
-      // 具体原因进 `dsh` 输出通道；界面上的数字旁边始终带"更新于"，新旧可自行判断。
+      // 具体原因进 `CodeHelm` 输出通道；界面上的数字旁边始终带"更新于"，新旧可自行判断。
       logger.info(
         `API 余额获取失败：${result.detail}（${describeBalanceEndpoint(balanceEndpointCandidates(baseURL)[0])}）`,
       );
@@ -662,7 +793,7 @@ export class WebviewPanelHost {
     try {
       await vscode.commands.executeCommand(`${VIEW_ID}.focus`);
     } catch (err) {
-      logger.warn(`聚焦 dsh 视图失败: ${err instanceof Error ? err.message : String(err)}`);
+      logger.warn(`聚焦 CodeHelm 视图失败: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
 
@@ -673,7 +804,7 @@ export class WebviewPanelHost {
       this.panel.reveal(column);
       return;
     }
-    const panel = vscode.window.createWebviewPanel('dshAgent', 'dsh Agent', column, {
+    const panel = vscode.window.createWebviewPanel('dshAgent', 'CodeHelm', column, {
       enableScripts: true,
       retainContextWhenHidden: true,
       localResourceRoots: [vscode.Uri.joinPath(this.context.extensionUri, 'out', 'media')],
@@ -824,7 +955,7 @@ export class WebviewPanelHost {
     this.pendingPlans.clear();
   }
 
-  /** 供 “dsh.sendSelection” 等命令使用：打开视图、等待就绪后直接发送。 */
+  /** 供 “codehelm.sendSelection” 等命令使用：打开视图、等待就绪后直接发送。 */
   async sendPrompt(prompt: string): Promise<void> {
     await this.reveal();
     if (this.readyWebviews.size === 0) {
@@ -853,7 +984,7 @@ export class WebviewPanelHost {
         this.postMultiRootNoticeIfNeeded();
         return;
       case 'send':
-        await this.doSend((msg.prompt ?? '').trim(), !!msg.planMode, msg.images);
+        await this.doSend((msg.prompt ?? '').trim(), !!msg.planMode, msg.images, msg.mentions);
         return;
       case 'session.new': {
         try {
@@ -978,12 +1109,26 @@ export class WebviewPanelHost {
           params: {
             config,
             hasApiKey,
-            ...this.modelCatalogPayload(config.model, config.baseURL, hasApiKey),
+            ...this.modelCatalogPayload(config.model, config.baseURL, hasApiKey, config.provider),
           },
         });
         // 在线列表在后台刷新（面板先渲染，拿到新列表再推 settings.models）：
         // 用户打开设置面板，不该为了一个下拉等一次网络往返。
         void this.refreshModelCatalog(config, hasApiKey);
+        return;
+      }
+      case 'settings.probeModels': {
+        await this.probeModelCatalog(msg.probe ?? {});
+        return;
+      }
+      case 'mention.query': {
+        const query = typeof msg.query === 'string' ? msg.query : '';
+        const items = await this.queryMentionItems(query);
+        void webview.postMessage({
+          kind: 'event',
+          method: 'mention.results',
+          params: { query, items },
+        });
         return;
       }
       case 'settings.apply': {
@@ -1157,10 +1302,185 @@ export class WebviewPanelHost {
     });
   }
 
+  /** 检索 `@` 补全候选：内置 @problems / @git + 已打开文档 + 工作区文件。 */
+  private async queryMentionItems(query: string): Promise<MentionItem[]> {
+    let diagCount = 0;
+    let errCount = 0;
+    for (const [, diags] of vscode.languages.getDiagnostics()) {
+      for (const d of diags) {
+        if (
+          d.severity === vscode.DiagnosticSeverity.Error ||
+          d.severity === vscode.DiagnosticSeverity.Warning
+        ) {
+          diagCount += 1;
+          if (d.severity === vscode.DiagnosticSeverity.Error) errCount += 1;
+        }
+      }
+    }
+
+    const pool: MentionItem[] = [
+      {
+        id: '@problems',
+        kind: 'problems',
+        label: 'problems',
+        detail:
+          diagCount > 0
+            ? `工作区诊断：${errCount} 错误 / ${diagCount - errCount} 警告`
+            : '当前工作区无报错或警告',
+      },
+      {
+        id: '@git',
+        kind: 'git',
+        label: 'git',
+        detail: '附加当前工作区未提交的 git diff',
+      },
+    ];
+
+    const seenPaths = new Set<string>();
+    const pushFile = (uri: vscode.Uri) => {
+      if (uri.scheme !== 'file') return;
+      const key = process.platform === 'win32' ? uri.fsPath.toLowerCase() : uri.fsPath;
+      if (seenPaths.has(key)) return;
+      seenPaths.add(key);
+      const rel = vscode.workspace.asRelativePath(uri, false);
+      pool.push({
+        id: rel,
+        kind: 'file',
+        label: path.basename(uri.fsPath) || rel,
+        detail: rel,
+        path: uri.fsPath,
+      });
+    };
+
+    // 优先列出当前编辑器里已经打开的文件，命中更贴近工作现场
+    for (const doc of vscode.workspace.textDocuments) {
+      pushFile(doc.uri);
+    }
+
+    try {
+      const uris = await vscode.workspace.findFiles(
+        '**/*',
+        '**/{node_modules,.git,.codehelm,out,dist,.next,build,coverage}/**',
+        200,
+      );
+      for (const u of uris) pushFile(u);
+    } catch {
+      /* 无工作区或查找被取消时仅返回已收集项 */
+    }
+
+    return filterMentionItems(pool, query, 16);
+  }
+
+  /** 将用户通过 `@` 显式引用的项解析为结构化 Attachment（文件读实时缓冲区，支持脏文档）。 */
+  private async resolveMentionAttachments(
+    mentions: MentionItem[],
+    existingFilePaths: Set<string>,
+  ): Promise<Attachment[]> {
+    const out: Attachment[] = [];
+    const cfg = vscode.workspace.getConfiguration('codehelm');
+    const maxFileBytes = cfg.get<number>('context.maxFileBytes', 200_000);
+
+    for (const m of mentions) {
+      if (m.kind === 'file' && m.path) {
+        const key = process.platform === 'win32' ? m.path.toLowerCase() : m.path;
+        if (existingFilePaths.has(key)) continue;
+        existingFilePaths.add(key);
+        try {
+          const uri = vscode.Uri.file(m.path);
+          const doc = await vscode.workspace.openTextDocument(uri);
+          const text = doc.getText();
+          if (text.length > maxFileBytes) {
+            out.push({
+              kind: 'file',
+              uri: uri.toString(),
+              path: uri.fsPath,
+              language: doc.languageId,
+              name: `@${m.label}`,
+              contentOmitted: true,
+            });
+          } else {
+            out.push({
+              kind: 'file',
+              uri: uri.toString(),
+              path: uri.fsPath,
+              language: doc.languageId,
+              name: `@${m.label}`,
+              content: text,
+            });
+          }
+        } catch (err) {
+          logger.warn(
+            `读取 @${m.label} 失败，已跳过: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
+      } else if (m.kind === 'problems') {
+        const allDiags: Diagnostic[] = [];
+        for (const [uri, diags] of vscode.languages.getDiagnostics()) {
+          const rel = vscode.workspace.asRelativePath(uri, false);
+          for (const d of diags) {
+            if (
+              d.severity !== vscode.DiagnosticSeverity.Error &&
+              d.severity !== vscode.DiagnosticSeverity.Warning
+            ) {
+              continue;
+            }
+            allDiags.push({
+              severity: d.severity === vscode.DiagnosticSeverity.Error ? 'error' : 'warning',
+              message: `${rel}: ${d.message}`,
+              source: typeof d.source === 'string' ? d.source : undefined,
+              range: {
+                startLine: d.range.start.line + 1,
+                startCol: d.range.start.character + 1,
+                endLine: d.range.end.line + 1,
+                endCol: d.range.end.character + 1,
+              },
+            });
+            if (allDiags.length >= 80) break;
+          }
+          if (allDiags.length >= 80) break;
+        }
+        out.push({
+          kind: 'diagnostics',
+          name: '@problems',
+          diagnostics: allDiags,
+        });
+      } else if (m.kind === 'git') {
+        const diffText = await this.captureGitDiff();
+        out.push({
+          kind: 'file',
+          name: '@git diff',
+          language: 'diff',
+          content: diffText || '（当前工作区没有未提交的代码改动）',
+        });
+      }
+    }
+    return out;
+  }
+
+  private captureGitDiff(): Promise<string> {
+    const ws = resolveWorkspaceRoot(vscode.workspace.workspaceFolders);
+    if (!ws.ok) return Promise.resolve('');
+    const root = ws.root;
+    const runDiff = (args: string[]) =>
+      new Promise<string>((resolve) => {
+        cp.execFile(
+          'git',
+          ['-C', root, ...args],
+          { timeout: 4000, maxBuffer: 512 * 1024 },
+          (err, stdout) => {
+            if (err || !stdout) resolve('');
+            else resolve(stdout.slice(0, 40_000));
+          },
+        );
+      });
+    return runDiff(['diff', 'HEAD']).then((d) => (d ? d : runDiff(['diff'])));
+  }
+
   private async doSend(
     prompt: string,
     planMode = false,
     images?: ImageAttachmentInput[],
+    rawMentions?: MentionItem[],
   ): Promise<void> {
     // 图片先过校验。越限时**拒绝整条消息**而不是"丢掉那张继续发"：这类消息里的图片
     // 往往就是提问本身（"看这个报错截图"），少发一张会让模型对着一张根本不存在的图作答，
@@ -1177,6 +1497,7 @@ export class WebviewPanelHost {
       return;
     }
     const images_ = imageCheck.images;
+    const mentions = sanitizeMentions(rawMentions);
     // "空消息"要连同图片一起看：只粘一张截图直接发送是常见用法，要求必须凑一句文字，
     // 只会让人把图存下来再翻回去贴。
     if (!prompt && images_.length === 0) {
@@ -1189,7 +1510,7 @@ export class WebviewPanelHost {
       void vscode.window.showErrorMessage(
         gate.blocked
           ? `${gate.statusLabel}：${gate.statusDetail}`
-          : 'daemon 未连接，请检查状态栏或运行 “dsh: 查看 Daemon 状态”',
+          : 'daemon 未连接，请检查状态栏或运行 “CodeHelm: 查看 Daemon 状态”',
       );
       return;
     }
@@ -1204,9 +1525,16 @@ export class WebviewPanelHost {
           `上下文捕获失败，按无附件发送: ${err instanceof Error ? err.message : String(err)}`,
         );
       }
-      // 面板粘的图片排在**最前**：它是用户主动给的、直接对应问题本身，
-      // 而自动捕获的上下文只是背景。顺序也决定 daemon 侧 [图片 N] 标记的位置。
-      attachments = [...images_, ...attachments];
+      const existingFiles = new Set<string>();
+      for (const a of attachments) {
+        if (a.kind === 'file' && a.path) {
+          existingFiles.add(process.platform === 'win32' ? a.path.toLowerCase() : a.path);
+        }
+      }
+      const mentionAttachments =
+        mentions.length > 0 ? await this.resolveMentionAttachments(mentions, existingFiles) : [];
+      // 顺序：图片 → 用户显式 @ 引用 → 自动捕获的背景上下文
+      attachments = [...images_, ...mentionAttachments, ...attachments];
       this.post({
         kind: 'event',
         method: 'user.message',

@@ -174,7 +174,7 @@ vi.mock('vscode', () => {
   };
 });
 
-import { DshDiffManager } from './diffProvider';
+import { CodeHelmDiffManager } from './diffProvider';
 import { EventFilePatchPending } from '../shared/protocol';
 
 /** 假的 daemon 客户端：只记录 request 收到的参数。 */
@@ -230,7 +230,7 @@ beforeEach(() => {
 
 describe('diffProvider：补丁视图只有 new 侧可写', () => {
   it('new 侧读出提议内容，old 侧读出原始快照（缺省为空串）', async () => {
-    const m = new DshDiffManager(() => null);
+    const m = new CodeHelmDiffManager(() => null);
     m.handlePatchPending(pending('p1'));
     m.handlePatchPending(pending('p2', { oldContent: undefined, newContent: '新建\n' }));
     const newUri = uriFrom(m, 'p1', 'new');
@@ -242,32 +242,32 @@ describe('diffProvider：补丁视图只有 new 侧可写', () => {
   });
 
   it('未知补丁：读文件抛 FileNotFound，不返回空内容糊弄调用方', () => {
-    const m = new DshDiffManager(() => null);
+    const m = new CodeHelmDiffManager(() => null);
     expect(() => m.readFile(uriFrom(m, 'ghost', 'new'))).toThrow(/FileNotFound/);
   });
 
   it('向 old 侧写入一律拒绝（旧内容是审计依据，不能改）', () => {
-    const m = new DshDiffManager(() => null);
+    const m = new CodeHelmDiffManager(() => null);
     m.handlePatchPending(pending('p1'));
     expect(() => m.writeFile(uriFrom(m, 'p1', 'old'), Buffer.from('改'))).toThrow(/不可写/);
   });
 
   it('回执之后 new 侧也拒绝写入（补丁已处理，视图只读）', () => {
-    const m = new DshDiffManager(() => null);
+    const m = new CodeHelmDiffManager(() => null);
     m.handlePatchPending(pending('p1'));
     m.handlePatchResult({ sessionId: 's1', patchId: 'p1', accepted: true, applied: true });
     expect(() => m.writeFile(uriFrom(m, 'p1', 'new'), Buffer.from('改'))).toThrow(/无法再编辑/);
   });
 
   it('写入 new 侧后，读回来是用户编辑后的文本（不是 daemon 给的原文）', () => {
-    const m = new DshDiffManager(() => null);
+    const m = new CodeHelmDiffManager(() => null);
     m.handlePatchPending(pending('p1'));
     m.writeFile(uriFrom(m, 'p1', 'new'), Buffer.from('用户改过\n'));
     expect(m.readFile(uriFrom(m, 'p1', 'new')).toString()).toBe('用户改过\n');
   });
 
   it('同一 patchId 重新下发时清掉旧编辑，回到 daemon 的最新提议', () => {
-    const m = new DshDiffManager(() => null);
+    const m = new CodeHelmDiffManager(() => null);
     m.handlePatchPending(pending('p1'));
     m.writeFile(uriFrom(m, 'p1', 'new'), Buffer.from('用户改过\n'));
     m.handlePatchPending(pending('p1', { newContent: '再提议\n' }));
@@ -277,7 +277,7 @@ describe('diffProvider：补丁视图只有 new 侧可写', () => {
 
 describe('diffProvider：stat / readDirectory', () => {
   it('根是目录，文件节点大小按 UTF-8 字节算（不是字符数）', () => {
-    const m = new DshDiffManager(() => null);
+    const m = new CodeHelmDiffManager(() => null);
     m.handlePatchPending(pending('p1', { newContent: '中文' }));
     const stat = m.stat(uriFrom(m, 'p1', 'new'));
     expect(stat.type).toBe(1);
@@ -286,7 +286,7 @@ describe('diffProvider：stat / readDirectory', () => {
   });
 
   it('根目录列出全部补丁视图；非根返回空', () => {
-    const m = new DshDiffManager(() => null);
+    const m = new CodeHelmDiffManager(() => null);
     m.handlePatchPending(pending('p1'));
     m.handlePatchPending(pending('p2'));
     expect(
@@ -299,17 +299,17 @@ describe('diffProvider：stat / readDirectory', () => {
   });
 
   it('注册时明确声明 isReadonly: false —— 这是"编辑后应用"能用的前提', () => {
-    const m = new DshDiffManager(() => null);
+    const m = new CodeHelmDiffManager(() => null);
     m.register(ctx as never);
     expect(h.fsRegistrations).toEqual([
-      { scheme: 'dsh-patch', opts: { isCaseSensitive: true, isReadonly: false } },
+      { scheme: 'codehelm-patch', opts: { isCaseSensitive: true, isReadonly: false } },
     ]);
   });
 });
 
 describe('diffProvider：respond 的落盘通路', () => {
   it('daemon 未连接：提示且不发请求', async () => {
-    const m = new DshDiffManager(() => null);
+    const m = new CodeHelmDiffManager(() => null);
     m.handlePatchPending(pending('p1'));
     await m.respond('p1', true);
     expect(h.messages.at(-1)).toEqual({ level: 'error', text: 'daemon 未连接，无法回传补丁决策' });
@@ -317,7 +317,7 @@ describe('diffProvider：respond 的落盘通路', () => {
 
   it('未知补丁：提示"不存在或已处理"，不发请求', async () => {
     const { calls, client } = fakeClient();
-    const m = new DshDiffManager(() => client as never);
+    const m = new CodeHelmDiffManager(() => client as never);
     await m.respond('ghost', true);
     expect(h.messages.at(-1)?.text).toContain('补丁不存在或已处理');
     expect(calls).toHaveLength(0);
@@ -325,7 +325,7 @@ describe('diffProvider：respond 的落盘通路', () => {
 
   it('目标文件不脏：不动编辑器，applyInEditor=false', async () => {
     const { calls, client } = fakeClient();
-    const m = new DshDiffManager(() => client as never);
+    const m = new CodeHelmDiffManager(() => client as never);
     m.handlePatchPending(pending('p1'));
     h.textDocuments = [makeDoc('旧\n', false)];
     await m.respond('p1', true);
@@ -335,7 +335,7 @@ describe('diffProvider：respond 的落盘通路', () => {
 
   it('目标文件是脏文档且内容等于 oldContent：写进缓冲区并标记 applyInEditor', async () => {
     const { calls, client } = fakeClient();
-    const m = new DshDiffManager(() => client as never);
+    const m = new CodeHelmDiffManager(() => client as never);
     m.handlePatchPending(pending('p1'));
     h.textDocuments = [makeDoc('旧\n', true)];
     await m.respond('p1', true);
@@ -345,7 +345,7 @@ describe('diffProvider：respond 的落盘通路', () => {
 
   it('脏文档内容与 oldContent 不符：不覆盖，但照常回执 applyInEditor=false', async () => {
     const { calls, client } = fakeClient();
-    const m = new DshDiffManager(() => client as never);
+    const m = new CodeHelmDiffManager(() => client as never);
     m.handlePatchPending(pending('p1'));
     h.textDocuments = [makeDoc('用户自己改的\n', true)];
     await m.respond('p1', true);
@@ -356,7 +356,7 @@ describe('diffProvider：respond 的落盘通路', () => {
 
   it('写编辑器失败：报错并中止，不回执（不能让 daemon 以为改完了）', async () => {
     const { calls, client } = fakeClient();
-    const m = new DshDiffManager(() => client as never);
+    const m = new CodeHelmDiffManager(() => client as never);
     m.handlePatchPending(pending('p1'));
     h.textDocuments = [makeDoc('旧\n', true)];
     h.applyEditResult = false;
@@ -367,7 +367,7 @@ describe('diffProvider：respond 的落盘通路', () => {
 
   it('显式传 content 时以它为准（"编辑后应用"通路）', async () => {
     const { calls, client } = fakeClient();
-    const m = new DshDiffManager(() => client as never);
+    const m = new CodeHelmDiffManager(() => client as never);
     m.handlePatchPending(pending('p1'));
     h.textDocuments = [makeDoc('旧\n', true)];
     await m.respond('p1', true, '用户最终版\n');
@@ -377,7 +377,7 @@ describe('diffProvider：respond 的落盘通路', () => {
 
   it('拒绝：哪怕目标是脏文档也不碰缓冲区', async () => {
     const { calls, client } = fakeClient();
-    const m = new DshDiffManager(() => client as never);
+    const m = new CodeHelmDiffManager(() => client as never);
     m.handlePatchPending(pending('p1'));
     h.textDocuments = [makeDoc('旧\n', true)];
     await m.respond('p1', false);
@@ -390,7 +390,7 @@ describe('diffProvider：respond 的落盘通路', () => {
 describe('diffProvider：applyEdited 的取文本顺序', () => {
   it('优先读 Diff 编辑器里的当前文本（含未保存编辑）', async () => {
     const { calls, client } = fakeClient();
-    const m = new DshDiffManager(() => client as never);
+    const m = new CodeHelmDiffManager(() => client as never);
     m.handlePatchPending(pending('p1'));
     h.visibleTextEditors = [
       { document: { uri: { toString: () => 'other://x' }, getText: () => '不是这个' } },
@@ -407,7 +407,7 @@ describe('diffProvider：applyEdited 的取文本顺序', () => {
 
   it('没有打开的编辑器时回落到 FS 写入缓冲', async () => {
     const { calls, client } = fakeClient();
-    const m = new DshDiffManager(() => client as never);
+    const m = new CodeHelmDiffManager(() => client as never);
     m.handlePatchPending(pending('p1'));
     m.writeFile(uriFrom(m, 'p1', 'new'), Buffer.from('缓冲里的\n'));
     await m.applyEdited('p1');
@@ -416,7 +416,7 @@ describe('diffProvider：applyEdited 的取文本顺序', () => {
 
   it('两处都没有：提示先打开 Diff，不发请求', async () => {
     const { calls, client } = fakeClient();
-    const m = new DshDiffManager(() => client as never);
+    const m = new CodeHelmDiffManager(() => client as never);
     m.handlePatchPending(pending('p1'));
     await m.applyEdited('p1');
     expect(h.messages.at(-1)?.text).toContain('请先打开 Diff');
@@ -427,7 +427,7 @@ describe('diffProvider：applyEdited 的取文本顺序', () => {
 describe('diffProvider：Diff 打开与命令参数解析', () => {
   it('autoOpen 关闭时不自动打开，但仍登记补丁', async () => {
     h.config = { 'diff.autoOpen': false };
-    const m = new DshDiffManager(() => null);
+    const m = new CodeHelmDiffManager(() => null);
     m.handlePatchPending(pending('p1'));
     expect(h.executed).toHaveLength(0);
     expect(m.readFile(uriFrom(m, 'p1', 'new')).toString()).toBe('新\n');
@@ -436,16 +436,16 @@ describe('diffProvider：Diff 打开与命令参数解析', () => {
   it('打开 Diff 用 vscode.diff + 并排视图，标题带文件名', async () => {
     // 关掉自动打开，否则登记那一刻就已经弹过一次，这里数不清是谁触发的
     h.config = { 'diff.autoOpen': false };
-    const m = new DshDiffManager(() => null);
+    const m = new CodeHelmDiffManager(() => null);
     m.handlePatchPending(pending('p1'));
     await m.openDiff('p1');
     expect(h.executed).toHaveLength(1);
     expect(h.executed[0].command).toBe('vscode.diff');
-    expect(h.executed[0].args[2]).toBe('dsh 补丁: file.txt');
+    expect(h.executed[0].args[2]).toBe('CodeHelm 补丁: file.txt');
   });
 
   it('未知补丁打开 Diff：只提示，不调命令', async () => {
-    const m = new DshDiffManager(() => null);
+    const m = new CodeHelmDiffManager(() => null);
     await m.openDiff('ghost');
     expect(h.executed).toHaveLength(0);
     expect(h.messages.at(-1)?.text).toContain('补丁不存在或已处理');
@@ -453,40 +453,40 @@ describe('diffProvider：Diff 打开与命令参数解析', () => {
 
   it('命令参数为 URI 时取 URI 里的 patchId（Diff 标题栏入口）', async () => {
     const { calls, client } = fakeClient();
-    const m = new DshDiffManager(() => client as never);
+    const m = new CodeHelmDiffManager(() => client as never);
     m.register(ctx as never);
     m.handlePatchPending(pending('p7'));
-    await h.commands.get('dsh.diff.accept')!(uriFrom(m, 'p7', 'new'));
+    await h.commands.get('codehelm.diff.accept')!(uriFrom(m, 'p7', 'new'));
     expect(calls[0].params.patchId).toBe('p7');
   });
 
   it('命令参数为字符串时按 patchId 处理（Webview 卡片入口）', async () => {
     const { calls, client } = fakeClient();
-    const m = new DshDiffManager(() => client as never);
+    const m = new CodeHelmDiffManager(() => client as never);
     m.register(ctx as never);
     m.handlePatchPending(pending('p8'));
-    await h.commands.get('dsh.diff.reject')!('p8');
+    await h.commands.get('codehelm.diff.reject')!('p8');
     expect(calls[0].params).toMatchObject({ patchId: 'p8', accept: false });
   });
 
   it('无参调用：恰好一个挂起补丁时自动选中它', async () => {
     const { calls, client } = fakeClient();
-    const m = new DshDiffManager(() => client as never);
+    const m = new CodeHelmDiffManager(() => client as never);
     m.register(ctx as never);
     m.handlePatchPending(pending('p9'));
-    await h.commands.get('dsh.diff.accept')!();
+    await h.commands.get('codehelm.diff.accept')!();
     expect(calls[0].params.patchId).toBe('p9');
   });
 
   it('无参调用且没有挂起补丁 / 有多个：给提示且不做决策', async () => {
     const { calls, client } = fakeClient();
-    const m = new DshDiffManager(() => client as never);
+    const m = new CodeHelmDiffManager(() => client as never);
     m.register(ctx as never);
-    await h.commands.get('dsh.diff.accept')!();
+    await h.commands.get('codehelm.diff.accept')!();
     expect(h.messages.at(-1)?.text).toContain('没有待审查的补丁');
     m.handlePatchPending(pending('p1'));
     m.handlePatchPending(pending('p2'));
-    await h.commands.get('dsh.diff.accept')!();
+    await h.commands.get('codehelm.diff.accept')!();
     expect(h.messages.at(-1)?.text).toContain('存在多个待审查补丁');
     expect(calls).toHaveLength(0);
   });
@@ -494,7 +494,7 @@ describe('diffProvider：Diff 打开与命令参数解析', () => {
 
 describe('diffProvider：已回执记录只保留最近 20 条', () => {
   it('超过上限时清理最旧的已回执补丁，未回执的不受影响', () => {
-    const m = new DshDiffManager(() => null);
+    const m = new CodeHelmDiffManager(() => null);
     m.handlePatchPending(pending('live'));
     for (let i = 0; i < 21; i++) {
       m.handlePatchPending(pending('p' + i));
@@ -512,7 +512,7 @@ describe('diffProvider：已回执记录只保留最近 20 条', () => {
  * 取某个补丁视图的 Uri —— 走被测类自己的 `makeUri`（私有），
  * 这样测试断言的 URI 形状与生产完全一致，不会因为手写字符串而"自证"。
  */
-function uriFrom(m: DshDiffManager, patchId: string, side: 'old' | 'new'): Uri {
+function uriFrom(m: CodeHelmDiffManager, patchId: string, side: 'old' | 'new'): Uri {
   const anyM = m as unknown as { makeUri(id: string, s: 'old' | 'new'): Uri };
   return anyM.makeUri(patchId, side);
 }

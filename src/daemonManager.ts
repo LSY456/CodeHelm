@@ -2,7 +2,7 @@
  * daemon 进程生命周期管理（方案流程一）。
  *
  * 职责：
- *  - 探测：读取工作区 .dsh/daemon.json（或 external 模式配置的端口），
+ *  - 探测：读取工作区 .codehelm/daemon.json（或 external 模式配置的端口），
  *    尝试 ping 判断是否已有可用 daemon。
  *  - 拉起：无 daemon 时以静默模式 spawn 内置参考 daemon
  *    （node out/daemon/index.js），绑定 127.0.0.1 随机端口，token 走环境变量。
@@ -28,7 +28,7 @@ import {
   METHODS,
   SessionResumeResult,
 } from '../shared/protocol';
-import { VSD_DSH_VERSION } from '../shared/version';
+import { VSD_CODEHELM_VERSION } from '../shared/version';
 import type { ConfigAccessor } from './configAccessor';
 import { logger } from './logger';
 import { DaemonState } from './statusLabel';
@@ -84,12 +84,12 @@ export interface AgentInfo {
   daemonVersion?: string;
 }
 
-const PORT_FILE_REL = path.join('.dsh', 'daemon.json');
+const PORT_FILE_REL = path.join('.codehelm', 'daemon.json');
 
 /**
  * 把命令模板切分为 `[可执行文件, ...参数]`，识别单/双引号。
  *
- * 为什么不按空白 split：`dsh.daemon.command` 里带空格的可执行路径或参数是常见写法
+ * 为什么不按空白 split：`codehelm.daemon.command` 里带空格的可执行路径或参数是常见写法
  * （`"C:\Program Files\nodejs\node.exe" out/daemon/index.js`），`split(/\s+/)` 会把它切成两段，
  * `spawn` 随即 ENOENT —— 而报错只会说"找不到 C:\Program"，用户根本看不出是切分出了问题。
  *
@@ -199,10 +199,10 @@ function escapeRegExp(text: string): string {
 }
 
 /**
- * 判定某进程命令行是否确实是"本扩展拉起的 dsh daemon"。
+ * 判定某进程命令行是否确实是"本扩展拉起的 CodeHelm daemon"。
  *
  * 为什么需要它：`recycleStaleDaemon` 会 `process.kill(pid)`，而 pid 的唯一来源是
- * `<workspace>/.dsh/daemon.json` —— 一个**本机任意进程都能写**的文件。pid 复用（旧 pid 已被
+ * `<workspace>/.codehelm/daemon.json` —— 一个**本机任意进程都能写**的文件。pid 复用（旧 pid 已被
  * 无关进程占用）或该文件被篡改，都会让"回收陈旧 daemon"变成"杀掉别人的进程"。
  * `SECURITY.md` 的威胁模型明确把"同机其他进程"算进攻击面，所以这里必须校验身份。
  *
@@ -271,7 +271,7 @@ export function buildDaemonArgs(
     '0',
     '--port-file',
     portFile,
-    // daemon 侧按出现顺序收集，`[0]` 即主根：`.dsh/`、命令初始 cwd 都以它为准
+    // daemon 侧按出现顺序收集，`[0]` 即主根：`.codehelm/`、命令初始 cwd 都以它为准
     ...roots.flatMap((dir) => ['--workspace', dir]),
   ];
 }
@@ -358,7 +358,7 @@ export class DaemonManager {
   }
 
   async start(): Promise<void> {
-    // ① 信任门禁必须在读配置**之前**：要执行的命令来自 `dsh.daemon.command`，
+    // ① 信任门禁必须在读配置**之前**：要执行的命令来自 `codehelm.daemon.command`，
     // 而未受信任时它可能由工作区提供（即便有 package.json 的声明，这里也要能兜住）。
     const gate = resolveTrustGate(this.opts.isTrusted ? this.opts.isTrusted() : true);
     if (gate.blocked) {
@@ -369,7 +369,7 @@ export class DaemonManager {
       return;
     }
     // ② 没有打开文件夹时**不猜根**：旧实现回落 `rootPath ?? process.cwd()`，会让 daemon 的
-    // 工作区变成扩展宿主的 cwd（端口文件、.dsh/、路径护栏 root 全跟着跑偏）。宁可不启动。
+    // 工作区变成扩展宿主的 cwd（端口文件、.codehelm/、路径护栏 root 全跟着跑偏）。宁可不启动。
     const ws = resolveWorkspaceRoot(vscode.workspace.workspaceFolders);
     if (!ws.ok) {
       logger.warn(`未打开文件夹，不启动 daemon：${ws.reason}`);
@@ -383,7 +383,7 @@ export class DaemonManager {
     }
     this.workspaceRoot = ws.root;
     this.workspaceRoots = ws.roots;
-    const mode = vscode.workspace.getConfiguration('dsh').get<string>('daemon.mode', 'auto');
+    const mode = vscode.workspace.getConfiguration('codehelm').get<string>('daemon.mode', 'auto');
     logger.info(`daemon.start: mode=${mode}`);
     if (mode === 'none') {
       this.setStatus('disabled', 'daemon.mode = none（仅 UI 模式）');
@@ -438,7 +438,7 @@ export class DaemonManager {
   private async handshake(): Promise<void> {
     try {
       const workspaceRoot = this.getWorkspaceRoot();
-      const cfg = vscode.workspace.getConfiguration('dsh');
+      const cfg = vscode.workspace.getConfiguration('codehelm');
       // apiKey 优先经 SecretStorage（A4）；未注入时回退旧明文 settings（向后兼容）
       const apiKey = this.opts.configAccessor
         ? await this.opts.configAccessor.getApiKey()
@@ -480,8 +480,8 @@ export class DaemonManager {
           approvalTtlMs: Math.round(cfg.get<number>('approval.ttlSeconds', 60) * 1000),
         },
         client: {
-          name: 'vscode-dsh',
-          version: VSD_DSH_VERSION,
+          name: 'codehelm',
+          version: VSD_CODEHELM_VERSION,
         },
         // 长期记忆开关（跨会话的用户偏好）。与其它 Agent 预算项不同，这个**进面板**：
         // 用户需要知道"它会不会记住我说过的话"，也需要在不想要时一键关掉。
@@ -572,7 +572,7 @@ export class DaemonManager {
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null;
       if (this.disposed) return;
-      const mode = vscode.workspace.getConfiguration('dsh').get<string>('daemon.mode', 'auto');
+      const mode = vscode.workspace.getConfiguration('codehelm').get<string>('daemon.mode', 'auto');
       void this.resolveDaemon(mode)
         .then(({ port }) => {
           this.setStatus(
@@ -590,14 +590,14 @@ export class DaemonManager {
 
   /** 返回 { port, token }：探测现有 daemon，否则拉起新进程。 */
   private async resolveDaemon(mode: string): Promise<{ port: number; token: string }> {
-    const cfg = vscode.workspace.getConfiguration('dsh');
+    const cfg = vscode.workspace.getConfiguration('codehelm');
     const workspaceRoot = this.getWorkspaceRoot();
     const externalToken = cfg.get<string>('daemon.token', '');
     const token = externalToken || this.token || crypto.randomBytes(24).toString('hex');
 
     if (mode === 'external') {
       const port = cfg.get<number>('daemon.port', 0);
-      if (!port) throw new Error('external 模式需要配置 dsh.daemon.port');
+      if (!port) throw new Error('external 模式需要配置 codehelm.daemon.port');
       return { port, token };
     }
 
@@ -649,7 +649,7 @@ export class DaemonManager {
     const roots = this.workspaceRoots.length > 0 ? this.workspaceRoots : [workspaceRoot];
     return await new Promise<{ port: number; token: string }>((resolve, reject) => {
       const child = cp.spawn(process.execPath, buildDaemonArgs(daemonScript, portFile, roots), {
-        env: { ...process.env, DSH_DAEMON_TOKEN: token },
+        env: { ...process.env, CODEHELM_DAEMON_TOKEN: token },
         stdio: ['ignore', 'pipe', 'pipe'],
         windowsHide: true,
       });
@@ -662,7 +662,7 @@ export class DaemonManager {
 
       child.stdout?.on('data', (d: Buffer) => {
         stdout += d.toString();
-        const m = stdout.match(/DSH_DAEMON_PORT=(\d+)/);
+        const m = stdout.match(/CODEHELM_DAEMON_PORT=(\d+)/);
         if (m) {
           clearTimeout(timer);
           resolve({ port: Number(m[1]), token });
@@ -676,7 +676,7 @@ export class DaemonManager {
         }
       });
       child.on('exit', (code) => {
-        if (code !== 0 && !stdout.includes('DSH_DAEMON_PORT=')) {
+        if (code !== 0 && !stdout.includes('CODEHELM_DAEMON_PORT=')) {
           clearTimeout(timer);
           reject(new Error(`daemon 进程退出（code=${code}）: ${stdout.slice(-300)}`));
         }
@@ -708,10 +708,10 @@ export class DaemonManager {
       .replaceAll('{workspace}', () => quote(workspaceRoot))
       .replaceAll('{token}', () => token);
     const [exe, ...args] = splitCommandLine(cmd);
-    if (!exe) throw new Error('dsh.daemon.command 未解析出可执行文件（检查该配置是否为空）');
+    if (!exe) throw new Error('codehelm.daemon.command 未解析出可执行文件（检查该配置是否为空）');
     return await new Promise<{ port: number; token: string }>((resolve, reject) => {
       const child = cp.spawn(exe, args, {
-        env: { ...process.env, DSH_DAEMON_TOKEN: token },
+        env: { ...process.env, CODEHELM_DAEMON_TOKEN: token },
         stdio: ['ignore', 'pipe', 'pipe'],
         windowsHide: true,
       });
@@ -723,14 +723,14 @@ export class DaemonManager {
       }, 15_000);
       child.stdout?.on('data', (d: Buffer) => {
         stdout += d.toString();
-        const m = stdout.match(/DSH_DAEMON_PORT=(\d+)/);
+        const m = stdout.match(/CODEHELM_DAEMON_PORT=(\d+)/);
         if (m) {
           clearTimeout(timer);
           resolve({ port: Number(m[1]), token });
         }
       });
       child.on('exit', (code) => {
-        if (code !== 0 && !stdout.includes('DSH_DAEMON_PORT=')) {
+        if (code !== 0 && !stdout.includes('CODEHELM_DAEMON_PORT=')) {
           clearTimeout(timer);
           reject(new Error(`外部 daemon 退出（code=${code}）`));
         }
@@ -782,10 +782,10 @@ export class DaemonManager {
     this.client.close(); // status 已是 starting，onClose 不会触发重连
 
     if (pid) {
-      // 身份校验（失败关闭）：pid 取自 `.dsh/daemon.json`，而这个文件本机任意进程都能写 ——
+      // 身份校验（失败关闭）：pid 取自 `.codehelm/daemon.json`，而这个文件本机任意进程都能写 ——
       // pid 复用或文件被篡改时，无条件 kill 会杀掉无关进程。三条判据按可信度排序：
       //  ① daemon 自报的 pid 与文件里的 pid 相等 => 文件没被改写，pid 可信。这条还补上了旧
-      //     判据的漏洞：命令行匹配只能证明"命令行里是 dsh daemon"，证明不了"这个 pid 就是
+      //     判据的漏洞：命令行匹配只能证明"命令行里是 CodeHelm daemon"，证明不了"这个 pid 就是
       //     刚连上的那个"（另一个工作区的 daemon 同样会匹配，照样被误杀）。
       //  ② 旧版 daemon 不报 pid，只能读它的命令行看入口脚本（异步，不阻塞事件循环）。
       //  ③ 两条都不成立 => 按"身份不明"处理，宁可不杀。代价是那个旧进程会一直存活
@@ -807,7 +807,7 @@ export class DaemonManager {
         );
         if (!verified) {
           logger.warn(
-            `跳过回收 pid=${pid}：无法确认为 dsh daemon 进程` +
+            `跳过回收 pid=${pid}：无法确认为 CodeHelm daemon 进程` +
               (cmdline ? `（实际命令行：${cmdline.slice(0, 200)}）` : '（读不到该进程的命令行）'),
           );
         }

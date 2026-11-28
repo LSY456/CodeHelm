@@ -13,6 +13,11 @@ import {
   MAX_IMAGES_PER_MESSAGE,
   MAX_IMAGE_BYTES,
 } from '../../shared/protocol.ts';
+import {
+  MAX_MENTIONS_PER_MESSAGE,
+  extractMentionTrigger,
+  stripMentionTrigger,
+} from '../mentionSupport.ts';
 
 /**
  * 处理前的源文件上限。它**不是**协议限额，只是"别把一张 80MB 的原图读进内存再解码"的护栏；
@@ -30,7 +35,7 @@ const PREVIEW_LONG_EDGE = 240;
 
 export function createComposer(ctx) {
   const { el, $, vscode, dom, state, api } = ctx;
-  const { inputEl, btnPlanMode, composerHint } = dom;
+  const { inputEl, btnPlanMode, composerHint, mentionMenu, mentionStaging } = dom;
 
   // -------------------------------------------------------------------------
   // 图片附件（P2-4）
@@ -263,10 +268,219 @@ export function createComposer(ctx) {
     renderStaging();
   }
 
-  /** 会话级重置时清空图片现场（暂存 + 已发缩略图）。 */
+  /** 会话级重置时清空图片与 `@` 引用现场。 */
   function clearComposer() {
     clearStagedImages();
     state.sentImagePreviews.clear();
+    clearStagedMentions();
+    closeMentionMenu();
+  }
+
+  // -------------------------------------------------------------------------
+  // `@` 上下文引用（文件 / 诊断报错 / Git 改动）
+  // -------------------------------------------------------------------------
+
+  const MENTION_KIND_LABEL = {
+    problems: '诊断',
+    git: 'Git',
+    file: '文件',
+  };
+
+  function closeMentionMenu() {
+    state.mentionTrigger = null;
+    state.mentionItems = [];
+    state.mentionActiveIdx = 0;
+    if (state.mentionTimer) {
+      clearTimeout(state.mentionTimer);
+      state.mentionTimer = null;
+    }
+    if (mentionMenu) {
+      mentionMenu.hidden = true;
+      mentionMenu.textContent = '';
+    }
+  }
+
+  function isMentionMenuOpen() {
+    return !!(mentionMenu && !mentionMenu.hidden && state.mentionItems.length > 0);
+  }
+
+  function renderMentionStaging() {
+    if (!mentionStaging) return;
+    mentionStaging.textContent = '';
+    mentionStaging.hidden = state.stagedMentions.length === 0;
+    for (const item of state.stagedMentions) {
+      const chip = el('span', 'mention-chip kind-' + item.kind);
+      const prefix = item.kind === 'file' ? '' : '@';
+      const label = el('span', 'mention-chip-label', prefix + item.label);
+      label.title = item.detail || item.label;
+      const del = el('button', 'mention-chip-remove', '×');
+      del.type = 'button';
+      del.title = `移除 ${item.label}`;
+      del.setAttribute('aria-label', `移除引用 ${item.label}`);
+      del.addEventListener('click', () => {
+        const at = state.stagedMentions.findIndex((m) => m.id === item.id && m.kind === item.kind);
+        if (at >= 0) state.stagedMentions.splice(at, 1);
+        renderMentionStaging();
+      });
+      chip.append(label, del);
+      mentionStaging.appendChild(chip);
+    }
+  }
+
+  function clearStagedMentions() {
+    state.inFlightMentions = false;
+    if (state.stagedMentions.length) {
+      state.stagedMentions.length = 0;
+      renderMentionStaging();
+    }
+  }
+
+  function commitStagedMentions() {
+    if (!state.inFlightMentions) return;
+    clearStagedMentions();
+  }
+
+  function selectMentionItem(item) {
+    if (!item) return;
+    if (state.mentionTrigger) {
+      const next = stripMentionTrigger(inputEl.value, state.mentionTrigger);
+      inputEl.value = next.text;
+      if (typeof inputEl.setSelectionRange === 'function') {
+        inputEl.setSelectionRange(next.caret, next.caret);
+      }
+      autosizeInput();
+    }
+    const exists = state.stagedMentions.some((m) => m.id === item.id && m.kind === item.kind);
+    if (!exists) {
+      if (state.stagedMentions.length >= MAX_MENTIONS_PER_MESSAGE) {
+        showComposerNotice(`单条消息最多手动引用 ${MAX_MENTIONS_PER_MESSAGE} 项上下文`);
+      } else {
+        state.stagedMentions.push(item);
+        renderMentionStaging();
+      }
+    }
+    closeMentionMenu();
+    inputEl.focus();
+  }
+
+  function renderMentionResults(params) {
+    if (!mentionMenu || !state.mentionTrigger) return;
+    const items = Array.isArray(params && params.items) ? params.items : [];
+    state.mentionItems = items;
+    state.mentionActiveIdx = 0;
+    mentionMenu.textContent = '';
+
+    if (items.length === 0) {
+      mentionMenu.appendChild(el('div', 'mention-empty', '未找到匹配的文件或上下文'));
+      mentionMenu.hidden = false;
+      return;
+    }
+
+    items.forEach((item, idx) => {
+      const row = el('button', 'mention-item' + (idx === 0 ? ' active' : ''));
+      row.type = 'button';
+      row.setAttribute('role', 'option');
+      row.setAttribute('aria-selected', idx === 0 ? 'true' : 'false');
+      const badge = el(
+        'span',
+        'mention-badge kind-' + item.kind,
+        MENTION_KIND_LABEL[item.kind] || '引用',
+      );
+      const main = el('span', 'mention-item-main');
+      main.appendChild(
+        el('span', 'mention-item-label', (item.kind === 'file' ? '' : '@') + item.label),
+      );
+      if (item.detail && item.detail !== item.label) {
+        main.appendChild(el('span', 'mention-item-detail', item.detail));
+      }
+      row.append(badge, main);
+      row.addEventListener('mousedown', (e) => {
+        e.preventDefault();
+        selectMentionItem(item);
+      });
+      mentionMenu.appendChild(row);
+    });
+    mentionMenu.hidden = false;
+  }
+
+  function updateMentionActive(delta) {
+    if (!isMentionMenuOpen() || !mentionMenu) return;
+    const count = state.mentionItems.length;
+    state.mentionActiveIdx = (state.mentionActiveIdx + delta + count) % count;
+    const rows = mentionMenu.querySelectorAll('.mention-item');
+    rows.forEach((r, i) => {
+      const active = i === state.mentionActiveIdx;
+      r.classList.toggle('active', active);
+      r.setAttribute('aria-selected', active ? 'true' : 'false');
+      if (active && typeof r.scrollIntoView === 'function') {
+        r.scrollIntoView({ block: 'nearest' });
+      }
+    });
+  }
+
+  function handleComposerInput() {
+    autosizeInput();
+    const caret =
+      typeof inputEl.selectionStart === 'number' ? inputEl.selectionStart : inputEl.value.length;
+    const trigger = extractMentionTrigger(inputEl.value, caret);
+    if (!trigger) {
+      closeMentionMenu();
+      return;
+    }
+    state.mentionTrigger = trigger;
+    if (state.mentionTimer) clearTimeout(state.mentionTimer);
+    const delay = trigger.query ? 70 : 0;
+    state.mentionTimer = setTimeout(() => {
+      state.mentionTimer = null;
+      vscode.postMessage({ kind: 'mention.query', query: trigger.query });
+    }, delay);
+  }
+
+  function handleMentionKeydown(e) {
+    if (!mentionMenu || mentionMenu.hidden) return false;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      closeMentionMenu();
+      return true;
+    }
+    if (!isMentionMenuOpen()) return false;
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      updateMentionActive(1);
+      return true;
+    }
+    if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      updateMentionActive(-1);
+      return true;
+    }
+    if ((e.key === 'Enter' || e.key === 'Tab') && !e.isComposing) {
+      e.preventDefault();
+      selectMentionItem(state.mentionItems[state.mentionActiveIdx]);
+      return true;
+    }
+    return false;
+  }
+
+  /** 工具栏 `@` 按钮：在光标处插入 `@` 并立即弹出引用菜单。 */
+  function triggerMentionFromButton() {
+    if (mentionMenu && !mentionMenu.hidden) {
+      closeMentionMenu();
+      inputEl.focus();
+      return;
+    }
+    const val = inputEl.value;
+    const caret = typeof inputEl.selectionStart === 'number' ? inputEl.selectionStart : val.length;
+    const needSpace = caret > 0 && !/[\s@]$/.test(val.slice(0, caret));
+    const insert = (needSpace ? ' ' : '') + '@';
+    inputEl.value = val.slice(0, caret) + insert + val.slice(caret);
+    const nextPos = caret + insert.length;
+    if (typeof inputEl.setSelectionRange === 'function') {
+      inputEl.setSelectionRange(nextPos, nextPos);
+    }
+    inputEl.focus();
+    handleComposerInput();
   }
 
   // -------------------------------------------------------------------------
@@ -274,19 +488,28 @@ export function createComposer(ctx) {
   // -------------------------------------------------------------------------
 
   function send() {
+    closeMentionMenu();
     const text = inputEl.value.trim();
     const images = collectStagedImages();
+    const mentions = state.stagedMentions.slice();
     // 允许"只发图不写字"：粘一张报错截图然后直接回车是很常见的用法，
     // 要求必须凑一句文字只会让人把图存下来再翻回去贴。
     if ((!text && images.length === 0) || state.running) {
       state.inFlightImageIds = [];
       return;
     }
+    state.inFlightMentions = mentions.length > 0;
     inputEl.value = '';
     autosizeInput();
     api.setRunning(true);
     // 不在本地回显：扩展侧会带上下文 chip 回发 user.message，避免出现两条重复消息
-    vscode.postMessage({ kind: 'send', prompt: text, planMode: state.planModeEnabled, images });
+    vscode.postMessage({
+      kind: 'send',
+      prompt: text,
+      planMode: state.planModeEnabled,
+      images,
+      ...(mentions.length ? { mentions } : {}),
+    });
   }
 
   /** 计划开关：只切换本地状态 + 视觉，真正的语义由 send() 带在消息里。 */
@@ -296,8 +519,13 @@ export function createComposer(ctx) {
     btnPlanMode.classList.toggle('on', state.planModeEnabled);
     btnPlanMode.setAttribute('aria-pressed', state.planModeEnabled ? 'true' : 'false');
     btnPlanMode.title = state.planModeEnabled
-      ? '计划模式：本轮先给方案，你批准后才执行（点击关闭）'
-      : '计划模式：先给方案、批准后执行';
+      ? '计划模式已开启：本轮先给出方案，你批准后再执行（点击关闭）'
+      : '计划模式：先只读调研并给出方案，批准后再修改代码';
+    if (!state.running && composerHint) {
+      composerHint.textContent = state.planModeEnabled
+        ? '计划模式：先出方案，批准后执行'
+        : 'Enter 发送 · @ 引用上下文 · 粘贴截图';
+    }
   }
 
   function cancel() {
@@ -334,7 +562,13 @@ export function createComposer(ctx) {
     stageImageFiles,
     imageFilesFrom,
     commitStagedImages,
+    commitStagedMentions,
     clearComposer,
+    renderMentionResults,
+    handleComposerInput,
+    handleMentionKeydown,
+    triggerMentionFromButton,
+    closeMentionMenu,
     send,
     cancel,
     setPlanMode,

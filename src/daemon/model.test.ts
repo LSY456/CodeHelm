@@ -580,10 +580,10 @@ describe('describeHttpError：HTTP 失败要给出可执行的原因', () => {
     expect(msg).not.toContain('apiKey');
   });
 
-  it('401 才是配置问题：明确指向 dsh.apiKey', () => {
+  it('401 才是配置问题：明确指向 codehelm.apiKey', () => {
     const msg = describeHttpError(401, 'unauthorized').message;
     expect(msg).toContain('HTTP 401');
-    expect(msg).toContain('dsh.apiKey');
+    expect(msg).toContain('codehelm.apiKey');
   });
 
   it('429 提示限流重试；5xx 归为上游异常', () => {

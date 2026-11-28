@@ -7,7 +7,7 @@ import { attachStreamLog, createFileLog } from './logFile';
 let tmp: string;
 
 beforeAll(() => {
-  tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-log-'));
+  tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'codehelm-log-'));
 });
 afterAll(() => {
   try {
@@ -22,14 +22,14 @@ afterAll(() => {
 
 describe('daemon 日志落盘（C2）', () => {
   it('createFileLog.write 落盘字符串与中文（UTF-8）', () => {
-    const logFile = path.join(tmp, '.dsh', 'logs', 'daemon.log');
+    const logFile = path.join(tmp, '.codehelm', 'logs', 'daemon.log');
     const log = createFileLog(logFile);
-    log.write('DSH_DAEMON_PORT=12345\n');
-    log.write('[dsh-daemon] 缺少 token：缺少令牌\n');
+    log.write('CODEHELM_DAEMON_PORT=12345\n');
+    log.write('[codehelm-daemon] 缺少 token：缺少令牌\n');
     log.close();
 
     const content = fs.readFileSync(logFile, 'utf8');
-    expect(content).toContain('DSH_DAEMON_PORT=12345');
+    expect(content).toContain('CODEHELM_DAEMON_PORT=12345');
     expect(content).toContain('缺少 token：缺少令牌');
   });
 

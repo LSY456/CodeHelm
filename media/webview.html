@@ -17,7 +17,7 @@
     <style nonce="__NONCE__">
       __CSS__
     </style>
-    <title>dsh Agent</title>
+    <title>CodeHelm</title>
   </head>
   <body>
     <!-- 顶栏：单行。左＝标识 + 当前会话标题，右＝图标动作组。
@@ -26,27 +26,19 @@
     <header id="header">
       <span class="brand-mark" aria-hidden="true">
         <svg viewBox="0 0 16 16" width="16" height="16" focusable="false">
-          <rect
-            x="1.7"
-            y="1.7"
-            width="12.6"
-            height="12.6"
-            rx="3.6"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.3"
-          />
+          <circle cx="8" cy="8" r="4.6" fill="none" stroke="currentColor" stroke-width="1.3" />
+          <circle cx="8" cy="8" r="1.5" fill="none" stroke="currentColor" stroke-width="1.3" />
           <path
             fill="none"
             stroke="currentColor"
             stroke-width="1.3"
             stroke-linecap="round"
-            d="M5.8 5.5v5M5.8 5.5h2a2.5 2.5 0 0 1 0 5h-2"
+            d="M8 1.4v5.1M8 9.5v5.1M1.4 8h5.1M9.5 8h5.1M3.4 3.4l3.5 3.5M9.1 9.1l3.5 3.5M12.6 3.4L9.1 6.9M6.9 9.1l-3.5 3.5"
           />
         </svg>
       </span>
       <div class="brand-block">
-        <span class="brand">dsh Agent</span>
+        <span class="brand">CodeHelm</span>
         <span id="session-title" class="session-title" hidden></span>
       </div>
       <span class="grow"></span>
@@ -148,37 +140,29 @@
       <div id="empty" class="empty">
         <div class="empty-mark" aria-hidden="true">
           <svg viewBox="0 0 16 16" width="26" height="26" focusable="false">
-            <rect
-              x="1.7"
-              y="1.7"
-              width="12.6"
-              height="12.6"
-              rx="3.6"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.2"
-            />
+            <circle cx="8" cy="8" r="4.6" fill="none" stroke="currentColor" stroke-width="1.2" />
+            <circle cx="8" cy="8" r="1.5" fill="none" stroke="currentColor" stroke-width="1.2" />
             <path
               fill="none"
               stroke="currentColor"
               stroke-width="1.2"
               stroke-linecap="round"
-              d="M5.8 5.5v5M5.8 5.5h2a2.5 2.5 0 0 1 0 5h-2"
+              d="M8 1.4v5.1M8 9.5v5.1M1.4 8h5.1M9.5 8h5.1M3.4 3.4l3.5 3.5M9.1 9.1l3.5 3.5M12.6 3.4L9.1 6.9M6.9 9.1l-3.5 3.5"
             />
           </svg>
         </div>
-        <div class="empty-title">开始与 dsh Agent 对话</div>
+        <div class="empty-title">你好，我是 CodeHelm</div>
         <div class="empty-hint">
-          自动携带当前编辑器上下文（活动文件 / 选区 / 诊断 / git 状态）； 文件改动先经原生 Diff
-          审查，高危工具先请求你审批。
+          自动感知当前文件、选区与报错；输入 <code>@</code> 可引用任意文件、诊断或 Git 改动；
+          所有文件修改均先经原生 Diff 审查，并支持随时一键回滚。
         </div>
         <!-- 建议项由 media/webview.js 按会话号轮换生成（池见 src/webview/suggestions.js）：
            写死在标记里的话，每次新建会话都只会重复同样几条。 -->
         <div id="suggest" class="suggest" role="list"></div>
-        <div class="empty-foot">Enter 发送 · Shift+Enter 换行 · Esc 停止</div>
+        <div class="empty-foot">Enter 发送 · @ 引用上下文 · Ctrl+V 贴图 · Esc 停止</div>
       </div>
       <div id="messages" aria-live="polite"></div>
-      <button id="btn-jump" class="jump-btn" type="button" hidden>↓ 有新内容</button>
+      <button id="btn-jump" class="jump-btn" type="button" hidden>↓ 回到最新内容</button>
     </main>
 
     <div id="pending-bar" class="pending-bar" role="group" aria-label="待处理请求" hidden>
@@ -187,7 +171,22 @@
     </div>
 
     <footer id="composer">
+      <!-- `@` 上下文补全浮层：紧贴输入框上方，不遮挡消息区滚动 -->
+      <div
+        id="mention-menu"
+        class="mention-menu"
+        role="listbox"
+        aria-label="引用上下文"
+        hidden
+      ></div>
       <div id="composer-box" class="composer-box">
+        <div
+          id="mention-staging"
+          class="mention-staging"
+          role="group"
+          aria-label="已引用的上下文"
+          hidden
+        ></div>
         <div
           id="image-staging"
           class="image-staging"
@@ -198,9 +197,9 @@
         <textarea
           id="input"
           rows="1"
-          placeholder="问点什么，或描述你想改的地方…"
+          placeholder="描述你的需求，输入 @ 引用文件或报错，Ctrl+V 粘贴截图…"
           aria-label="输入 Prompt"
-          title="可以直接把截图粘贴进来（Ctrl+V），或把图片文件拖进输入框，也可以点左侧的图片按钮选择文件"
+          title="支持输入 @ 引用工作区文件/报错/Git 改动，也可直接粘贴截图（Ctrl+V）或拖入图片"
         ></textarea>
         <div class="composer-row">
           <!-- 计划模式开关（P2-7）：开=先给方案、你批准后才动手。放在输入框左下角，
@@ -210,18 +209,65 @@
             class="mode-toggle"
             type="button"
             aria-pressed="false"
-            title="计划模式：先给方案、批准后执行"
+            title="计划模式：先只读调研并给出方案，批准后再修改代码"
           >
-            计划
+            <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" focusable="false">
+              <path
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.4"
+                stroke-linecap="round"
+                d="M3 4.2h10M3 8h7.5M3 11.8h5"
+              />
+            </svg>
+            <span>计划</span>
+          </button>
+          <button
+            id="btn-mention"
+            class="icon-btn"
+            type="button"
+            title="引用上下文（@文件 / @problems 报错 / @git 改动）"
+            aria-label="引用上下文"
+          >
+            <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" focusable="false">
+              <circle cx="8" cy="8" r="2.3" fill="none" stroke="currentColor" stroke-width="1.3" />
+              <path
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.3"
+                stroke-linecap="round"
+                d="M10.3 8v1a1.7 1.7 0 0 0 3.4 0V8a5.7 5.7 0 1 0-2.2 4.5"
+              />
+            </svg>
           </button>
           <button
             id="btn-attach"
             class="icon-btn"
             type="button"
-            title="附加图片（也可以直接粘贴截图，或把图片拖进输入框）"
+            title="附加图片（也可直接粘贴截图或拖入输入框）"
             aria-label="附加图片"
           >
-            🖼
+            <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" focusable="false">
+              <rect
+                x="2.2"
+                y="3"
+                width="11.6"
+                height="10"
+                rx="2"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.3"
+              />
+              <circle cx="5.7" cy="6.2" r="1.1" fill="currentColor" />
+              <path
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.3"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                d="M2.6 11.2l3.1-3 2.4 2.2 2-1.8 3.3 2.9"
+              />
+            </svg>
           </button>
           <input
             id="file-input"
@@ -230,7 +276,7 @@
             multiple
             hidden
           />
-          <span id="composer-hint" class="hint">Enter 发送 · Shift+Enter 换行</span>
+          <span id="composer-hint" class="hint">Enter 发送 · @ 引用上下文 · 粘贴截图</span>
           <button id="btn-cancel" class="btn danger" type="button" hidden>停止</button>
           <button id="btn-send" class="btn primary" type="button">发送</button>
         </div>
@@ -243,7 +289,7 @@
       <span id="conn-dot" class="dot connecting" aria-hidden="true"></span>
       <div id="status" class="status connecting" role="status" aria-live="polite">连接中…</div>
       <span class="grow"></span>
-      <span id="agent-mode" class="meta-chip" hidden></span>
+      <span id="agent-mode" class="meta-chip clickable" hidden></span>
       <!-- 本场会话用量（估算值）：会话结束后才出现，点开看明细。不常驻，避免数字跳动分心 -->
       <span id="usage-chip" class="meta-chip" hidden></span>
       <!-- 账户余额（DeepSeek 官方端点才有；拿不到就整块隐藏）。文案与提示由扩展组装 -->
@@ -327,6 +373,17 @@
         </div>
         <div class="sheet-body">
           <form id="settings-form" autocomplete="off">
+            <div class="settings-field">
+              <span>选择模型服务商</span>
+              <div
+                id="provider-presets"
+                class="preset-grid"
+                role="group"
+                aria-label="模型服务商预设"
+              ></div>
+              <span id="preset-desc" class="muted"></span>
+            </div>
+
             <label class="settings-field">
               <span>API Key</span>
               <input
@@ -335,59 +392,86 @@
                 placeholder="留空则不修改"
                 spellcheck="false"
               />
+              <span id="apikey-hint" class="muted"
+                >加密保存在系统密钥库，不写入项目或明文配置。</span
+              >
             </label>
-            <label class="settings-field">
-              <span>模型名</span>
-              <select id="inp-model"></select>
+
+            <div class="settings-field">
+              <label for="inp-model">模型</label>
+              <div class="model-select-row">
+                <select id="inp-model"></select>
+                <button
+                  id="btn-refresh-models"
+                  class="icon-btn"
+                  type="button"
+                  title="立即刷新可用模型列表（支持自动探测本机 Ollama 模型）"
+                  aria-label="刷新模型列表"
+                >
+                  <svg
+                    viewBox="0 0 16 16"
+                    width="14"
+                    height="14"
+                    aria-hidden="true"
+                    focusable="false"
+                  >
+                    <path
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.35"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      d="M13 8a5 5 0 1 1-1.3-3.4M13 2.8v2.7h-2.7"
+                    />
+                  </svg>
+                </button>
+              </div>
               <span id="model-catalog-hint" class="muted"></span>
-            </label>
-            <label class="settings-field">
-              <span>模型 Provider <em class="muted">（OpenAI 兼容 / Anthropic）</em></span>
-              <select id="inp-provider">
-                <option value="auto">auto（缺省 = OpenAI 兼容）</option>
-                <option value="openai">openai</option>
-                <option value="anthropic">anthropic</option>
-              </select>
-            </label>
-            <label class="settings-field">
-              <span>API Base URL</span>
-              <input
-                id="inp-baseurl"
-                placeholder="https://api.deepseek.com/v1"
-                spellcheck="false"
-              />
-            </label>
-            <label class="settings-field">
-              <span>Agent 预设</span>
-              <select id="inp-preset">
-                <option value="default">default（缺省）</option>
-              </select>
-              <span id="preset-hint" class="muted"
-                >Agent 预设是握手时传给 daemon 的档位名（不是模型名）。目前只有 default
-                一档，且该值只被记录、不影响行为，保持不动即可。</span
-              >
-            </label>
-            <label class="settings-field">
-              <span
-                >工具调用轮次上限
-                <em class="muted">（1–50；用尽后 Agent 收束成结论，不再调工具）</em></span
-              >
-              <input id="inp-max-rounds" type="number" min="1" max="50" step="1" />
-            </label>
-            <label class="settings-field">
-              <span
-                >采样温度
-                <em class="muted"
-                  >（0–2；数字越小，回答越稳定保守；数字越大，回答越随机、越有发挥空间。不确定就留空，用缺省
-                  0.2）</em
-                ></span
-              >
-              <input id="inp-temperature" type="number" min="0" max="2" step="0.1" />
-            </label>
+            </div>
+
+            <details id="settings-advanced" class="settings-advanced">
+              <summary>高级连接与推理参数</summary>
+              <div class="settings-advanced-body">
+                <label class="settings-field">
+                  <span>API Base URL</span>
+                  <input
+                    id="inp-baseurl"
+                    placeholder="https://api.deepseek.com/v1"
+                    spellcheck="false"
+                  />
+                </label>
+                <label class="settings-field">
+                  <span>接口协议 <em class="muted">（OpenAI 兼容 / Anthropic）</em></span>
+                  <select id="inp-provider">
+                    <option value="auto">auto（缺省 = OpenAI 兼容）</option>
+                    <option value="openai">openai（OpenAI 兼容）</option>
+                    <option value="anthropic">anthropic（Claude Messages）</option>
+                  </select>
+                </label>
+                <label class="settings-field">
+                  <span>工具调用轮次上限 <em class="muted">（1–50；用尽后直接给出总结）</em></span>
+                  <input id="inp-max-rounds" type="number" min="1" max="50" step="1" />
+                </label>
+                <label class="settings-field">
+                  <span>采样温度 <em class="muted">（0–2；越小越稳健，留空使用默认 0.2）</em></span>
+                  <input id="inp-temperature" type="number" min="0" max="2" step="0.1" />
+                </label>
+                <label class="settings-field">
+                  <span>Agent 预设</span>
+                  <select id="inp-preset">
+                    <option value="default">default（缺省）</option>
+                  </select>
+                  <span id="preset-hint" class="muted"
+                    >握手时传给 daemon 的 Agent 预设档位名，保持默认即可。</span
+                  >
+                </label>
+              </div>
+            </details>
+
             <div class="settings-actions">
-              <button type="submit" class="btn primary">保存</button>
+              <button type="submit" class="btn primary">保存配置</button>
               <button type="button" id="btn-settings-restart" class="btn" hidden>
-                重启 daemon 生效
+                立即重启生效
               </button>
             </div>
             <div id="settings-msg" class="settings-msg muted"></div>
@@ -396,20 +480,20 @@
           <div class="trust-section">
             <div class="section-head">信任的命令 <em class="muted">（免审批白名单）</em></div>
             <p class="muted trust-hint">
-              审批卡点「接受并记住」后，同规则命令不再弹审批直接放行。规则脱敏存于工作区
-              <code>.dsh/trust.json</code>（权限 0600，可手动审阅删除）。
+              在审批卡点击「接受并记住」后，匹配该规则的命令将自动放行。规则脱敏存于
+              <code>.codehelm/trust.json</code>，可随时清空。
             </p>
             <div id="trust-list" class="trust-list"></div>
             <div class="trust-actions">
-              <button type="button" id="btn-trust-clear" class="btn danger">清空全部信任</button>
+              <button type="button" id="btn-trust-clear" class="btn danger">清空信任列表</button>
             </div>
           </div>
 
           <div class="trust-section">
-            <div class="section-head">长期记忆 <em class="muted">（跨会话保留的偏好）</em></div>
+            <div class="section-head">长期记忆 <em class="muted">（项目专属偏好）</em></div>
             <p class="muted trust-hint">
-              Agent 提出的「记住这条」需要你确认后才写入；之后每场会话开始时都会带上这些内容。
-              存于工作区 <code>.dsh/memory.json</code>（权限 0600，可手动审阅、改写、删除）。
+              对话中经你确认保存的约定会在每次新会话自动生效，存于工作区
+              <code>.codehelm/memory.json</code>，支持随时编辑或删除。
             </p>
             <div id="memory-list" class="trust-list"></div>
             <div class="trust-actions">

@@ -1,5 +1,5 @@
 /**
- * 生成 dsh Agent 面板的静态 UI 预览。
+ * 生成 CodeHelm 面板的静态 UI 预览。
  *
  * 为什么需要它：面板只在 VSCode webview 里渲染，改完 CSS/布局无法直接"看一眼"。
  * 这里用 jsdom 载入**真实的** media/webview.html + media/webview.js，按真实事件流
@@ -424,12 +424,12 @@ const restrictedDom = await renderScenario(({ emitRaw }) => {
         statusLabel: '受限模式',
         statusDetail:
           '当前工作区未被信任（受限模式），Agent 未启动：它需要读写工作区文件、执行命令，' +
-          '并在 .dsh/ 下写入会话记录。信任此工作区后即可正常使用。',
+          '并在 .codehelm/ 下写入会话记录。信任此工作区后即可正常使用。',
         banner: {
           tag: '受限模式',
           text:
             '当前工作区未被信任，Agent 未启动 —— 它需要读写工作区文件、执行命令，' +
-            '并在 .dsh/ 下写入会话记录。',
+            '并在 .codehelm/ 下写入会话记录。',
           actionLabel: '信任此工作区',
         },
       },
@@ -739,7 +739,7 @@ const preview = `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8" />
-<title>dsh Agent 面板 · UI 预览</title>
+<title>CodeHelm 面板 · UI 预览</title>
 <style>
   :root { color-scheme: dark; }
   body {
@@ -763,7 +763,7 @@ const preview = `<!DOCTYPE html>
 </style>
 </head>
 <body>
-  <h1>dsh Agent 面板 · UI 预览</h1>
+  <h1>CodeHelm 面板 · UI 预览</h1>
   <div class="sub">
     由 <code>node scripts/uiPreview.mjs</code> 用**真实**的 <code>media/webview.html</code> +
     <code>media/webview.js</code> 渲染，DOM 与线上一致，数据为示例。倒计时是真实走动的。

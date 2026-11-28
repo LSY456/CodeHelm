@@ -5,8 +5,30 @@
 
 ## [Unreleased]
 
+### 重大变更（品牌更名）
+
+- **项目正式更名为 `CodeHelm`**：脱离单一模型厂商绑定（原 `dsh` 为 DeepSeek Harness 简称），定位为
+  轻量可控、多模型通用的本地 AI 编程助手。扩展包名改为 `codehelm`，命令与配置前缀统一为 `codehelm.*`，
+  工作区会话与轨迹目录改为 `.codehelm/`，原生补丁 Diff URI scheme 改为 `codehelm-patch`，环境变量统一为
+  `CODEHELM_*`，并换装全新舵轮（Helm）品牌图标。
+
 ### 新增
 
+- **模型服务商预设与 Ollama 本机自动发现**（`src/modelPresets.ts`）。设置面板顶部新增服务商预设按钮
+  （DeepSeek / Ollama 本地 / 硅基流动 / 阿里云百炼 / OpenRouter / Claude / 自定义），点击一键填入
+  对应端点与协议并立即探测可用模型；支持解析 Ollama 原生 `/api/tags`，且指向本机回环地址
+  （`localhost` / `127.0.0.1` / `[::1]`）的端点允许在无 API Key 时直接进入真实模型模式，不再误落
+  演示模式；模型下拉右侧补充「刷新模型列表」按钮，底层高级参数（Base URL / Provider / 轮次上限 /
+  采样温度 / Agent 预设）收进折叠区，大幅降低首次配置门槛。
+- **输入框 `@` 上下文引用**（`src/mentionSupport.ts`）。在输入框输入 `@` 或点击工具栏 `@` 图标即可
+  弹出补全菜单，支持精准引用工作区任意文件（优先展示已打开文档并读实时缓冲区）、`@problems`（当前
+  工作区全部错误与警告）及 `@git`（当前未提交的 `git diff`），选中后以可移除 chip 暂存并随消息发送。
+- **编辑器报错行 Quick Fix 入口**（`src/quickFix.ts` / `src/quickFixProvider.ts`）。在任意错误或警告
+  诊断行按 `Ctrl+.`（点击灯泡）即可选择「用 dsh 修复此问题」，自动携带诊断详情与上下文代码发起修复。
+- **前端面板 UI 与文案打磨，以及 Marketplace / Open VSX 发布流程准备**。统一工具栏 SVG 图标、优化
+  空态引导与设置面板层级、底部当前模型 chip 支持一键点开模型设置；`package.json` 完善商店分类/关键词
+  及 `publish:marketplace` / `publish:openvsx` 脚本，`.github/workflows/release.yml` 补充基于
+  `VSCE_PAT` / `OVSX_PAT` 的可选自动发布步骤。
 - **真·多根工作区：读写放开到全部文件夹**。此前多根窗口里 dsh 只认第一个文件夹，其余文件夹里的
   读写一律报「路径越界」—— 面板虽有一条提示解释原因，但用户在第二个文件夹下工作时等于没有这个
   扩展。现在扩展把 `workspaceFolders` **全部**作为 `--workspace` 传给 daemon（`buildDaemonArgs()`，

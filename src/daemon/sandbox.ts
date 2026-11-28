@@ -166,7 +166,7 @@ export class BwrapSandbox implements CommandSandbox {
         // `--tmpfs /tmp` 必须排在 `--bind <工作区>` 之前 —— 反过来（先 bind 再 tmpfs）
         // 会把刚 bind 进来的工作区整块盖成空目录；工作区恰好落在 /tmp 下时 `--chdir`
         // 就找不到目录，报 `bwrap: Can't chdir to /tmp/…: No such file or directory`。
-        // 真实触发：CI runner 镜像装上 bwrap 后，smoke 的临时工作区（/tmp/dsh-smoke-XXXX）
+        // 真实触发：CI runner 镜像装上 bwrap 后，smoke 的临时工作区（/tmp/codehelm-smoke-XXXX）
         // 让这条路径从"从未被执行"变成"每次必失败"—— 而在此之前一律走的是
         // ProcessSandbox（runner 上没有 bwrap），所以这个顺序错误潜伏了很久。
         '--tmpfs',

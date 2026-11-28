@@ -7,13 +7,13 @@
  * **只有文档、没有第二实现来证明**——所有测试跑的都是仓库自带的 Node daemon，
  * 协议里若有实现细节泄露，测试根本发现不了。
  *
- * 这里拉起 `examples/python-daemon/dsh_daemon.py`（Python 3 + 仅标准库，
+ * 这里拉起 `examples/python-daemon/codehelm_daemon.py`（Python 3 + 仅标准库，
  * 连 WebSocket 服务端都是手写的 RFC 6455 子集），用同一个 `ws` 客户端按协议
  * 走完 initialize -> session.create -> session.send（含 read_file 工具）-> shutdown，
  * 并顺带验证安全语义（错 token / 带 Origin 一律拒绝）。
  *
  * 覆盖：
- *  - 端口上报约定 `DSH_DAEMON_PORT=<n>`
+ *  - 端口上报约定 `CODEHELM_DAEMON_PORT=<n>`
  *  - 握手鉴权：Bearer 错 token 拒绝、带浏览器 Origin 拒绝
  *  - initialize 结果形状（protocolVersion / capabilities / sessionId）
  *  - session.send 的事件时序：session.started -> tool.started -> tool.executed
@@ -31,7 +31,7 @@ const path = require('path');
 const WebSocket = require('ws');
 
 const ROOT = path.join(__dirname, '..');
-const DAEMON_SCRIPT = path.join(ROOT, 'examples', 'python-daemon', 'dsh_daemon.py');
+const DAEMON_SCRIPT = path.join(ROOT, 'examples', 'python-daemon', 'codehelm_daemon.py');
 const REQUIRE_PYTHON = process.argv.includes('--require');
 const TOKEN = 'py-smoke-' + Math.random().toString(36).slice(2);
 
@@ -71,7 +71,7 @@ function probePython(exe, args) {
 }
 
 /**
- * 找一个可用的 Python 3（DSH_PYTHON 可覆盖，支持带参数如 "py -3"）。
+ * 找一个可用的 Python 3（CODEHELM_PYTHON 可覆盖，支持带参数如 "py -3"）。
  *
  * 用异步 `spawn` 而不是 `spawnSync`：本机（Windows）上 `spawnSync` 一律 EBUSY，
  * 探针失败会让整个冒烟以"未找到 Python 3"为由**优雅跳过** —— 而解释器其实就在那儿。
@@ -80,7 +80,7 @@ function probePython(exe, args) {
  */
 async function findPython() {
   const candidates = [];
-  if (process.env.DSH_PYTHON) candidates.push(process.env.DSH_PYTHON.split(/\s+/));
+  if (process.env.CODEHELM_PYTHON) candidates.push(process.env.CODEHELM_PYTHON.split(/\s+/));
   candidates.push(['python3'], ['python'], ['py', '-3']);
   for (const c of candidates) {
     if (await probePython(c[0], c.slice(1))) return { exe: c[0], args: c.slice(1) };
@@ -93,7 +93,7 @@ function startDaemon(python, workspace) {
     python.exe,
     [...python.args, DAEMON_SCRIPT, '--port', '0', '--workspace', workspace],
     {
-      env: { ...process.env, DSH_DAEMON_TOKEN: TOKEN },
+      env: { ...process.env, CODEHELM_DAEMON_TOKEN: TOKEN },
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,
     },
@@ -103,11 +103,11 @@ function startDaemon(python, workspace) {
     let err = '';
     const timer = setTimeout(() => {
       child.kill();
-      reject(new Error('等待 DSH_DAEMON_PORT 超时（10s）：' + out + err));
+      reject(new Error('等待 CODEHELM_DAEMON_PORT 超时（10s）：' + out + err));
     }, 10_000);
     child.stdout.on('data', (d) => {
       out += d.toString();
-      const m = out.match(/DSH_DAEMON_PORT=(\d+)/);
+      const m = out.match(/CODEHELM_DAEMON_PORT=(\d+)/);
       if (m) {
         clearTimeout(timer);
         resolve({ child, port: Number(m[1]) });
@@ -247,18 +247,18 @@ async function main() {
       console.error('FAIL: ' + msg + '（--require 指定必须运行）');
       process.exit(1);
     }
-    console.log('SKIP: ' + msg + '（设置 DSH_PYTHON 可指定解释器）');
+    console.log('SKIP: ' + msg + '（设置 CODEHELM_PYTHON 可指定解释器）');
     process.exit(0);
   }
   console.log(`Python: ${python.exe} ${python.args.join(' ')}`);
 
-  const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-py-ref-'));
+  const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'codehelm-py-ref-'));
   fs.writeFileSync(
     path.join(workspace, 'hello.txt'),
     'hello from the python reference daemon\n',
     'utf8',
   );
-  const outside = path.join(os.tmpdir(), 'dsh-py-ref-outside.txt');
+  const outside = path.join(os.tmpdir(), 'codehelm-py-ref-outside.txt');
   fs.writeFileSync(outside, '不应被读到', 'utf8');
 
   let daemon;
@@ -266,7 +266,7 @@ async function main() {
     section('0. 启动与端口上报');
     daemon = await startDaemon(python, workspace);
     const url = 'ws://127.0.0.1:' + daemon.port;
-    assert(daemon.port > 0, '按 DSH_DAEMON_PORT 约定上报了端口');
+    assert(daemon.port > 0, '按 CODEHELM_DAEMON_PORT 约定上报了端口');
 
     section('1. 安全握手（协议 §1）');
     await expectHandshakeFailure(url, { Authorization: 'Bearer wrong-token' }, '错误 token 被拒绝');

@@ -1,12 +1,12 @@
 /**
  * 配置存取（A4：apiKey 安全化 + 配置面板数据源）。
  *
- * 安全诉求（真实场景）：`dsh.apiKey` 若长期明文存放在 settings.json，
+ * 安全诉求（真实场景）：`codehelm.apiKey` 若长期明文存放在 settings.json，
  * 可能随配置同步/备份泄露。企业级做法是把凭据放入 VSCode SecretStorage
  * （OS 级加密存储；Linux 依赖 keyring，拿不到时返回空并由 UI 提示）。
  *
  * 迁移策略（兼容老用户）：
- *  - 读 key 时 SecretStorage 优先；为空才回退 settings.json 旧明文 `dsh.apiKey`，
+ *  - 读 key 时 SecretStorage 优先；为空才回退 settings.json 旧明文 `codehelm.apiKey`，
  *    一旦读到旧明文立即回迁写入 SecretStorage 并清除配置中的明文项；
  *  - 写 key 只写 SecretStorage，绝不落盘到 settings.json。
  *
@@ -19,7 +19,7 @@ import { DEFAULT_MAX_CONTEXT_TOKENS, DEFAULT_MAX_TOOL_ROUNDS } from '../shared/p
 const TEMPERATURE_RANGE = { min: 0, max: 2 } as const;
 const MAX_OUTPUT_TOKENS_RANGE = { min: 1, max: 131_072 } as const;
 
-export const API_KEY_SECRET = 'dsh.apiKey';
+export const API_KEY_SECRET = 'codehelm.apiKey';
 
 /** 用 PromiseLike 而非 Promise：兼容 vscode.Thenable 返回值 */
 export interface SecretStore {
@@ -28,7 +28,7 @@ export interface SecretStore {
   delete(key: string): PromiseLike<void>;
 }
 
-/** workspace.getConfiguration('dsh') 的收敛子集 */
+/** workspace.getConfiguration('codehelm') 的收敛子集 */
 export interface ConfigSectionLike {
   get<T>(key: string, defaultValue: T): T;
   update(key: string, value: unknown): PromiseLike<void>;

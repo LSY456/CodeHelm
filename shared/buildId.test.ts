@@ -7,7 +7,7 @@ import { DEV_BUILD_ID, isStaleDaemon, readBuildId } from './buildId';
 let tmp: string;
 
 beforeAll(() => {
-  tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-buildid-'));
+  tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'codehelm-buildid-'));
 });
 afterAll(() => {
   try {

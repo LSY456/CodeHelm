@@ -1,4 +1,4 @@
-/* dsh Agent Webview UI（vanilla JS，无框架依赖）。
+/* CodeHelm Webview UI（vanilla JS，无框架依赖）。
  * 经 esbuild 打包：本文件为 bundle 入口，import 的各模块会内联其中（外链为零，符合 CSP）。
  *
  * 本文件是拆分（批次 8 / P1-12）后的**薄入口**：只做三件事 ——
@@ -40,6 +40,7 @@ import { createEvents } from '../src/webview/events.js';
   const {
     inputEl,
     composerBox,
+    btnMention,
     btnAttach,
     fileInput,
     btnSend,
@@ -55,9 +56,11 @@ import { createEvents } from '../src/webview/events.js';
     trajectoryBox,
     btnTrajectoryClose,
     btnStateAction,
+    agentModeEl,
     balanceEl,
     usageEl,
     btnSettingsRestart,
+    btnRefreshModels,
     settingsForm,
     inpApiKey,
     inpModel,
@@ -139,6 +142,17 @@ import { createEvents } from '../src/webview/events.js';
     if (ctx.state.bannerAction === 'trust') vscode.postMessage({ kind: 'trust.manage' });
     else if (ctx.state.bannerAction === 'settings') api.openSheet('settings');
   });
+  if (btnMention) {
+    btnMention.addEventListener('click', api.triggerMentionFromButton);
+  }
+  if (agentModeEl) {
+    agentModeEl.addEventListener('click', () => api.openSheet('settings'));
+  }
+  if (btnRefreshModels) {
+    btnRefreshModels.addEventListener('click', api.probeCurrentModels);
+  }
+  inpBaseURL.addEventListener('input', api.syncPresetFromInputs);
+  inpProvider.addEventListener('change', api.syncPresetFromInputs);
   // 余额 chip：点了就立刻重取（自动刷新的时机与节流见 webviewPanel.refreshBalance）
   balanceEl.addEventListener('click', () => vscode.postMessage({ kind: 'balance.refresh' }));
   // 用量 chip：明细就在迹线抽屉顶部（汇总块 + 逐条记录），不另开一个面板
@@ -151,7 +165,7 @@ import { createEvents } from '../src/webview/events.js';
   }
   btnSettingsRestart.addEventListener('click', () => {
     btnSettingsRestart.disabled = true;
-    settingsMsg.textContent = '正在重启 daemon…';
+    settingsMsg.textContent = '正在重启后台服务…';
     vscode.postMessage({ kind: 'daemon.restart' });
   });
   settingsForm.addEventListener('submit', (e) => {
@@ -198,12 +212,16 @@ import { createEvents } from '../src/webview/events.js';
     api.renderMemory([]); // 同样乐观清空，扩展回传 memory.loaded 再同步
   });
 
-  inputEl.addEventListener('input', api.autosizeInput);
+  inputEl.addEventListener('input', api.handleComposerInput);
   inputEl.addEventListener('keydown', (e) => {
+    if (api.handleMentionKeydown(e)) return;
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
       api.send();
     }
+  });
+  inputEl.addEventListener('blur', () => {
+    setTimeout(api.closeMentionMenu, 120);
   });
 
   // 计划开关（P2-7）：切换后保持到手动关掉 —— 它是"这一次会话想怎么干活"的模式，
@@ -213,9 +231,13 @@ import { createEvents } from '../src/webview/events.js';
     api.setPlanMode(false);
   }
 
-  // Esc：优先关闭覆盖面板，其次停止正在进行的会话
+  // Esc：优先关闭 @ 菜单 / 覆盖面板，其次停止正在进行的会话
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
+    if (dom.mentionMenu && !dom.mentionMenu.hidden) {
+      api.closeMentionMenu();
+      return;
+    }
     if (!historyPanel.hidden || !settingsPanel.hidden || !trajectoryBox.hidden) {
       api.closeSheets();
       return;
@@ -261,7 +283,7 @@ import { createEvents } from '../src/webview/events.js';
     const view = typeof window !== 'undefined' ? window : globalThis;
     const probe = view
       .getComputedStyle(document.documentElement)
-      .getPropertyValue('--dsh-role-col')
+      .getPropertyValue('--codehelm-role-col')
       .trim();
     // 判据要同时满足三条才告警（缺任一条都会在 jsdom 测试 / 静态预览里误报：
     // 那两处既不解析自定义属性、也不经过 CSP）：
@@ -270,7 +292,7 @@ import { createEvents } from '../src/webview/events.js';
     //   ③ 哨兵变量取不到值。
     const declared = document.querySelector('style[nonce], link[rel="stylesheet"]');
     if (!declared || probe || document.styleSheets.length > 0) return;
-    console.error('[dsh] webview.css 未生效（无任何样式表）：样式表很可能被 CSP 拦下。');
+    console.error('[codehelm] webview.css 未生效（无任何样式表）：样式表很可能被 CSP 拦下。');
     const bar = document.createElement('div');
     bar.id = 'style-warning';
     bar.textContent =

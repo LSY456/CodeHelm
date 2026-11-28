@@ -188,7 +188,7 @@ export function withRetry(model: ChatModel, options: RetryOptions = {}): ChatMod
           if (!canRetry) throw e;
           const waitMs = baseDelayMs * 2 ** attempt;
           console.error(
-            `[dsh-daemon] 模型请求失败（第 ${attempt + 1} 次），${waitMs}ms 后重试：${e.message}`,
+            `[codehelm-daemon] 模型请求失败（第 ${attempt + 1} 次），${waitMs}ms 后重试：${e.message}`,
           );
           await sleepMs(waitMs);
         }
@@ -287,12 +287,12 @@ function describeFetchError(err: unknown, guard: { timedOut: () => boolean }): E
  */
 const HTTP_STATUS_HINTS: Record<number, string> = {
   400: '请求被上游拒绝（多为消息或参数格式不被接受）',
-  401: 'API Key 无效或未配置，请检查 dsh.apiKey',
+  401: 'API Key 无效或未配置，请检查 codehelm.apiKey',
   402: '上游账号余额不足，请充值后重试',
   403: '无访问权限：Key 无权访问该模型，或该模型未开通',
-  404: '接口或模型不存在，请检查 dsh.model 与 dsh.baseUrl',
+  404: '接口或模型不存在，请检查 codehelm.model 与 codehelm.baseUrl',
   413: '请求体过大，请减少上下文或附件后重试',
-  422: '上游判定请求语义不合法，请确认 dsh.model 是否可用',
+  422: '上游判定请求语义不合法，请确认 codehelm.model 是否可用',
   429: '触发上游限流，请稍后重试',
 };
 
@@ -377,13 +377,17 @@ export class OpenAICompatibleModel implements ChatModel {
     const idle = withIdleTimeout(opts.signal, opts.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS);
     try {
       let res: Response;
+      const headers: Record<string, string> = {
+        'content-type': 'application/json',
+      };
+      // 本地模型服务（如 Ollama）通常无需鉴权，apiKey 为空时不发空的 Bearer 头
+      if (this.apiKey) {
+        headers.authorization = `Bearer ${this.apiKey}`;
+      }
       try {
         res = await fetch(`${this.baseURL}/chat/completions`, {
           method: 'POST',
-          headers: {
-            'content-type': 'application/json',
-            authorization: `Bearer ${this.apiKey}`,
-          },
+          headers,
           body: JSON.stringify(toOpenAIBody(this.model, messages, opts)),
           signal: idle.signal,
         });
@@ -649,7 +653,7 @@ export interface ProviderModelOptions {
 /**
  * 依据 provider 解析实际使用的 base（P1-3）。
  *
- * `dsh.model.baseURL` 的出厂缺省是 DeepSeek 的 **OpenAI 兼容**端点，而它与 `dsh.model.provider`
+ * `codehelm.model.baseURL` 的出厂缺省是 DeepSeek 的 **OpenAI 兼容**端点，而它与 `codehelm.model.provider`
  * 是两个互不相关的配置项。用户把 provider 切成 `anthropic` 却不改 baseURL —— 这是最自然的操作
  * （"切了 provider 不就够了吗"）—— 原样下发就会拼成 `https://api.deepseek.com/v1/v1/messages`：
  * 请求必然 404，而报错正文里只有那个 URL，看不出根源在缺省值。

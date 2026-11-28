@@ -15,8 +15,8 @@
  *
  * 运行：node scripts/smokeReal.js（先执行 npm run build 产出 out/daemon/model.js 与 toolcall.js）
  * 环境变量（不硬编码、不写盘、不打印 key）：
- *   - DSH_OPENAI_API_KEY / DSH_OPENAI_BASE_URL / DSH_OPENAI_MODEL
- *   - DSH_ANTHROPIC_API_KEY / DSH_ANTHROPIC_BASE_URL / DSH_ANTHROPIC_MODEL
+ *   - CODEHELM_OPENAI_API_KEY / CODEHELM_OPENAI_BASE_URL / CODEHELM_OPENAI_MODEL
+ *   - CODEHELM_ANTHROPIC_API_KEY / CODEHELM_ANTHROPIC_BASE_URL / CODEHELM_ANTHROPIC_MODEL
  * 缺 key 的路直接跳过；全部缺 key 时提示后退出 0（诚实跳过，不视为失败）。
  */
 // 这两个是构建产物，而 CI 的顺序是「先 typecheck 后 build」—— 检查那一刻 out/ 还不存在，
@@ -30,7 +30,7 @@ const { parseToolCalls } = require(path.join(OUT_DAEMON, 'toolcall.js'));
 const PROMPT = '请只回复两个字：在呀';
 
 const TOOL_SYSTEM = [
-  '你是 dsh 编程助手，通过工具与工作区交互。需要读取文件时，只输出一个 fenced JSON 块',
+  '你是 CodeHelm 编程助手，通过工具与工作区交互。需要读取文件时，只输出一个 fenced JSON 块',
   '（```toolcall 或 ```json，块内为 JSON 对象，不要附加任何说明文字）：',
   '```toolcall',
   '{"tool":"read_file","input":{"path":"<绝对路径>"}}',
@@ -83,22 +83,22 @@ async function reportProbe(t, label, probe) {
 
 function resolveTargets() {
   const targets = [];
-  if (process.env.DSH_OPENAI_API_KEY) {
+  if (process.env.CODEHELM_OPENAI_API_KEY) {
     targets.push({
       name: 'openai-compat',
       provider: 'openai',
-      apiKey: process.env.DSH_OPENAI_API_KEY,
-      baseURL: process.env.DSH_OPENAI_BASE_URL || 'https://api.deepseek.com/v1',
-      model: process.env.DSH_OPENAI_MODEL || 'deepseek-flash',
+      apiKey: process.env.CODEHELM_OPENAI_API_KEY,
+      baseURL: process.env.CODEHELM_OPENAI_BASE_URL || 'https://api.deepseek.com/v1',
+      model: process.env.CODEHELM_OPENAI_MODEL || 'deepseek-flash',
     });
   }
-  if (process.env.DSH_ANTHROPIC_API_KEY) {
+  if (process.env.CODEHELM_ANTHROPIC_API_KEY) {
     targets.push({
       name: 'anthropic',
       provider: 'anthropic',
-      apiKey: process.env.DSH_ANTHROPIC_API_KEY,
-      baseURL: process.env.DSH_ANTHROPIC_BASE_URL || 'https://api.anthropic.com',
-      model: process.env.DSH_ANTHROPIC_MODEL || 'claude-3-5-sonnet-latest',
+      apiKey: process.env.CODEHELM_ANTHROPIC_API_KEY,
+      baseURL: process.env.CODEHELM_ANTHROPIC_BASE_URL || 'https://api.anthropic.com',
+      model: process.env.CODEHELM_ANTHROPIC_MODEL || 'claude-3-5-sonnet-latest',
     });
   }
   return targets;
@@ -161,7 +161,7 @@ async function main() {
   const targets = resolveTargets();
   if (targets.length === 0) {
     console.log(
-      '[smokeReal] 未设置 DSH_OPENAI_API_KEY / DSH_ANTHROPIC_API_KEY，跳过真实连通（诚实跳过，不视为失败）。',
+      '[smokeReal] 未设置 CODEHELM_OPENAI_API_KEY / CODEHELM_ANTHROPIC_API_KEY，跳过真实连通（诚实跳过，不视为失败）。',
     );
     console.log('[smokeReal] 用法：设置上述环境变量后 node scripts/smokeReal.js');
     return;

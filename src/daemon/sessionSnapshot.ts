@@ -17,7 +17,7 @@
  * ③ **不碰脏文档**：还原与「应用补丁」走同一条安全原则 —— 目标文件在编辑器里有未保存改动时
  *    **拒绝还原并如实回报**。悄悄覆盖用户正在编辑的内容，比"回滚失败"严重得多。
  *
- * ④ **还原前重做路径校验**：索引文件是本机任意进程可写的普通文件（同 `.dsh/` 下的其它文件），
+ * ④ **还原前重做路径校验**：索引文件是本机任意进程可写的普通文件（同 `.codehelm/` 下的其它文件），
  *    被篡改时不能让它把 daemon 变成"写任意路径"的工具。每条路径都重新过一遍 canonical 护栏，
  *    **内容文件名（blob）同理** —— 它与 path 出自同一个索引文件，只校验 path 等于留了半扇门。
  *
@@ -26,7 +26,7 @@
  *    故每次写入后记下**写入内容**的哈希，还原前读磁盘比对，不一致即归入「内容已变」跳过。
  *    这条与补丁链路上的乐观锁（`checkPatchConflict`）是同一纪律，只是换了个时间点。
  *
- * 快照只增不改：清理交给用户（`.dsh/` 本就是可随手删掉的旁路目录）。任何一步失败都**不抛异常**
+ * 快照只增不改：清理交给用户（`.codehelm/` 本就是可随手删掉的旁路目录）。任何一步失败都**不抛异常**
  * —— 留不下快照不是让写盘失败的理由，但必须说出来（经 `log`），否则用户会在回滚时才发现少了一个文件。
  */
 import * as crypto from 'crypto';
@@ -102,7 +102,7 @@ export interface RestoreReport {
 }
 
 export interface SessionSnapshotOptions {
-  /** 快照根目录（`<workspace>/.dsh/snapshots`） */
+  /** 快照根目录（`<workspace>/.codehelm/snapshots`） */
   root: string;
   /** 工作区根：还原前对每条路径重做 canonical 越界校验 */
   workspaceRoot: string;
@@ -118,7 +118,7 @@ export interface SessionSnapshotOptions {
   maxBytesPerFile?: number;
   maxEntries?: number;
   now?: () => number;
-  /** 失败出口（默认 console.warn → tee 到 .dsh/logs/daemon.log）。测试注入以断言"失败被说出来了"。 */
+  /** 失败出口（默认 console.warn → tee 到 .codehelm/logs/daemon.log）。测试注入以断言"失败被说出来了"。 */
   log?: (message: string) => void;
 }
 
@@ -163,7 +163,7 @@ export class SessionSnapshotStore {
     this.maxBytes = opts.maxBytesPerFile ?? DEFAULT_MAX_SNAPSHOT_BYTES;
     this.maxEntries = opts.maxEntries ?? DEFAULT_MAX_SNAPSHOT_ENTRIES;
     this.now = opts.now ?? Date.now;
-    this.log = opts.log ?? ((m) => console.warn(`[dsh-daemon] ${m}`));
+    this.log = opts.log ?? ((m) => console.warn(`[codehelm-daemon] ${m}`));
   }
 
   /** 某会话的快照目录（不存在时不会被创建）。 */

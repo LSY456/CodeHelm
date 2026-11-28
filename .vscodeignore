@@ -16,6 +16,7 @@ out/daemon/toolcall.js
 coverage/**
 dist/**
 .npm-cache/**
+.codehelm/**
 .dsh/**
 .workbuddy/**
 .git/**

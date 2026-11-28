@@ -44,15 +44,16 @@ export function createStatusBar(ctx) {
   /** 徽标只显示「当前模型」；mock 没有模型可显示，才回退到这个短标签。 */
   const AGENT_LABEL = { mock: '演示模式' };
   const AGENT_TITLE = {
-    mock: '未接入真实模型：回复由内置模拟 Agent 生成（关键词语义，非模型输出）',
-    real: '当前使用真实模型 Agent',
+    mock: '演示模式（未配置 API Key 或本地模型）· 点击打开模型设置',
+    real: '当前模型 · 点击切换服务商或模型',
   };
   /** 演示模式横幅文案：按 daemon 回报的成因区分措辞，缺失时给通用兜底 */
   const DEMO_REASON_TEXT = {
-    'no-api-key': '未配置模型 Key，回复由内置模拟 Agent 生成，不是真实模型的输出。',
-    'forced-mock': 'daemon 被显式指定为 mock（agent=mock），回复不是真实模型的输出。',
+    'no-api-key':
+      '未配置模型 Key，当前为演示模式；填入 API Key 或切换免 Key 的 Ollama 本地模型即可开始使用。',
+    'forced-mock': '当前处于演示模式（agent=mock），回复由内置模拟器生成。',
   };
-  const DEMO_FALLBACK_TEXT = '当前由内置模拟 Agent 生成回复，不是真实模型的输出。';
+  const DEMO_FALLBACK_TEXT = '当前处于演示模式，回复由内置模拟器生成。';
 
   // -------------------------------------------------------------------------
   // 状态横幅（受限模式 / 演示模式共用同一块 UI）
@@ -131,7 +132,7 @@ export function createStatusBar(ctx) {
       renderStateBanner();
       return;
     }
-    agentModeEl.className = 'meta-chip' + (isMock ? ' warn' : '');
+    agentModeEl.className = 'meta-chip clickable' + (isMock ? ' warn' : '');
     // 只显示当前模型名：`真实模型 · ` 这个定语是多余的——能列出模型名就说明在跑真模型，
     // 而"当前不是真模型"由状态横幅专门负责讲清（见 DEMO_REASON_TEXT）。
     // mock 下模型名没有意义（关键字模拟不调用模型），所以只显示「演示模式」。
@@ -193,7 +194,7 @@ export function createStatusBar(ctx) {
   /**
    * 记录当前会话号。
    *
-   * 会话号是排障信息（`.dsh/trajectory/<sessionId>.jsonl` 就按它命名），但对使用者毫无意义，
+   * 会话号是排障信息（`.codehelm/trajectory/<sessionId>.jsonl` 就按它命名），但对使用者毫无意义，
    * 常驻在状态行上纯属噪音（原先那枚 `session sess_xxx` 徽标已移除）。
    * 现改为落到 `#meta-bar` 的 `data-session` 与悬停提示：平时看不见，需要时悬停 / devtools 可查。
    */
@@ -218,7 +219,9 @@ export function createStatusBar(ctx) {
     btnSend.textContent = r ? '处理中…' : '发送';
     composerHint.textContent = r
       ? 'Esc 停止当前回答'
-      : 'Enter 发送 · Shift+Enter 换行 · 可粘贴截图';
+      : state.planModeEnabled
+        ? '计划模式：先出方案，批准后执行'
+        : 'Enter 发送 · @ 引用上下文 · 粘贴截图';
   }
 
   // -------------------------------------------------------------------------

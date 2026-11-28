@@ -2,7 +2,7 @@
  * 工作区信任（Workspace Trust）门禁：**唯一判定入口**。
  *
  * 为什么需要它：本插件会拉起一个能读写工作区文件、执行命令的子进程，而"要执行的命令"来自配置项
- * `dsh.daemon.command`。若该配置可被工作区设置覆盖，那么打开一个恶意仓库、点开 dsh 面板
+ * `codehelm.daemon.command`。若该配置可被工作区设置覆盖，那么打开一个恶意仓库、点开 CodeHelm 面板
  * 就等于让它在本机执行任意进程。VS Code 的对抗手段就是工作区信任。
  *
  * 三层防护，缺任何一层都能被绕过：
@@ -53,12 +53,12 @@ export function resolveTrustGate(isTrusted: boolean): TrustGate {
     statusLabel: '受限模式',
     statusDetail:
       '当前工作区未被信任（受限模式），Agent 未启动：它需要读写工作区文件、执行命令，' +
-      '并在 .dsh/ 下写入会话记录。信任此工作区后即可正常使用。',
+      '并在 .codehelm/ 下写入会话记录。信任此工作区后即可正常使用。',
     banner: {
       tag: '受限模式',
       text:
         '当前工作区未被信任，Agent 未启动 —— 它需要读写工作区文件、执行命令，' +
-        '并在 .dsh/ 下写入会话记录。',
+        '并在 .codehelm/ 下写入会话记录。',
       actionLabel: '信任此工作区',
     },
   };

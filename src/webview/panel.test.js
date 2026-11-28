@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * dsh 面板（media/webview.js）结构与交互契约测试。
+ * CodeHelm 面板（media/webview.js）结构与交互契约测试。
  *
  * 这些断言锁定的是「UI 设计决策」，而不是实现细节：
  *  - 用户消息只回显一次（此前 webview 本地回显 + 扩展回发导致两条重复气泡）；
@@ -522,7 +522,7 @@ describe('空态欢迎块（新建会话后必须回来）', () => {
   it('新建会话后欢迎块与可点建议项一起回来', () => {
     emitRaw({ kind: 'session.reset', sessionId: 'sess_empty_a', reason: 'new' });
     expect(emptyVisible()).toBe(true);
-    expect(document.querySelector('.empty-title').textContent).toContain('dsh Agent');
+    expect(document.querySelector('.empty-title').textContent).toContain('CodeHelm');
 
     const items = suggestItems();
     expect(items.length).toBeGreaterThanOrEqual(3);
@@ -777,7 +777,7 @@ describe('布局重编排（角色列 / 迹线按需 / 会话标题）', () => {
     emitEvent('message.delta', { delta: '收到' });
     emitEvent('message.done', {});
     const agentTurn = document.querySelector('#messages .turn.assistant');
-    expect(agentTurn.querySelector(':scope > .role').textContent).toBe('dsh');
+    expect(agentTurn.querySelector(':scope > .role').textContent).toBe('CH');
   });
 
   it('迹线只亮计数，不主动弹面板；点按钮才打开', () => {
@@ -1459,9 +1459,9 @@ describe('Plan 模式：计划卡', () => {
   });
 
   it('样式表声明了计划卡的主色边与正文高度上限', () => {
-    expect(css).toMatch(/\.card\.plan\s*\{[^}]*border-left-color:\s*var\(--dsh-accent\)/);
+    expect(css).toMatch(/\.card\.plan\s*\{[^}]*border-left-color:\s*var\(--codehelm-accent\)/);
     expect(css).toMatch(/\.card-md\s*\{[^}]*max-height/);
-    expect(css).toMatch(/\.mode-toggle\.on\s*\{[^}]*background:\s*var\(--dsh-accent\)/);
+    expect(css).toMatch(/\.mode-toggle\.on\s*\{[^}]*background:\s*var\(--codehelm-accent\)/);
   });
 
   it('批准时带上补充意见，且决策后输入框被收起', () => {
@@ -1848,7 +1848,7 @@ describe('结构化轨迹（P2-8）', () => {
     // 徽标要能推到行尾并与正文分离，否则长 detail 会把耗时挤到看不见
     expect(css).toMatch(/\.traj-meta[ \t]*\{[^}]*margin-left:[ \t]*auto/);
     expect(css).toMatch(/\.traj-meta[ \t]*\{[^}]*white-space:[ \t]*nowrap/);
-    expect(css).toMatch(/\.traj-meta\.is-fail[ \t]*\{[^}]*color:[ \t]*var\(--dsh-err\)/);
+    expect(css).toMatch(/\.traj-meta\.is-fail[ \t]*\{[^}]*color:[ \t]*var\(--codehelm-err\)/);
     // 正文必须可收缩 + 可任意断行：缺这两条时，长命令原文会把行尾徽标挤出 340px 窄栏
     // （实测截图确认过，不是理论担忧）。行本身要允许换行，否则徽标只能靠挤压正文来容身。
     expect(css).toMatch(/\.traj-detail[ \t]*\{[^}]*flex:[ \t]*0[ \t]+1[ \t]+auto/);
@@ -2134,7 +2134,96 @@ describe('会话用量面板（P2）', () => {
 
   it('DOM ↔ CSS 契约：汇总块用弱化色写估算说明，主值正常前景色', () => {
     // 说明文字若与数值同色同等大小，用户会连这是估算一起读成结论
-    expect(css).toMatch(/\.usage-note[ \t]*\{[^}]*color:[ \t]*var\(--dsh-fg-dim\)/);
-    expect(css).toMatch(/\.usage-val[ \t]*\{[^}]*color:[ \t]*var\(--dsh-fg\)/);
+    expect(css).toMatch(/\.usage-note[ \t]*\{[^}]*color:[ \t]*var\(--codehelm-fg-dim\)/);
+    expect(css).toMatch(/\.usage-val[ \t]*\{[^}]*color:[ \t]*var\(--codehelm-fg\)/);
+  });
+});
+
+describe('模型服务商预设与 Ollama 自动发现', () => {
+  it('打开设置面板后渲染预设按钮，点击 Ollama 自动填端点并立即探测模型', () => {
+    document.getElementById('btn-settings').click();
+    emitEvent('settings.loaded', {
+      config: {
+        model: 'deepseek-flash',
+        baseURL: 'https://api.deepseek.com/v1',
+        provider: 'auto',
+        preset: 'default',
+      },
+      hasApiKey: false,
+      models: [{ id: 'deepseek-flash', label: 'deepseek-flash（快速 · 1M）', source: 'builtin' }],
+      modelsHint: '内置快照',
+    });
+
+    const ollamaBtn = document.querySelector('#provider-presets [data-preset-id="ollama"]');
+    expect(ollamaBtn).not.toBeNull();
+    ollamaBtn.click();
+
+    expect(document.getElementById('inp-baseurl').value).toBe('http://localhost:11434/v1');
+    expect(document.getElementById('inp-provider').value).toBe('openai');
+    expect(ollamaBtn.classList.contains('active')).toBe(true);
+
+    const probe = lastMessageOfKind('settings.probeModels');
+    expect(probe).toBeTruthy();
+    expect(probe.probe.baseURL).toBe('http://localhost:11434/v1');
+
+    // 点击「自定义」自动展开高级参数区
+    const customBtn = document.querySelector('#provider-presets [data-preset-id="custom"]');
+    customBtn.click();
+    expect(document.getElementById('settings-advanced').open).toBe(true);
+
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  });
+});
+
+describe('@ 上下文引用（@file / @problems / @git）', () => {
+  it('输入 @ 触发查询，回车选中后落成 chip 并随消息发送，回显后清空', () => {
+    emitRaw({ kind: 'session.reset', sessionId: 'sess_mention', reason: 'new' });
+    const input = document.getElementById('input');
+    const menu = document.getElementById('mention-menu');
+    const staging = document.getElementById('mention-staging');
+
+    // 点击工具栏 @ 按钮：插入 @ 并立即发 mention.query
+    document.getElementById('btn-mention').click();
+    expect(input.value).toBe('@');
+    // 用 fake/async 或手动派发：空 query 延迟为 0ms，这里直接模拟扩展回推结果
+    emitEvent('mention.results', {
+      query: '',
+      items: [
+        { id: '@problems', kind: 'problems', label: 'problems', detail: '工作区诊断：2 错误' },
+        {
+          id: 'src/extension.ts',
+          kind: 'file',
+          label: 'extension.ts',
+          detail: 'src/extension.ts',
+          path: '/ws/src/extension.ts',
+        },
+      ],
+    });
+    expect(menu.hidden).toBe(false);
+    expect(menu.querySelectorAll('.mention-item').length).toBe(2);
+
+    // 向下选第二项，回车选中
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+
+    expect(menu.hidden).toBe(true);
+    expect(input.value).toBe('');
+    expect(staging.hidden).toBe(false);
+    expect(staging.textContent).toContain('extension.ts');
+
+    // 输入正文并发送：mentions 随 send 发出
+    input.value = '帮我看看这个入口';
+    document.getElementById('btn-send').click();
+    const sent = lastMessageOfKind('send');
+    expect(sent.mentions).toHaveLength(1);
+    expect(sent.mentions[0].id).toBe('src/extension.ts');
+
+    // 收到 user.message 回显后暂存区清空
+    emitEvent('user.message', {
+      text: '帮我看看这个入口',
+      attachments: [{ label: '@extension.ts' }],
+    });
+    expect(staging.hidden).toBe(true);
+    emitEvent('session.ended', { reason: 'completed' });
   });
 });

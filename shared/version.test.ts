@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { FALLBACK_VERSION, VSD_DSH_VERSION } from './version';
+import { FALLBACK_VERSION, VSD_CODEHELM_VERSION } from './version';
 
 /**
  * 版本号单一来源的守卫（回归）。
  *
- * 真实事故：`shared/version.ts` 曾手写 `VSD_DSH_VERSION = '0.3.0'`，而 `package.json` 已经
+ * 真实事故：`shared/version.ts` 曾手写 `VSD_CODEHELM_VERSION = '0.3.0'`，而 `package.json` 已经
  * 走到 0.8.0。该常量被 daemon 上报为 `daemonVersion`，直接显示在状态行上
  * （「已连接 daemon v0.3.0」）—— 用户可见，且全套测试没有一个发现。
  *
@@ -13,7 +13,7 @@ import { FALLBACK_VERSION, VSD_DSH_VERSION } from './version';
  */
 describe('版本号单一来源：shared/version.ts 不得再硬编码 semver', () => {
   it('源码路径下取占位符 —— 硬编码值一旦回归，此处即失败', () => {
-    expect(VSD_DSH_VERSION).toBe(FALLBACK_VERSION);
+    expect(VSD_CODEHELM_VERSION).toBe(FALLBACK_VERSION);
   });
 
   it('占位符刻意不是合法发布号，避免自己变成"第二份真相"', () => {

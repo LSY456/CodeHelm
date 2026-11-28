@@ -11,7 +11,7 @@ import { DEFAULT_APPROVAL_TTL_MS } from './sessionManager';
 /**
  * P0-4 回归：能力与运行时配置必须**连接级**，不得是服务实例级。
  *
- * 背景：daemon 可被同一工作区的多个 VSCode 窗口复用（auto 探测复用 .dsh/daemon.json），
+ * 背景：daemon 可被同一工作区的多个 VSCode 窗口复用（auto 探测复用 .codehelm/daemon.json），
  * 旧实现把 capabilities / approvalTtlMs / 模型配置挂在服务实例上，最后一个 initialize
  * 会整体覆盖所有人——A 窗口声明的 allowedTools 白名单会被 B 窗口的空配置静默冲掉。
  *
@@ -109,9 +109,25 @@ describe('resolveAgentMode（auto 切换）', () => {
     expect(resolveAgentMode(mk({ agent: 'auto', apiKey: 'sk-x' }))).toBe('real');
   });
 
-  it('auto + 无 apiKey -> mock', () => {
+  it('auto + 无 apiKey -> mock（远端端点仍需鉴权）', () => {
     expect(resolveAgentMode(mk({ agent: 'auto' }))).toBe('mock');
     expect(resolveAgentMode(mk({ agent: 'auto', apiKey: '' }))).toBe('mock');
+    expect(resolveAgentMode(mk({ agent: 'auto', baseURL: 'https://api.deepseek.com/v1' }))).toBe(
+      'mock',
+    );
+  });
+
+  it('auto + 本机回环服务（Ollama 等）无 apiKey -> real', () => {
+    expect(
+      resolveAgentDecision(mk({ agent: 'auto', baseURL: 'http://localhost:11434/v1' })),
+    ).toEqual({
+      mode: 'real',
+    });
+    expect(
+      resolveAgentDecision(mk({ agent: 'auto', baseURL: 'http://127.0.0.1:11434/v1' })),
+    ).toEqual({
+      mode: 'real',
+    });
   });
 });
 

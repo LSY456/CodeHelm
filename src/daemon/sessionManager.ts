@@ -449,7 +449,7 @@ export class Session {
  *
  * 为什么不能"会话一结束就删"：断线重连要靠 `session.resume` 拿回事件缓冲与挂起快照，
  * 窗口重载 / 网络抖动 / 短暂合盖都可能发生在这个窗口内。10 分钟足够覆盖这些场景，
- * 又不至于让内存无界增长。会话历史另有落盘（`.dsh/history.json`），回收的只是内存态。
+ * 又不至于让内存无界增长。会话历史另有落盘（`.codehelm/history.json`），回收的只是内存态。
  */
 export const DEFAULT_IDLE_SESSION_TTL_MS = 10 * 60_000;
 

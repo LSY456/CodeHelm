@@ -8,7 +8,7 @@ let root: string;
 let fileA: string;
 
 beforeAll(() => {
-  root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-dirty-'));
+  root = fs.mkdtempSync(path.join(os.tmpdir(), 'codehelm-dirty-'));
   fileA = path.join(root, 'a.txt');
   fs.writeFileSync(fileA, 'on-disk', 'utf8');
 });

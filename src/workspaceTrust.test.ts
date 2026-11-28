@@ -29,7 +29,7 @@ describe('工作区信任门禁', () => {
     expect(gate.banner?.actionLabel).toContain('信任');
     // 说清原因：它要读写文件 / 执行命令（而不是干巴巴的"操作被禁止"）
     expect(gate.banner?.text).toContain('未启动');
-    expect(gate.banner?.text).toContain('.dsh/');
+    expect(gate.banner?.text).toContain('.codehelm/');
     expect(gate.statusDetail).toContain('受限模式');
   });
 

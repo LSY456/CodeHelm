@@ -103,10 +103,23 @@ describe('响应解析', () => {
     ).toEqual(['deepseek-flash', 'deepseek-v4-pro']);
   });
 
-  it('兼容 data 为字符串数组 / models 字段 / 裸数组', () => {
+  it('兼容 data 为字符串数组 / models 字段（含 Ollama /api/tags 的 name）/ 裸数组', () => {
     expect(parseModelIds({ data: ['a', 'b'] })).toEqual(['a', 'b']);
     expect(parseModelIds({ models: [{ id: 'm1' }] })).toEqual(['m1']);
+    expect(
+      parseModelIds({
+        models: [{ name: 'qwen2.5-coder:7b', model: 'qwen2.5-coder:7b' }, { model: 'llama3.1:8b' }],
+      }),
+    ).toEqual(['qwen2.5-coder:7b', 'llama3.1:8b']);
     expect(parseModelIds(['x', 'y'])).toEqual(['x', 'y']);
+  });
+
+  it('本机回环端点自动追加 /api/tags 作为 Ollama 发现兜底', () => {
+    expect(modelEndpointCandidates('http://localhost:11434/v1')).toEqual([
+      'http://localhost:11434/v1/models',
+      'http://localhost:11434/models',
+      'http://localhost:11434/api/tags',
+    ]);
   });
 
   it('形状不对时返回空数组（交给上层判定 bad-payload）', () => {

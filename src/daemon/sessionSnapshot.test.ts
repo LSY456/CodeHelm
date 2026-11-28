@@ -20,8 +20,8 @@ let root: string;
 let storeRoot: string;
 
 beforeEach(() => {
-  root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-snap-'));
-  storeRoot = path.join(root, '.dsh', 'snapshots');
+  root = fs.mkdtempSync(path.join(os.tmpdir(), 'codehelm-snap-'));
+  storeRoot = path.join(root, '.codehelm', 'snapshots');
 });
 afterEach(() => {
   try {
@@ -189,7 +189,7 @@ describe('restore（还原 / 删除 / 跳过 / 越界）', () => {
     const s = mk();
     const inside = file('safe.txt');
     s.record('sess1', inside, 'v');
-    // 直接改索引文件：模拟"本机其它进程篡改了 .dsh 下的文件"
+    // 直接改索引文件：模拟"本机其它进程篡改了 .codehelm 下的文件"
     const outside = path.join(root, '..', 'evil.txt');
     const idxFile = path.join(storeRoot, 'sess1', 'index.json');
     const idx = JSON.parse(fs.readFileSync(idxFile, 'utf8'));
@@ -385,7 +385,7 @@ describe('restore 跨多根', () => {
   let otherRoot = '';
 
   beforeEach(() => {
-    otherRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-snap-b-'));
+    otherRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'codehelm-snap-b-'));
   });
   afterEach(() => {
     try {

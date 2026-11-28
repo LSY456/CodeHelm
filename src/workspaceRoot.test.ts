@@ -61,7 +61,7 @@ describe('resolveWorkspaceRoot：没有文件夹就不猜根', () => {
 });
 
 /**
- * S3 之后多根不再"只作用于第一个文件夹"：读写放开到全部根，但 `.dsh/`、快照、日志与
+ * S3 之后多根不再"只作用于第一个文件夹"：读写放开到全部根，但 `.codehelm/`、快照、日志与
  * 命令初始目录仍锚主根。文案是用户唯一的解释来源，所以这几件事各钉一条 ——
  * 漏掉任何一句，用户都会往错的方向排查（以为要改权限、以为记录丢了）。
  */
@@ -83,10 +83,10 @@ describe('multiRootNoticeText：读写范围与落盘位置的差异要说清楚
     expect(text).toContain('全部 3 个文件夹');
   });
 
-  it('点明 .dsh/ 与命令初始目录仍以主根为准，且找不到记录不是错误', () => {
+  it('点明 .codehelm/ 与命令初始目录仍以主根为准，且找不到记录不是错误', () => {
     const text = multiRootNoticeText('/a', ['/b']);
     if (!text) throw new Error('多根时必须给出文案');
-    expect(text).toContain('.dsh/');
+    expect(text).toContain('.codehelm/');
     expect(text).toContain('不是错误');
     expect(text).toContain('cd');
   });

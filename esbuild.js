@@ -40,7 +40,7 @@ const common = {
   //    中文文案在 daemon bundle 里就有 5000 多处，白白多出一截。
   minify: true,
   charset: 'utf8',
-  define: { __DSH_PKG_VERSION__: JSON.stringify(String(pkgVersion)) },
+  define: { __CODEHELM_PKG_VERSION__: JSON.stringify(String(pkgVersion)) },
 };
 
 async function copyMedia() {

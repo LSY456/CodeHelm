@@ -1,5 +1,5 @@
 /**
- * 扩展侧分级日志（P0.3）：OutputChannel 输出，支持 dsh.log.level 控制。
+ * 扩展侧分级日志（P0.3）：OutputChannel 输出，支持 codehelm.log.level 控制。
  */
 import * as vscode from 'vscode';
 
@@ -21,16 +21,16 @@ class DshLogger {
   private level: LogLevel = 'info';
 
   init(context: vscode.ExtensionContext): void {
-    this.channel = vscode.window.createOutputChannel('dsh');
+    this.channel = vscode.window.createOutputChannel('CodeHelm');
     this.level = normalizeLogLevel(
-      vscode.workspace.getConfiguration('dsh').get<string>('log.level', 'info'),
+      vscode.workspace.getConfiguration('codehelm').get<string>('log.level', 'info'),
     );
     context.subscriptions.push(this.channel);
     this.info('logger 初始化完成（level=' + this.level + '）');
   }
 
   /**
-   * 按当前配置立刻切换级别，无需重新 init（`dsh.log.level` 变更时由扩展入口调用）。
+   * 按当前配置立刻切换级别，无需重新 init（`codehelm.log.level` 变更时由扩展入口调用）。
    *
    * 只在级别确实变了时写一条记录：变更事件可能因配置合并、窗口同步等原因重放，
    * 同值反复刷屏会把真正有用的日志挤下去。
@@ -38,7 +38,7 @@ class DshLogger {
   syncLevelFromConfig(): LogLevel {
     const prev = this.level;
     const next = normalizeLogLevel(
-      vscode.workspace.getConfiguration('dsh').get<string>('log.level', 'info'),
+      vscode.workspace.getConfiguration('codehelm').get<string>('log.level', 'info'),
     );
     if (next === prev) return next;
 

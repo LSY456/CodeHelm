@@ -47,7 +47,7 @@ async function main() {
   }
 
   // 临时工作区：daemon 的 workspaceRoot 与测试落盘都限制在其内，隔离不污染项目
-  const workspaceDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-it-'));
+  const workspaceDir = fs.mkdtempSync(path.join(os.tmpdir(), 'codehelm-it-'));
 
   const exe = detectLocalVSCode();
   const opts = {

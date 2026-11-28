@@ -1,5 +1,5 @@
 /**
- * dsh Agent 面板样式。
+ * CodeHelm 面板样式。
  *
  * 设计约束（为什么这样写）：
  *  - 面板寄生在 VSCode 内，颜色/字体必须来自当前主题变量（--vscode-*），
@@ -13,31 +13,37 @@
 
 :root {
   /* ---- 主题桥接（浅色 / 深色 / 高对比自适应） ---- */
-  --dsh-bg: var(--vscode-sideBar-background, var(--vscode-editor-background, #1f1f1f));
-  --dsh-bg-raised: var(--vscode-editorWidget-background, var(--vscode-editor-background, #232323));
-  --dsh-bg-sunken: var(--vscode-editor-background, var(--vscode-sideBar-background, #191919));
-  --dsh-fg: var(--vscode-foreground, #dddddd);
-  --dsh-fg-dim: var(--vscode-descriptionForeground, #9d9d9d);
-  --dsh-line: var(--vscode-panel-border, var(--vscode-widget-border, rgba(128, 128, 128, 0.35)));
-  --dsh-line-soft: var(--vscode-editorWidget-border, var(--dsh-line));
-  --dsh-hover: var(
+  --codehelm-bg: var(--vscode-sideBar-background, var(--vscode-editor-background, #1f1f1f));
+  --codehelm-bg-raised: var(
+    --vscode-editorWidget-background,
+    var(--vscode-editor-background, #232323)
+  );
+  --codehelm-bg-sunken: var(--vscode-editor-background, var(--vscode-sideBar-background, #191919));
+  --codehelm-fg: var(--vscode-foreground, #dddddd);
+  --codehelm-fg-dim: var(--vscode-descriptionForeground, #9d9d9d);
+  --codehelm-line: var(
+    --vscode-panel-border,
+    var(--vscode-widget-border, rgba(128, 128, 128, 0.35))
+  );
+  --codehelm-line-soft: var(--vscode-editorWidget-border, var(--codehelm-line));
+  --codehelm-hover: var(
     --vscode-toolbar-hoverBackground,
     var(--vscode-list-hoverBackground, rgba(128, 128, 128, 0.16))
   );
-  --dsh-field-bg: var(--vscode-input-background, var(--dsh-bg-sunken));
-  --dsh-field-line: var(--vscode-input-border, var(--dsh-line));
-  --dsh-accent: var(--vscode-button-background, var(--vscode-focusBorder, #0e639c));
-  --dsh-accent-fg: var(--vscode-button-foreground, #ffffff);
-  --dsh-link: var(--vscode-textLink-foreground, #3794ff);
-  --dsh-ok: var(--vscode-testing-iconPassed, var(--vscode-charts-green, #3fb950));
-  --dsh-warn: var(--vscode-editorWarning-foreground, var(--vscode-charts-yellow, #cca700));
-  --dsh-err: var(--vscode-editorError-foreground, var(--vscode-charts-red, #f14c4c));
-  --dsh-focus: var(--vscode-focusBorder, var(--dsh-accent));
-  --dsh-user-bubble: var(--vscode-inputOption-activeBackground, rgba(14, 99, 156, 0.2));
-  --dsh-user-bubble-line: var(--vscode-inputOption-activeBorder, var(--dsh-line));
-  --dsh-badge-bg: var(--vscode-badge-background, rgba(128, 128, 128, 0.25));
-  --dsh-badge-fg: var(--vscode-badge-foreground, var(--dsh-fg));
-  --dsh-mono: var(
+  --codehelm-field-bg: var(--vscode-input-background, var(--codehelm-bg-sunken));
+  --codehelm-field-line: var(--vscode-input-border, var(--codehelm-line));
+  --codehelm-accent: var(--vscode-button-background, var(--vscode-focusBorder, #0e639c));
+  --codehelm-accent-fg: var(--vscode-button-foreground, #ffffff);
+  --codehelm-link: var(--vscode-textLink-foreground, #3794ff);
+  --codehelm-ok: var(--vscode-testing-iconPassed, var(--vscode-charts-green, #3fb950));
+  --codehelm-warn: var(--vscode-editorWarning-foreground, var(--vscode-charts-yellow, #cca700));
+  --codehelm-err: var(--vscode-editorError-foreground, var(--vscode-charts-red, #f14c4c));
+  --codehelm-focus: var(--vscode-focusBorder, var(--codehelm-accent));
+  --codehelm-user-bubble: var(--vscode-inputOption-activeBackground, rgba(14, 99, 156, 0.2));
+  --codehelm-user-bubble-line: var(--vscode-inputOption-activeBorder, var(--codehelm-line));
+  --codehelm-badge-bg: var(--vscode-badge-background, rgba(128, 128, 128, 0.25));
+  --codehelm-badge-fg: var(--vscode-badge-foreground, var(--codehelm-fg));
+  --codehelm-mono: var(
     --vscode-editor-font-family,
     'Cascadia Code',
     Consolas,
@@ -46,21 +52,21 @@
   );
 
   /* ---- 尺度（统一节奏，避免各处 padding 随手写） ---- */
-  --dsh-r-xs: 3px;
-  --dsh-r-sm: 5px;
-  --dsh-r: 7px;
-  --dsh-r-lg: 10px;
-  --dsh-sp-1: 4px;
-  --dsh-sp-2: 7px;
-  --dsh-sp-3: 10px;
-  --dsh-sp-4: 14px;
-  --dsh-fs-xs: 10px;
-  --dsh-fs-sm: 11px;
-  --dsh-fs-md: 12px;
+  --codehelm-r-xs: 3px;
+  --codehelm-r-sm: 5px;
+  --codehelm-r: 7px;
+  --codehelm-r-lg: 10px;
+  --codehelm-sp-1: 4px;
+  --codehelm-sp-2: 7px;
+  --codehelm-sp-3: 10px;
+  --codehelm-sp-4: 14px;
+  --codehelm-fs-xs: 10px;
+  --codehelm-fs-sm: 11px;
+  --codehelm-fs-md: 12px;
   /* 角色列宽度：消息正文的左基准线由它决定 */
-  --dsh-role-col: 20px;
-  --dsh-role-gap: 8px;
-  --dsh-gutter: calc(var(--dsh-role-col) + var(--dsh-role-gap));
+  --codehelm-role-col: 20px;
+  --codehelm-role-gap: 8px;
+  --codehelm-gutter: calc(var(--codehelm-role-col) + var(--codehelm-role-gap));
 }
 
 * {
@@ -88,8 +94,8 @@ body {
   position: relative;
   display: flex;
   flex-direction: column;
-  background: var(--dsh-bg);
-  color: var(--dsh-fg);
+  background: var(--codehelm-bg);
+  color: var(--codehelm-fg);
   font-family: var(--vscode-font-family, system-ui, 'Segoe UI', 'Microsoft YaHei', sans-serif);
   font-size: var(--vscode-font-size, 13px);
   line-height: 1.55;
@@ -109,17 +115,17 @@ body {
   flex: 0 0 auto;
   display: flex;
   align-items: center;
-  gap: var(--dsh-sp-2);
+  gap: var(--codehelm-sp-2);
   height: 38px;
-  padding: 0 var(--dsh-sp-3);
-  border-bottom: 1px solid var(--dsh-line);
+  padding: 0 var(--codehelm-sp-3);
+  border-bottom: 1px solid var(--codehelm-line);
 }
 
 .brand-mark {
   flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
-  color: var(--dsh-accent);
+  color: var(--codehelm-accent);
   opacity: 0.95;
 }
 
@@ -133,7 +139,7 @@ body {
 .brand {
   flex: 0 0 auto;
   font-weight: 600;
-  font-size: var(--dsh-fs-md);
+  font-size: var(--codehelm-fs-md);
   white-space: nowrap;
 }
 /* 会话标题：有就显示（带分隔点），没有就整块收起，不占位 */
@@ -142,14 +148,14 @@ body {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: var(--dsh-fs-sm);
-  color: var(--dsh-fg-dim);
+  font-size: var(--codehelm-fs-sm);
+  color: var(--codehelm-fg-dim);
   font-weight: 400;
 }
 .session-title::before {
   content: '·';
   margin: 0 6px;
-  color: var(--dsh-line);
+  color: var(--codehelm-line);
 }
 
 .header-actions {
@@ -171,22 +177,22 @@ body {
   flex: 0 0 auto;
   display: flex;
   align-items: center;
-  gap: var(--dsh-sp-2);
-  margin: var(--dsh-sp-3) var(--dsh-sp-3) 0;
-  padding: var(--dsh-sp-2) var(--dsh-sp-3);
-  border: 1px solid var(--dsh-warn);
-  border-radius: var(--dsh-r);
+  gap: var(--codehelm-sp-2);
+  margin: var(--codehelm-sp-3) var(--codehelm-sp-3) 0;
+  padding: var(--codehelm-sp-2) var(--codehelm-sp-3);
+  border: 1px solid var(--codehelm-warn);
+  border-radius: var(--codehelm-r);
   background: var(--vscode-inputValidation-warningBackground, rgba(204, 167, 0, 0.14));
-  font-size: var(--dsh-fs-sm);
+  font-size: var(--codehelm-fs-sm);
   line-height: 1.45;
 }
 .state-tag {
   flex: 0 0 auto;
   padding: 0 6px;
   border-radius: 999px;
-  background: var(--dsh-warn);
+  background: var(--codehelm-warn);
   color: var(--vscode-editor-background, #1f1f1f);
-  font-size: var(--dsh-fs-xs);
+  font-size: var(--codehelm-fs-xs);
   font-weight: 600;
   white-space: nowrap;
 }
@@ -196,15 +202,15 @@ body {
 }
 /* 演示模式下的模式 chip 用警示色，避免"看了一眼没注意" */
 .meta-chip.warn {
-  border-color: var(--dsh-warn);
-  color: var(--dsh-warn);
+  border-color: var(--codehelm-warn);
+  color: var(--codehelm-warn);
 }
 /* 余额 chip：可点手动刷新（自动刷新见 webviewPanel 的 TTL），故给可点手势 */
 #balance-chip {
   cursor: pointer;
 }
 #balance-chip:hover {
-  border-color: var(--dsh-fg-dim);
+  border-color: var(--codehelm-fg-dim);
 }
 
 /* =======================================================================
@@ -216,7 +222,7 @@ body {
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
-  padding: var(--dsh-sp-4) var(--dsh-sp-3) var(--dsh-sp-3);
+  padding: var(--codehelm-sp-4) var(--codehelm-sp-3) var(--codehelm-sp-3);
   display: flex;
   flex-direction: column;
 }
@@ -224,78 +230,97 @@ body {
 #messages {
   display: flex;
   flex-direction: column;
-  gap: var(--dsh-sp-4);
+  gap: var(--codehelm-sp-4);
 }
 
 /* ---- 空态 ---- */
 .empty {
   margin: auto;
-  padding: var(--dsh-sp-3) var(--dsh-sp-1) var(--dsh-sp-4);
+  padding: var(--codehelm-sp-3) var(--codehelm-sp-1) var(--codehelm-sp-4);
   text-align: center;
-  color: var(--dsh-fg-dim);
+  color: var(--codehelm-fg-dim);
   max-width: 420px;
   width: 100%;
 }
 .empty-mark {
-  color: var(--dsh-accent);
-  opacity: 0.75;
-  margin-bottom: var(--dsh-sp-3);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  color: var(--codehelm-accent);
+  background: var(--codehelm-user-bubble);
+  border: 1px solid var(--codehelm-user-bubble-line);
+  margin: 0 auto var(--codehelm-sp-3);
 }
 .empty-title {
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 600;
-  margin-bottom: var(--dsh-sp-2);
-  color: var(--dsh-fg);
+  letter-spacing: -0.01em;
+  margin-bottom: var(--codehelm-sp-2);
+  color: var(--codehelm-fg);
 }
 .empty-hint {
-  font-size: var(--dsh-fs-md);
+  font-size: var(--codehelm-fs-md);
   line-height: 1.7;
 }
+.empty-hint code {
+  font-family: var(--codehelm-mono);
+  font-size: 0.92em;
+  background: var(--codehelm-bg-raised);
+  border: 1px solid var(--codehelm-line-soft);
+  border-radius: var(--codehelm-r-xs);
+  padding: 0 4px;
+  color: var(--codehelm-fg);
+}
 .empty-foot {
-  margin-top: var(--dsh-sp-4);
-  font-size: var(--dsh-fs-xs);
-  color: var(--dsh-fg-dim);
+  margin-top: var(--codehelm-sp-4);
+  font-size: var(--codehelm-fs-xs);
+  color: var(--codehelm-fg-dim);
   opacity: 0.8;
 }
 .suggest {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  margin-top: var(--dsh-sp-4);
+  gap: 7px;
+  margin-top: var(--codehelm-sp-4);
   text-align: left;
 }
 .suggest-item {
   display: flex;
   align-items: flex-start;
-  gap: var(--dsh-sp-2);
+  gap: var(--codehelm-sp-2);
   text-align: left;
-  padding: var(--dsh-sp-2) var(--dsh-sp-3);
-  background: var(--dsh-bg-raised);
-  border: 1px solid var(--dsh-line-soft);
-  border-radius: var(--dsh-r);
-  color: var(--dsh-fg-dim);
-  font-size: var(--dsh-fs-md);
+  padding: 8px var(--codehelm-sp-3);
+  background: var(--codehelm-bg-raised);
+  border: 1px solid var(--codehelm-line-soft);
+  border-radius: var(--codehelm-r);
+  color: var(--codehelm-fg-dim);
+  font-size: var(--codehelm-fs-md);
   transition:
-    border-color 0.12s ease,
-    background 0.12s ease;
+    border-color 0.14s ease,
+    background 0.14s ease,
+    transform 0.12s ease;
 }
 .suggest-item:hover {
-  border-color: var(--dsh-focus);
-  background: var(--dsh-hover);
+  border-color: var(--codehelm-focus);
+  background: var(--codehelm-hover);
+  transform: translateY(-1px);
 }
 .suggest-icon {
   flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
   margin-top: 2px;
-  color: var(--dsh-accent);
+  color: var(--codehelm-accent);
   opacity: 0.9;
 }
 .suggest-body {
   min-width: 0;
 }
 .suggest-item b {
-  color: var(--dsh-fg);
+  color: var(--codehelm-fg);
   font-weight: 600;
 }
 
@@ -304,11 +329,11 @@ body {
   position: sticky;
   bottom: 0;
   align-self: center;
-  margin-top: var(--dsh-sp-2);
+  margin-top: var(--codehelm-sp-2);
   border-radius: 999px;
-  background: var(--dsh-bg-raised);
+  background: var(--codehelm-bg-raised);
   box-shadow: 0 3px 10px rgba(0, 0, 0, 0.26);
-  font-size: var(--dsh-fs-sm);
+  font-size: var(--codehelm-fs-sm);
 }
 
 /* =======================================================================
@@ -319,9 +344,9 @@ body {
 
 .turn {
   display: grid;
-  grid-template-columns: var(--dsh-role-col) minmax(0, 1fr);
-  column-gap: var(--dsh-role-gap);
-  row-gap: var(--dsh-sp-1);
+  grid-template-columns: var(--codehelm-role-col) minmax(0, 1fr);
+  column-gap: var(--codehelm-role-gap);
+  row-gap: var(--codehelm-sp-1);
   align-items: start;
 }
 .turn > .role {
@@ -338,26 +363,26 @@ body {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: var(--dsh-role-col);
-  height: var(--dsh-role-col);
-  border-radius: var(--dsh-r-sm);
+  width: var(--codehelm-role-col);
+  height: var(--codehelm-role-col);
+  border-radius: var(--codehelm-r-sm);
   font-size: 9px;
   font-weight: 700;
   letter-spacing: 0;
-  color: var(--dsh-fg-dim);
-  background: var(--dsh-bg-raised);
-  border: 1px solid var(--dsh-line);
+  color: var(--codehelm-fg-dim);
+  background: var(--codehelm-bg-raised);
+  border: 1px solid var(--codehelm-line);
   user-select: none;
 }
 .role.agent {
-  color: var(--dsh-accent-fg);
-  background: var(--dsh-accent);
-  border-color: var(--dsh-accent);
+  color: var(--codehelm-accent-fg);
+  background: var(--codehelm-accent);
+  border-color: var(--codehelm-accent);
 }
 .role.user {
-  color: var(--dsh-fg);
-  background: var(--dsh-user-bubble);
-  border-color: var(--dsh-user-bubble-line);
+  color: var(--codehelm-fg);
+  background: var(--codehelm-user-bubble);
+  border-color: var(--codehelm-user-bubble-line);
 }
 
 .message {
@@ -365,10 +390,10 @@ body {
   min-width: 0;
 }
 .message.user {
-  background: var(--dsh-user-bubble);
-  border: 1px solid var(--dsh-user-bubble-line);
-  border-radius: var(--dsh-r);
-  padding: var(--dsh-sp-2) var(--dsh-sp-3);
+  background: var(--codehelm-user-bubble);
+  border: 1px solid var(--codehelm-user-bubble-line);
+  border-radius: var(--codehelm-r);
+  padding: var(--codehelm-sp-2) var(--codehelm-sp-3);
 }
 .message.assistant {
   padding: 0;
@@ -380,12 +405,12 @@ body {
 .card,
 .message.system,
 .message.error {
-  margin-left: var(--dsh-gutter);
+  margin-left: var(--codehelm-gutter);
 }
 
 .msg-actions {
   display: flex;
-  gap: var(--dsh-sp-1);
+  gap: var(--codehelm-sp-1);
   justify-content: flex-end;
   margin-top: 3px;
   opacity: 0;
@@ -398,10 +423,10 @@ body {
 
 .message.system {
   align-self: flex-start;
-  color: var(--dsh-fg-dim);
-  font-size: var(--dsh-fs-sm);
+  color: var(--codehelm-fg-dim);
+  font-size: var(--codehelm-fs-sm);
   text-align: left;
-  padding: var(--dsh-sp-1) 0;
+  padding: var(--codehelm-sp-1) 0;
   /* 系统消息可能是多行的（如会话回滚的分项汇报），而 DOM 里是纯 textContent：
      不加这条，行与行会被 HTML 折叠成一行，明细全糊在一起 */
   white-space: pre-line;
@@ -411,14 +436,14 @@ body {
    必须独占一行，否则窄侧栏里会被读成正文的一部分。 */
 .message.system .notice-action {
   display: block;
-  margin-top: var(--dsh-sp-2);
+  margin-top: var(--codehelm-sp-2);
   white-space: normal;
 }
 .message.error {
-  border-left: 2px solid var(--dsh-err);
-  color: var(--dsh-err);
-  padding: 2px 0 2px var(--dsh-sp-3);
-  font-size: var(--dsh-fs-md);
+  border-left: 2px solid var(--codehelm-err);
+  color: var(--codehelm-err);
+  padding: 2px 0 2px var(--codehelm-sp-3);
+  font-size: var(--codehelm-fs-md);
 }
 
 .chips {
@@ -427,16 +452,16 @@ body {
   /* 图片 chip 比文字 chip 高得多，默认的 stretch 会把文字 chip 抻成同高的椭圆
      （圆角 999px 下就是个大圆点）。对齐到中线，两种 chip 各保持自己的高度。 */
   align-items: center;
-  gap: var(--dsh-sp-1);
+  gap: var(--codehelm-sp-1);
 }
 .chip {
-  font-family: var(--dsh-mono);
-  font-size: var(--dsh-fs-xs);
-  color: var(--dsh-fg-dim);
-  background: var(--dsh-bg-raised);
-  border: 1px solid var(--dsh-line);
+  font-family: var(--codehelm-mono);
+  font-size: var(--codehelm-fs-xs);
+  color: var(--codehelm-fg-dim);
+  background: var(--codehelm-bg-raised);
+  border: 1px solid var(--codehelm-line);
   border-radius: 999px;
-  padding: 0 var(--dsh-sp-2);
+  padding: 0 var(--codehelm-sp-2);
   white-space: nowrap;
   max-width: 100%;
   overflow: hidden;
@@ -445,9 +470,9 @@ body {
 /* 计划模式 chip：与普通上下文 chip 区分开——它描述的是"这条消息怎么发的"，
    不是"Agent 看到了什么"，两者混在一起会让人以为是又捕获了一份上下文。 */
 .chip.chip-plan {
-  color: var(--dsh-accent-fg);
-  background: var(--dsh-accent);
-  border-color: var(--dsh-accent);
+  color: var(--codehelm-accent-fg);
+  background: var(--codehelm-accent);
+  border-color: var(--codehelm-accent);
 }
 
 /* 回答流式期间显示光标，结束后一次性渲染 Markdown */
@@ -458,10 +483,10 @@ body {
   height: 13px;
   margin-left: 2px;
   vertical-align: -2px;
-  background: var(--dsh-accent);
-  animation: dsh-blink 1s steps(2, start) infinite;
+  background: var(--codehelm-accent);
+  animation: codehelm-blink 1s steps(2, start) infinite;
 }
-@keyframes dsh-blink {
+@keyframes codehelm-blink {
   50% {
     opacity: 0;
   }
@@ -477,19 +502,19 @@ body {
  * ===================================================================== */
 
 .reasoning {
-  border: 1px solid var(--dsh-line-soft);
-  border-radius: var(--dsh-r);
-  background: var(--dsh-bg-raised);
-  font-size: var(--dsh-fs-md);
+  border: 1px solid var(--codehelm-line-soft);
+  border-radius: var(--codehelm-r);
+  background: var(--codehelm-bg-raised);
+  font-size: var(--codehelm-fs-md);
 }
 .reasoning > summary {
   cursor: pointer;
-  padding: var(--dsh-sp-1) var(--dsh-sp-3);
-  color: var(--dsh-fg-dim);
+  padding: var(--codehelm-sp-1) var(--codehelm-sp-3);
+  color: var(--codehelm-fg-dim);
   list-style: none;
   display: flex;
   align-items: center;
-  gap: var(--dsh-sp-1);
+  gap: var(--codehelm-sp-1);
 }
 .reasoning > summary::-webkit-details-marker {
   display: none;
@@ -498,23 +523,23 @@ body {
   content: '▸';
   display: inline-block;
   width: 11px;
-  color: var(--dsh-fg-dim);
+  color: var(--codehelm-fg-dim);
   flex: 0 0 auto;
 }
 .reasoning[open] > summary::before {
   content: '▾';
 }
 .reasoning-label {
-  font-family: var(--dsh-mono);
-  font-size: var(--dsh-fs-sm);
+  font-family: var(--codehelm-mono);
+  font-size: var(--codehelm-fs-sm);
 }
 .reasoning-body {
   margin: 0;
-  padding: 0 var(--dsh-sp-3) var(--dsh-sp-2) calc(var(--dsh-sp-3) + 11px);
-  font-family: var(--dsh-mono);
-  font-size: var(--dsh-fs-sm);
+  padding: 0 var(--codehelm-sp-3) var(--codehelm-sp-2) calc(var(--codehelm-sp-3) + 11px);
+  font-family: var(--codehelm-mono);
+  font-size: var(--codehelm-fs-sm);
   line-height: 1.6;
-  color: var(--dsh-fg-dim);
+  color: var(--codehelm-fg-dim);
   white-space: pre-wrap;
   max-height: 320px;
   overflow-y: auto;
@@ -525,40 +550,40 @@ body {
  * ===================================================================== */
 
 .activity {
-  border: 1px solid var(--dsh-line-soft);
-  border-radius: var(--dsh-r);
-  background: var(--dsh-bg-raised);
+  border: 1px solid var(--codehelm-line-soft);
+  border-radius: var(--codehelm-r);
+  background: var(--codehelm-bg-raised);
   overflow: hidden;
 }
 .activity-head {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: var(--dsh-sp-1) var(--dsh-sp-3);
+  padding: var(--codehelm-sp-1) var(--codehelm-sp-3);
   cursor: pointer;
-  font-size: var(--dsh-fs-md);
-  color: var(--dsh-fg-dim);
+  font-size: var(--codehelm-fs-md);
+  color: var(--codehelm-fg-dim);
 }
 .activity-head:hover {
-  background: var(--dsh-hover);
+  background: var(--codehelm-hover);
 }
 .activity-head .chev {
   width: 11px;
-  color: var(--dsh-fg-dim);
+  color: var(--codehelm-fg-dim);
   flex: 0 0 auto;
 }
 .activity-head b {
-  color: var(--dsh-fg);
+  color: var(--codehelm-fg);
   font-weight: 600;
 }
 .activity-meta {
   margin-left: auto;
-  font-family: var(--dsh-mono);
-  font-size: var(--dsh-fs-xs);
+  font-family: var(--codehelm-mono);
+  font-size: var(--codehelm-fs-xs);
 }
 /* 有失败步骤时头部计数着警示色——折叠状态下也要能一眼看出"这轮出过错" */
 .activity-meta.err {
-  color: var(--dsh-err);
+  color: var(--codehelm-err);
 }
 .activity.collapsed .activity-list {
   display: none;
@@ -568,16 +593,16 @@ body {
 }
 
 .activity-list {
-  padding: 0 var(--dsh-sp-3) var(--dsh-sp-2) var(--dsh-sp-3);
+  padding: 0 var(--codehelm-sp-3) var(--codehelm-sp-2) var(--codehelm-sp-3);
   display: flex;
   flex-direction: column;
 }
 .tool-row {
-  border-top: 1px solid var(--dsh-line-soft);
+  border-top: 1px solid var(--codehelm-line-soft);
   padding: 5px 0 5px 14px;
   position: relative;
-  font-size: var(--dsh-fs-md);
-  color: var(--dsh-fg-dim);
+  font-size: var(--codehelm-fs-md);
+  color: var(--codehelm-fg-dim);
   cursor: pointer;
 }
 .tool-row:first-child {
@@ -591,35 +616,35 @@ body {
   width: 5px;
   height: 5px;
   border-radius: 50%;
-  background: var(--dsh-fg-dim);
+  background: var(--codehelm-fg-dim);
 }
 .tool-row.running::before {
-  background: var(--dsh-warn);
+  background: var(--codehelm-warn);
 }
 .tool-row.ok::before {
-  background: var(--dsh-ok);
+  background: var(--codehelm-ok);
 }
 .tool-row.failed::before {
-  background: var(--dsh-err);
+  background: var(--codehelm-err);
 }
 .tool-line {
   display: flex;
   align-items: baseline;
-  gap: var(--dsh-sp-2);
+  gap: var(--codehelm-sp-2);
   min-width: 0;
 }
 .tool-name {
-  font-family: var(--dsh-mono);
-  font-size: var(--dsh-fs-sm);
-  color: var(--dsh-fg);
+  font-family: var(--codehelm-mono);
+  font-size: var(--codehelm-fs-sm);
+  color: var(--codehelm-fg);
   flex: 0 0 auto;
   background: none;
   border: none;
   padding: 0;
 }
 .tool-detail {
-  font-family: var(--dsh-mono);
-  font-size: var(--dsh-fs-sm);
+  font-family: var(--codehelm-mono);
+  font-size: var(--codehelm-fs-sm);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -627,31 +652,31 @@ body {
 }
 .tool-dur {
   margin-left: auto;
-  font-family: var(--dsh-mono);
-  font-size: var(--dsh-fs-xs);
+  font-family: var(--codehelm-mono);
+  font-size: var(--codehelm-fs-xs);
   flex: 0 0 auto;
 }
 /* 失败行：耗时着警示色 + 行内「失败」徽标（不再自动展开正文，避免顶掉结论） */
 .tool-dur.err {
-  color: var(--dsh-err);
+  color: var(--codehelm-err);
 }
 .tool-body {
   display: none;
-  margin-top: var(--dsh-sp-1);
+  margin-top: var(--codehelm-sp-1);
 }
 .tool-row.open .tool-body {
   display: block;
 }
 .code-block {
   margin: 0;
-  background: var(--dsh-bg-sunken);
-  border: 1px solid var(--dsh-line-soft);
-  border-radius: var(--dsh-r-sm);
-  padding: var(--dsh-sp-2) var(--dsh-sp-3);
-  font-family: var(--dsh-mono);
-  font-size: var(--dsh-fs-sm);
+  background: var(--codehelm-bg-sunken);
+  border: 1px solid var(--codehelm-line-soft);
+  border-radius: var(--codehelm-r-sm);
+  padding: var(--codehelm-sp-2) var(--codehelm-sp-3);
+  font-family: var(--codehelm-mono);
+  font-size: var(--codehelm-fs-sm);
   line-height: 1.55;
-  color: var(--dsh-fg-dim);
+  color: var(--codehelm-fg-dim);
   white-space: pre-wrap;
   overflow-x: auto;
   max-height: 260px;
@@ -663,60 +688,60 @@ body {
  * ===================================================================== */
 
 .card {
-  border: 1px solid var(--dsh-line);
+  border: 1px solid var(--codehelm-line);
   border-left-width: 3px;
-  border-radius: var(--dsh-r);
-  background: var(--dsh-bg-raised);
-  padding: var(--dsh-sp-3);
+  border-radius: var(--codehelm-r);
+  background: var(--codehelm-bg-raised);
+  padding: var(--codehelm-sp-3);
   display: flex;
   flex-direction: column;
-  gap: var(--dsh-sp-2);
+  gap: var(--codehelm-sp-2);
 }
 .card.approval {
-  border-left-color: var(--dsh-warn);
+  border-left-color: var(--codehelm-warn);
 }
 .card.approval.risk-high {
-  border-left-color: var(--dsh-err);
+  border-left-color: var(--codehelm-err);
 }
 .card.approval.risk-low {
-  border-left-color: var(--dsh-ok);
+  border-left-color: var(--codehelm-ok);
 }
 .card.patch {
-  border-left-color: var(--dsh-warn);
+  border-left-color: var(--codehelm-warn);
 }
 /* 计划卡（P2-7）：它决定的不是"某个动作做不做"，而是"这一轮做不做"，
    所以用主色而不是警示色——它既不是危险动作，也不是错误。 */
 .card.plan {
-  border-left-color: var(--dsh-accent);
+  border-left-color: var(--codehelm-accent);
 }
 /* 计划正文：与回答同样按 Markdown 渲染（复用 .md 的排版），单独给一个上限高度，
    否则一份长计划会把后面的内容全部顶出视野——而用户此刻要看的是"批不批"。 */
 .card-md {
-  font-size: var(--dsh-fs-md);
+  font-size: var(--codehelm-fs-md);
   max-height: 320px;
   overflow-y: auto;
 }
 .card-note {
   display: flex;
   flex-direction: column;
-  gap: var(--dsh-sp-1);
-  font-size: var(--dsh-fs-sm);
-  color: var(--dsh-fg-dim);
+  gap: var(--codehelm-sp-1);
+  font-size: var(--codehelm-fs-sm);
+  color: var(--codehelm-fg-dim);
 }
 .card-note textarea {
   width: 100%;
   box-sizing: border-box;
   resize: vertical;
   font-family: inherit;
-  font-size: var(--dsh-fs-md);
-  color: var(--dsh-fg);
-  background: var(--dsh-field-bg);
-  border: 1px solid var(--dsh-field-line);
-  border-radius: var(--dsh-r-sm);
-  padding: var(--dsh-sp-1) var(--dsh-sp-2);
+  font-size: var(--codehelm-fs-md);
+  color: var(--codehelm-fg);
+  background: var(--codehelm-field-bg);
+  border: 1px solid var(--codehelm-field-line);
+  border-radius: var(--codehelm-r-sm);
+  padding: var(--codehelm-sp-1) var(--codehelm-sp-2);
 }
 .card-note textarea:focus-visible {
-  outline: 1px solid var(--dsh-focus);
+  outline: 1px solid var(--codehelm-focus);
   outline-offset: 1px;
 }
 .card.decided {
@@ -727,7 +752,7 @@ body {
 .card-body {
   display: flex;
   flex-direction: column;
-  gap: var(--dsh-sp-2);
+  gap: var(--codehelm-sp-2);
 }
 /* 决策后折叠：正文（命令 / 按钮 / 倒计时）收起，标题行与结论徽标保留，
    点标题行可再展开——留一张全展开的死卡片会把后续消息顶出视野。 */
@@ -739,20 +764,20 @@ body {
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
-  font-size: var(--dsh-fs-md);
+  font-size: var(--codehelm-fs-md);
 }
 .card-title.clickable {
   cursor: pointer;
   user-select: none;
 }
 .card-title.clickable:focus-visible {
-  outline: 1px solid var(--dsh-focus);
+  outline: 1px solid var(--codehelm-focus);
   outline-offset: 2px;
 }
 /* 与「过程」时间线共用一套开合隐喻：常量 ▾，折叠时旋转 -90° */
 .card .card-title .chev {
   width: 11px;
-  color: var(--dsh-fg-dim);
+  color: var(--codehelm-fg-dim);
   flex: 0 0 auto;
 }
 .card.collapsed .card-title .chev {
@@ -762,14 +787,14 @@ body {
   font-weight: 600;
 }
 .card-sub {
-  font-family: var(--dsh-mono);
-  font-size: var(--dsh-fs-sm);
-  color: var(--dsh-fg-dim);
+  font-family: var(--codehelm-mono);
+  font-size: var(--codehelm-fs-sm);
+  color: var(--codehelm-fg-dim);
   word-break: break-all;
 }
 .card-reason {
-  font-size: var(--dsh-fs-md);
-  color: var(--dsh-fg-dim);
+  font-size: var(--codehelm-fs-md);
+  color: var(--codehelm-fg-dim);
 }
 .card-actions {
   display: flex;
@@ -778,31 +803,31 @@ body {
   flex-wrap: wrap;
 }
 .countdown {
-  font-family: var(--dsh-mono);
-  font-size: var(--dsh-fs-sm);
-  color: var(--dsh-warn);
+  font-family: var(--codehelm-mono);
+  font-size: var(--codehelm-fs-sm);
+  color: var(--codehelm-warn);
 }
 
 .badge {
-  font-size: var(--dsh-fs-xs);
+  font-size: var(--codehelm-fs-xs);
   line-height: 1.6;
   padding: 0 6px;
   border-radius: 999px;
   border: 1px solid currentColor;
-  color: var(--dsh-fg-dim);
+  color: var(--codehelm-fg-dim);
   white-space: nowrap;
 }
 .badge.running {
-  color: var(--dsh-warn);
+  color: var(--codehelm-warn);
 }
 .badge.ok {
-  color: var(--dsh-ok);
+  color: var(--codehelm-ok);
 }
 .badge.err {
-  color: var(--dsh-err);
+  color: var(--codehelm-err);
 }
 .badge.warn {
-  color: var(--dsh-warn);
+  color: var(--codehelm-warn);
 }
 
 /* =======================================================================
@@ -813,31 +838,31 @@ body {
   flex: 0 0 auto;
   display: flex;
   align-items: center;
-  gap: var(--dsh-sp-2);
+  gap: var(--codehelm-sp-2);
   flex-wrap: wrap;
-  margin: 0 var(--dsh-sp-3) var(--dsh-sp-2);
-  padding: var(--dsh-sp-2) var(--dsh-sp-3);
-  border: 1px solid var(--dsh-warn);
-  border-radius: var(--dsh-r);
-  background: var(--dsh-bg-raised);
+  margin: 0 var(--codehelm-sp-3) var(--codehelm-sp-2);
+  padding: var(--codehelm-sp-2) var(--codehelm-sp-3);
+  border: 1px solid var(--codehelm-warn);
+  border-radius: var(--codehelm-r);
+  background: var(--codehelm-bg-raised);
   box-shadow: 0 3px 10px rgba(0, 0, 0, 0.2);
 }
 .pending-label {
   flex: 1 1 150px;
   min-width: 0;
-  font-size: var(--dsh-fs-md);
+  font-size: var(--codehelm-fs-md);
   display: flex;
   align-items: baseline;
-  gap: var(--dsh-sp-2);
+  gap: var(--codehelm-sp-2);
   flex-wrap: wrap;
 }
 .pending-label b {
   font-weight: 600;
 }
 .pending-label small {
-  font-family: var(--dsh-mono);
-  font-size: var(--dsh-fs-xs);
-  color: var(--dsh-fg-dim);
+  font-family: var(--codehelm-mono);
+  font-size: var(--codehelm-fs-xs);
+  color: var(--codehelm-fg-dim);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -855,44 +880,173 @@ body {
  * ===================================================================== */
 
 #composer {
+  position: relative;
   flex: 0 0 auto;
-  padding: var(--dsh-sp-1) var(--dsh-sp-3) var(--dsh-sp-3);
+  padding: var(--codehelm-sp-1) var(--codehelm-sp-3) var(--codehelm-sp-2);
   display: flex;
   flex-direction: column;
+}
+
+/* `@` 上下文补全浮层：紧贴输入框上方，不挤动对话流 */
+.mention-menu {
+  position: absolute;
+  left: var(--codehelm-sp-3);
+  right: var(--codehelm-sp-3);
+  bottom: calc(100% - 2px);
+  z-index: 15;
+  max-height: 230px;
+  overflow-y: auto;
+  padding: 4px;
+  border: 1px solid var(--codehelm-line);
+  border-radius: var(--codehelm-r);
+  background: var(--codehelm-bg-raised);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.32);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.mention-item {
+  width: 100%;
+  border: 1px solid transparent;
+  background: transparent;
+  border-radius: var(--codehelm-r-sm);
+  padding: 5px 8px;
+  display: flex;
+  align-items: center;
+  gap: var(--codehelm-sp-2);
+  text-align: left;
+  font-size: var(--codehelm-fs-md);
+  color: var(--codehelm-fg);
+}
+.mention-item:hover,
+.mention-item.active {
+  background: var(--codehelm-hover);
+  border-color: var(--codehelm-line-soft);
+}
+.mention-badge {
+  flex: 0 0 auto;
+  padding: 0 5px;
+  border-radius: var(--codehelm-r-xs);
+  font-size: var(--codehelm-fs-xs);
+  line-height: 1.5;
+  background: var(--codehelm-badge-bg);
+  color: var(--codehelm-badge-fg);
+}
+.mention-badge.kind-problems {
+  background: var(--vscode-inputValidation-warningBackground, rgba(204, 167, 0, 0.2));
+  color: var(--codehelm-warn);
+}
+.mention-badge.kind-git {
+  background: rgba(63, 185, 80, 0.16);
+  color: var(--codehelm-ok);
+}
+.mention-item-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+.mention-item-label {
+  flex: 0 0 auto;
+  font-weight: 500;
+  color: var(--codehelm-fg);
+}
+.mention-item-detail {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: var(--codehelm-fs-xs);
+  color: var(--codehelm-fg-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mention-empty {
+  padding: 8px;
+  font-size: var(--codehelm-fs-sm);
+  color: var(--codehelm-fg-dim);
+  text-align: center;
+}
+
+/* 输入框内已选的 `@` 引用暂存条 */
+.mention-staging {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding: 2px var(--codehelm-sp-1) 4px;
+}
+.mention-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 1px 6px 1px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--codehelm-user-bubble-line);
+  background: var(--codehelm-user-bubble);
+  font-size: var(--codehelm-fs-xs);
+  color: var(--codehelm-fg);
+}
+.mention-chip.kind-problems {
+  border-color: var(--codehelm-warn);
+}
+.mention-chip.kind-git {
+  border-color: var(--codehelm-ok);
+}
+.mention-chip-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 180px;
+}
+.mention-chip-remove {
+  border: none;
+  background: transparent;
+  padding: 0 2px;
+  font-size: 12px;
+  line-height: 1;
+  color: var(--codehelm-fg-dim);
+  border-radius: 50%;
+}
+.mention-chip-remove:hover {
+  color: var(--codehelm-fg);
+  background: var(--codehelm-hover);
 }
 
 .composer-box {
   display: flex;
   flex-direction: column;
-  gap: var(--dsh-sp-1);
-  border: 1px solid var(--dsh-field-line);
-  border-radius: var(--dsh-r-lg);
-  background: var(--dsh-field-bg);
-  padding: var(--dsh-sp-2) var(--dsh-sp-2) var(--dsh-sp-1);
+  gap: var(--codehelm-sp-1);
+  border: 1px solid var(--codehelm-field-line);
+  border-radius: 11px;
+  background: var(--codehelm-field-bg);
+  padding: var(--codehelm-sp-2) var(--codehelm-sp-2) 6px;
   transition:
-    border-color 0.12s ease,
-    box-shadow 0.12s ease;
+    border-color 0.14s ease,
+    box-shadow 0.14s ease;
 }
 .composer-box:focus-within {
-  border-color: var(--dsh-focus);
-  box-shadow: 0 0 0 1px var(--dsh-focus);
+  border-color: var(--codehelm-focus);
+  box-shadow:
+    0 0 0 1px var(--codehelm-focus),
+    0 4px 14px rgba(0, 0, 0, 0.14);
 }
 
 #input {
   width: 100%;
   resize: none;
-  min-height: 30px;
+  min-height: 32px;
   max-height: 200px;
   background: transparent;
-  color: var(--vscode-input-foreground, var(--dsh-fg));
+  color: var(--vscode-input-foreground, var(--codehelm-fg));
   border: none;
-  border-radius: var(--dsh-r-sm);
-  padding: 2px var(--dsh-sp-1);
+  border-radius: var(--codehelm-r-sm);
+  padding: 2px var(--codehelm-sp-1);
   font: inherit;
   line-height: 1.5;
 }
 #input::placeholder {
-  color: var(--vscode-input-placeholderForeground, var(--dsh-fg-dim));
+  color: var(--vscode-input-placeholderForeground, var(--codehelm-fg-dim));
 }
 #input:focus {
   outline: none;
@@ -901,40 +1055,43 @@ body {
 .composer-row {
   display: flex;
   align-items: center;
-  gap: var(--dsh-sp-1);
+  gap: var(--codehelm-sp-1);
 }
-/* 计划模式开关：默认是"关"的中性小按钮，开启后填主色。
-   不能做成复选框——输入框左下角的空间只够一个词，而"计划"这个词本身就已经是标签。 */
+/* 计划模式开关：带图标的圆角胶囊，开启后填主色。 */
 .mode-toggle {
   flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   font-family: inherit;
-  font-size: var(--dsh-fs-xs);
+  font-size: var(--codehelm-fs-xs);
   line-height: 1.6;
-  color: var(--dsh-fg-dim);
+  color: var(--codehelm-fg-dim);
   background: transparent;
-  border: 1px solid var(--dsh-line);
+  border: 1px solid var(--codehelm-line);
   border-radius: 999px;
-  padding: 0 var(--dsh-sp-2);
+  padding: 1px 8px;
   cursor: pointer;
 }
 .mode-toggle:hover {
-  background: var(--dsh-hover);
+  background: var(--codehelm-hover);
+  color: var(--codehelm-fg);
 }
 .mode-toggle.on {
-  color: var(--dsh-accent-fg);
-  background: var(--dsh-accent);
-  border-color: var(--dsh-accent);
+  color: var(--codehelm-accent-fg);
+  background: var(--codehelm-accent);
+  border-color: var(--codehelm-accent);
 }
 .mode-toggle:focus-visible {
-  outline: 1px solid var(--dsh-focus);
+  outline: 1px solid var(--codehelm-focus);
   outline-offset: 1px;
 }
 .hint {
   flex: 1 1 auto;
   min-width: 0;
-  padding-left: var(--dsh-sp-1);
-  font-size: var(--dsh-fs-xs);
-  color: var(--dsh-fg-dim);
+  padding-left: var(--codehelm-sp-1);
+  font-size: var(--codehelm-fs-xs);
+  color: var(--codehelm-fg-dim);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -949,9 +1106,9 @@ body {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 0 var(--dsh-sp-3) var(--dsh-sp-2);
-  font-size: var(--dsh-fs-sm);
-  color: var(--dsh-fg-dim);
+  padding: 0 var(--codehelm-sp-3) var(--codehelm-sp-2);
+  font-size: var(--codehelm-fs-sm);
+  color: var(--codehelm-fg-dim);
   overflow: hidden;
 }
 .dot {
@@ -959,17 +1116,17 @@ body {
   height: 7px;
   border-radius: 50%;
   flex: 0 0 auto;
-  background: var(--dsh-fg-dim);
+  background: var(--codehelm-fg-dim);
 }
 .dot.connected {
-  background: var(--dsh-ok);
+  background: var(--codehelm-ok);
 }
 .dot.connecting,
 .dot.starting {
-  background: var(--dsh-warn);
+  background: var(--codehelm-warn);
 }
 .dot.error {
-  background: var(--dsh-err);
+  background: var(--codehelm-err);
 }
 .status {
   white-space: nowrap;
@@ -978,17 +1135,24 @@ body {
 }
 .meta-chip {
   flex: 0 0 auto;
-  border: 1px solid var(--dsh-line);
+  border: 1px solid var(--codehelm-line);
   border-radius: 999px;
-  padding: 0 var(--dsh-sp-2);
-  font-size: var(--dsh-fs-xs);
+  padding: 0 var(--codehelm-sp-2);
+  font-size: var(--codehelm-fs-xs);
   max-width: 45%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.meta-chip.clickable {
+  cursor: pointer;
+}
+.meta-chip.clickable:hover {
+  border-color: var(--codehelm-fg-dim);
+  color: var(--codehelm-fg);
+}
 .mono {
-  font-family: var(--dsh-mono);
+  font-family: var(--codehelm-mono);
 }
 
 /* =======================================================================
@@ -997,26 +1161,26 @@ body {
 
 button {
   font: inherit;
-  color: var(--dsh-fg);
+  color: var(--codehelm-fg);
   background: var(--vscode-button-secondaryBackground, transparent);
-  border: 1px solid var(--dsh-line);
-  border-radius: var(--dsh-r-sm);
-  padding: 3px var(--dsh-sp-3);
+  border: 1px solid var(--codehelm-line);
+  border-radius: var(--codehelm-r-sm);
+  padding: 3px var(--codehelm-sp-3);
   cursor: pointer;
   display: inline-flex;
   align-items: center;
-  gap: var(--dsh-sp-1);
+  gap: var(--codehelm-sp-1);
   transition:
     background 0.12s ease,
     border-color 0.12s ease,
     color 0.12s ease;
 }
 button:hover {
-  background: var(--dsh-hover);
-  border-color: var(--vscode-focusBorder, var(--dsh-line));
+  background: var(--codehelm-hover);
+  border-color: var(--vscode-focusBorder, var(--codehelm-line));
 }
 button:focus-visible {
-  outline: 1px solid var(--dsh-focus);
+  outline: 1px solid var(--codehelm-focus);
   outline-offset: 1px;
 }
 button:disabled {
@@ -1024,24 +1188,24 @@ button:disabled {
   cursor: not-allowed;
 }
 button.primary {
-  background: var(--dsh-accent);
-  border-color: var(--dsh-accent);
-  color: var(--dsh-accent-fg);
+  background: var(--codehelm-accent);
+  border-color: var(--codehelm-accent);
+  color: var(--codehelm-accent-fg);
   font-weight: 500;
 }
 button.primary:hover {
   filter: brightness(1.12);
 }
 button.danger {
-  color: var(--dsh-err);
-  border-color: var(--dsh-err);
+  color: var(--codehelm-err);
+  border-color: var(--codehelm-err);
 }
 button.danger:hover {
   background: var(--vscode-inputValidation-errorBackground, rgba(255, 0, 0, 0.12));
 }
 button.ok-btn {
-  color: var(--dsh-ok);
-  border-color: var(--dsh-ok);
+  color: var(--codehelm-ok);
+  border-color: var(--codehelm-ok);
 }
 button.ok-btn:hover {
   background: rgba(63, 185, 80, 0.12);
@@ -1051,17 +1215,17 @@ button.ok-btn:hover {
 button.icon-btn {
   background: transparent;
   border-color: transparent;
-  color: var(--dsh-fg-dim);
+  color: var(--codehelm-fg-dim);
   padding: 0;
   width: 26px;
   height: 26px;
   justify-content: center;
-  border-radius: var(--dsh-r-sm);
+  border-radius: var(--codehelm-r-sm);
   flex: 0 0 auto;
 }
 button.icon-btn:hover {
-  color: var(--dsh-fg);
-  background: var(--dsh-hover);
+  color: var(--codehelm-fg);
+  background: var(--codehelm-hover);
   border-color: transparent;
 }
 button.icon-btn svg {
@@ -1069,8 +1233,8 @@ button.icon-btn svg {
 }
 button.btn-sm {
   flex: 0 0 auto;
-  padding: 2px var(--dsh-sp-2);
-  font-size: var(--dsh-fs-sm);
+  padding: 2px var(--codehelm-sp-2);
+  font-size: var(--codehelm-fs-sm);
 }
 
 /* 例外：消息操作区的 icon-btn 是文字按钮（复制 / 已复制），需要自适应宽度 */
@@ -1078,7 +1242,7 @@ button.btn-sm {
   width: auto;
   height: auto;
   padding: 1px 6px;
-  font-size: var(--dsh-fs-xs);
+  font-size: var(--codehelm-fs-xs);
 }
 
 /* 迹线按钮的计数徽标 */
@@ -1093,12 +1257,12 @@ button.icon-btn.has-badge {
   height: 13px;
   padding: 0 3px;
   border-radius: 999px;
-  background: var(--dsh-badge-bg);
-  color: var(--dsh-badge-fg);
+  background: var(--codehelm-badge-bg);
+  color: var(--codehelm-badge-fg);
   font-size: 9px;
   line-height: 13px;
   text-align: center;
-  font-family: var(--dsh-mono);
+  font-family: var(--codehelm-mono);
 }
 .traj-badge:empty {
   display: none;
@@ -1124,8 +1288,8 @@ button.icon-btn.has-badge {
   margin-left: auto;
   width: min(420px, 100%);
   height: 100%;
-  background: var(--dsh-bg);
-  border-left: 1px solid var(--dsh-line);
+  background: var(--codehelm-bg);
+  border-left: 1px solid var(--codehelm-line);
   display: flex;
   flex-direction: column;
   box-shadow: -4px 0 16px rgba(0, 0, 0, 0.28);
@@ -1134,36 +1298,36 @@ button.icon-btn.has-badge {
   flex: 0 0 auto;
   display: flex;
   align-items: center;
-  gap: var(--dsh-sp-2);
-  padding: var(--dsh-sp-2) var(--dsh-sp-3);
-  border-bottom: 1px solid var(--dsh-line);
+  gap: var(--codehelm-sp-2);
+  padding: var(--codehelm-sp-2) var(--codehelm-sp-3);
+  border-bottom: 1px solid var(--codehelm-line);
 }
 .sheet-title {
-  font-size: var(--dsh-fs-sm);
+  font-size: var(--codehelm-fs-sm);
   font-weight: 600;
-  color: var(--dsh-fg-dim);
+  color: var(--codehelm-fg-dim);
   text-transform: uppercase;
   letter-spacing: 0.05em;
 }
 .sheet-body {
   flex: 1 1 auto;
   overflow-y: auto;
-  padding: var(--dsh-sp-3) var(--dsh-sp-3) var(--dsh-sp-4);
+  padding: var(--codehelm-sp-3) var(--codehelm-sp-3) var(--codehelm-sp-4);
 }
 
 /* 迹线 */
 .traj-count {
-  font-family: var(--dsh-mono);
-  font-size: var(--dsh-fs-xs);
-  color: var(--dsh-fg-dim);
+  font-family: var(--codehelm-mono);
+  font-size: var(--codehelm-fs-xs);
+  color: var(--codehelm-fg-dim);
 }
 /* 用量 chip：和余额 chip 同一套手势（可点开明细），但数字走等宽字体便于扫读 */
 #usage-chip {
   cursor: pointer;
-  font-family: var(--dsh-mono);
+  font-family: var(--codehelm-mono);
 }
 #usage-chip:hover {
-  border-color: var(--dsh-fg-dim);
+  border-color: var(--codehelm-fg-dim);
 }
 /*
  * 本场会话汇总（迹线抽屉顶部）。
@@ -1172,35 +1336,35 @@ button.icon-btn.has-badge {
  * 两者字号差一级，避免用户在几十行轨迹里找不到该看哪块。
  */
 .usage-summary {
-  margin-bottom: var(--dsh-sp-2);
-  padding-bottom: var(--dsh-sp-2);
-  border-bottom: 1px solid var(--dsh-line);
+  margin-bottom: var(--codehelm-sp-2);
+  padding-bottom: var(--codehelm-sp-2);
+  border-bottom: 1px solid var(--codehelm-line);
 }
 .usage-row {
   display: flex;
-  gap: var(--dsh-sp-2);
+  gap: var(--codehelm-sp-2);
   padding: 1px 0;
-  font-size: var(--dsh-fs-sm);
+  font-size: var(--codehelm-fs-sm);
 }
 .usage-key {
   flex: 0 0 auto;
   /* 与 .traj-kind 同宽：两块内容上下相邻，列不齐会显得整体是歪的 */
   min-width: 66px;
-  color: var(--dsh-warn);
+  color: var(--codehelm-warn);
 }
 .usage-val {
-  color: var(--dsh-fg);
+  color: var(--codehelm-fg);
   overflow-wrap: anywhere;
 }
 .usage-note {
   margin-top: 3px;
-  font-size: var(--dsh-fs-xs);
-  color: var(--dsh-fg-dim);
+  font-size: var(--codehelm-fs-xs);
+  color: var(--codehelm-fg-dim);
 }
 #trajectory {
-  font-family: var(--dsh-mono);
-  font-size: var(--dsh-fs-sm);
-  color: var(--dsh-fg-dim);
+  font-family: var(--codehelm-mono);
+  font-size: var(--codehelm-fs-sm);
+  color: var(--codehelm-fg-dim);
   display: flex;
   flex-direction: column;
   gap: 3px;
@@ -1208,19 +1372,19 @@ button.icon-btn.has-badge {
 .traj-line {
   display: flex;
   flex-wrap: wrap; /* 徽标放不下时整块折到次行，而不是把正文挤成一字一行 */
-  gap: var(--dsh-sp-2);
+  gap: var(--codehelm-sp-2);
   padding: 2px 0;
-  border-bottom: 1px solid var(--dsh-line-soft);
+  border-bottom: 1px solid var(--codehelm-line-soft);
 }
 .traj-line:last-child {
   border-bottom: none;
 }
 .traj-step {
-  color: var(--dsh-link);
+  color: var(--codehelm-link);
   flex: 0 0 auto;
 }
 .traj-kind {
-  color: var(--dsh-warn);
+  color: var(--codehelm-warn);
   min-width: 66px;
   flex: 0 0 auto;
 }
@@ -1239,14 +1403,14 @@ button.icon-btn.has-badge {
   flex: 0 0 auto;
   align-self: flex-start; /* 正文折行时徽标留在首行，不被拉到垂直居中 */
   margin-left: auto;
-  padding-left: var(--dsh-sp-2);
-  color: var(--dsh-fg-dim);
-  font-family: var(--dsh-mono);
-  font-size: var(--dsh-fs-sm);
+  padding-left: var(--codehelm-sp-2);
+  color: var(--codehelm-fg-dim);
+  font-family: var(--codehelm-mono);
+  font-size: var(--codehelm-fs-sm);
   white-space: nowrap;
 }
 .traj-meta.is-fail {
-  color: var(--dsh-err);
+  color: var(--codehelm-err);
 }
 
 /* =======================================================================
@@ -1254,17 +1418,17 @@ button.icon-btn.has-badge {
  * ===================================================================== */
 
 .history-item {
-  padding: var(--dsh-sp-2) var(--dsh-sp-2);
-  border-radius: var(--dsh-r-sm);
+  padding: var(--codehelm-sp-2) var(--codehelm-sp-2);
+  border-radius: var(--codehelm-r-sm);
   cursor: pointer;
   border: 1px solid transparent;
 }
 .history-item:hover {
-  background: var(--dsh-hover);
-  border-color: var(--dsh-line-soft);
+  background: var(--codehelm-hover);
+  border-color: var(--codehelm-line-soft);
 }
 .history-item:focus-visible {
-  outline: 1px solid var(--dsh-focus);
+  outline: 1px solid var(--codehelm-focus);
   outline-offset: -1px;
 }
 .history-item-title {
@@ -1274,14 +1438,14 @@ button.icon-btn.has-badge {
   text-overflow: ellipsis;
 }
 .history-item-meta {
-  font-size: var(--dsh-fs-sm);
-  color: var(--dsh-fg-dim);
-  font-family: var(--dsh-mono);
+  font-size: var(--codehelm-fs-sm);
+  color: var(--codehelm-fg-dim);
+  font-family: var(--codehelm-mono);
 }
 .history-empty {
-  color: var(--dsh-fg-dim);
-  font-size: var(--dsh-fs-md);
-  padding: var(--dsh-sp-3) var(--dsh-sp-2);
+  color: var(--codehelm-fg-dim);
+  font-size: var(--codehelm-fs-md);
+  padding: var(--codehelm-sp-3) var(--codehelm-sp-2);
   text-align: center;
 }
 
@@ -1292,31 +1456,102 @@ button.icon-btn.has-badge {
 .settings-field {
   display: flex;
   flex-direction: column;
-  gap: var(--dsh-sp-1);
-  margin: 0 0 var(--dsh-sp-3);
+  gap: var(--codehelm-sp-1);
+  margin: 0 0 var(--codehelm-sp-3);
 }
-.settings-field > span {
-  font-size: var(--dsh-fs-md);
-  color: var(--dsh-fg-dim);
+.settings-field > span,
+.settings-field > label {
+  font-size: var(--codehelm-fs-md);
+  color: var(--codehelm-fg-dim);
 }
 .settings-field .muted {
-  font-size: var(--dsh-fs-sm);
+  font-size: var(--codehelm-fs-sm);
+}
+.preset-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.preset-chip {
+  padding: 4px 9px;
+  border-radius: var(--codehelm-r-sm);
+  border: 1px solid var(--codehelm-line-soft);
+  background: var(--codehelm-bg-raised);
+  color: var(--codehelm-fg);
+  font-size: var(--codehelm-fs-sm);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.preset-chip:hover {
+  border-color: var(--codehelm-focus);
+  background: var(--codehelm-hover);
+}
+.preset-chip.active {
+  border-color: var(--codehelm-accent);
+  background: var(--codehelm-user-bubble);
+  color: var(--codehelm-fg);
+  font-weight: 600;
+}
+.preset-chip-badge {
+  font-size: 9px;
+  line-height: 1.3;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--codehelm-accent);
+  color: var(--codehelm-accent-fg);
+  font-weight: 500;
+}
+.model-select-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.model-select-row select {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.settings-advanced {
+  margin: 0 0 var(--codehelm-sp-3);
+  border: 1px solid var(--codehelm-line-soft);
+  border-radius: var(--codehelm-r);
+  background: var(--codehelm-bg-raised);
+  padding: 6px var(--codehelm-sp-2);
+}
+.settings-advanced > summary {
+  cursor: pointer;
+  font-size: var(--codehelm-fs-sm);
+  font-weight: 500;
+  color: var(--codehelm-fg-dim);
+  user-select: none;
+  padding: 2px 2px;
+}
+.settings-advanced > summary:hover {
+  color: var(--codehelm-fg);
+}
+.settings-advanced-body {
+  margin-top: var(--codehelm-sp-2);
+  padding-top: var(--codehelm-sp-2);
+  border-top: 1px solid var(--codehelm-line-soft);
+}
+.settings-advanced-body .settings-field:last-child {
+  margin-bottom: 0;
 }
 .settings-field input,
 .settings-field select {
-  background: var(--dsh-field-bg);
-  color: var(--vscode-input-foreground, var(--dsh-fg));
-  border: 1px solid var(--dsh-field-line);
-  border-radius: var(--dsh-r-sm);
-  padding: 5px var(--dsh-sp-2);
+  background: var(--codehelm-field-bg);
+  color: var(--vscode-input-foreground, var(--codehelm-fg));
+  border: 1px solid var(--codehelm-field-line);
+  border-radius: var(--codehelm-r-sm);
+  padding: 5px var(--codehelm-sp-2);
   font: inherit;
   width: 100%;
 }
 .settings-field input:focus,
 .settings-field select:focus {
   outline: none;
-  border-color: var(--dsh-focus);
-  box-shadow: 0 0 0 1px var(--dsh-focus);
+  border-color: var(--codehelm-focus);
+  box-shadow: 0 0 0 1px var(--codehelm-focus);
 }
 .settings-actions {
   display: flex;
@@ -1325,34 +1560,34 @@ button.icon-btn.has-badge {
   flex-wrap: wrap;
 }
 .settings-msg {
-  margin-top: var(--dsh-sp-2);
-  font-size: var(--dsh-fs-md);
+  margin-top: var(--codehelm-sp-2);
+  font-size: var(--codehelm-fs-md);
   text-align: right;
   min-height: 1em;
 }
 
 .section-head {
-  font-size: var(--dsh-fs-md);
+  font-size: var(--codehelm-fs-md);
   font-weight: 600;
-  color: var(--dsh-fg-dim);
-  padding-bottom: var(--dsh-sp-2);
+  color: var(--codehelm-fg-dim);
+  padding-bottom: var(--codehelm-sp-2);
 }
 .trust-section {
-  border-top: 1px solid var(--dsh-line);
-  margin-top: var(--dsh-sp-4);
-  padding-top: var(--dsh-sp-3);
+  border-top: 1px solid var(--codehelm-line);
+  margin-top: var(--codehelm-sp-4);
+  padding-top: var(--codehelm-sp-3);
 }
 .trust-hint {
-  font-size: var(--dsh-fs-sm);
+  font-size: var(--codehelm-fs-sm);
   line-height: 1.6;
-  margin: 0 0 var(--dsh-sp-3);
+  margin: 0 0 var(--codehelm-sp-3);
 }
 .trust-hint code {
-  font-family: var(--dsh-mono);
-  background: var(--dsh-bg-raised);
-  padding: 0 var(--dsh-sp-1);
-  border-radius: var(--dsh-r-xs);
-  border: 1px solid var(--dsh-line);
+  font-family: var(--codehelm-mono);
+  background: var(--codehelm-bg-raised);
+  padding: 0 var(--codehelm-sp-1);
+  border-radius: var(--codehelm-r-xs);
+  border: 1px solid var(--codehelm-line);
 }
 .trust-list {
   display: flex;
@@ -1364,24 +1599,24 @@ button.icon-btn.has-badge {
 .trust-row {
   display: flex;
   align-items: center;
-  gap: var(--dsh-sp-2);
-  padding: 5px var(--dsh-sp-2);
-  border: 1px solid var(--dsh-line-soft);
-  border-radius: var(--dsh-r-sm);
-  background: var(--dsh-bg-raised);
+  gap: var(--codehelm-sp-2);
+  padding: 5px var(--codehelm-sp-2);
+  border: 1px solid var(--codehelm-line-soft);
+  border-radius: var(--codehelm-r-sm);
+  background: var(--codehelm-bg-raised);
 }
 .trust-pattern {
   flex: 1;
   min-width: 0;
-  font-family: var(--dsh-mono);
-  font-size: var(--dsh-fs-sm);
+  font-family: var(--codehelm-mono);
+  font-size: var(--codehelm-fs-sm);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .trust-time {
   flex: 0 0 auto;
-  font-size: var(--dsh-fs-xs);
+  font-size: var(--codehelm-fs-xs);
 }
 /*
  * 长期记忆条目：与信任规则共用 .trust-row 的行布局，但正文是**散文**而不是命令 ——
@@ -1390,7 +1625,7 @@ button.icon-btn.has-badge {
 .memory-text {
   flex: 1;
   min-width: 0;
-  font-size: var(--dsh-fs-md);
+  font-size: var(--codehelm-fs-md);
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
@@ -1401,30 +1636,30 @@ button.icon-btn.has-badge {
 .memory-edit {
   flex: 1;
   min-width: 0;
-  background: var(--dsh-field-bg);
-  color: var(--vscode-input-foreground, var(--dsh-fg));
-  border: 1px solid var(--dsh-field-line);
-  border-radius: var(--dsh-r-sm);
-  padding: 4px var(--dsh-sp-2);
+  background: var(--codehelm-field-bg);
+  color: var(--vscode-input-foreground, var(--codehelm-fg));
+  border: 1px solid var(--codehelm-field-line);
+  border-radius: var(--codehelm-r-sm);
+  padding: 4px var(--codehelm-sp-2);
   font: inherit;
 }
 .memory-edit:focus {
   outline: none;
-  border-color: var(--dsh-focus);
-  box-shadow: 0 0 0 1px var(--dsh-focus);
+  border-color: var(--codehelm-focus);
+  box-shadow: 0 0 0 1px var(--codehelm-focus);
 }
 .trust-empty {
-  font-size: var(--dsh-fs-md);
+  font-size: var(--codehelm-fs-md);
   padding: 6px 0;
 }
 .trust-actions {
   display: flex;
   justify-content: flex-end;
-  margin-top: var(--dsh-sp-2);
+  margin-top: var(--codehelm-sp-2);
 }
 
 .muted {
-  color: var(--dsh-fg-dim);
+  color: var(--codehelm-fg-dim);
 }
 
 /* =======================================================================
@@ -1453,10 +1688,10 @@ button.icon-btn.has-badge {
   margin: 0.6em 0 0.2em;
 }
 .md pre {
-  background: var(--vscode-textCodeBlock-background, var(--dsh-bg-sunken));
-  border: 1px solid var(--dsh-line-soft);
-  border-radius: var(--dsh-r-sm);
-  padding: var(--dsh-sp-2) var(--dsh-sp-3);
+  background: var(--vscode-textCodeBlock-background, var(--codehelm-bg-sunken));
+  border: 1px solid var(--codehelm-line-soft);
+  border-radius: var(--codehelm-r-sm);
+  padding: var(--codehelm-sp-2) var(--codehelm-sp-3);
   overflow-x: auto;
   margin: 0.5em 0;
 }
@@ -1464,22 +1699,22 @@ button.icon-btn.has-badge {
   background: none;
   border: none;
   padding: 0;
-  font-family: var(--dsh-mono);
+  font-family: var(--codehelm-mono);
   font-size: var(--vscode-editor-font-size, 12px);
   line-height: 1.55;
 }
 .md code {
-  font-family: var(--dsh-mono);
+  font-family: var(--codehelm-mono);
   font-size: 0.92em;
-  background: var(--vscode-textCodeBlock-background, var(--dsh-bg-sunken));
-  border-radius: var(--dsh-r-xs);
-  padding: 1px var(--dsh-sp-1);
+  background: var(--vscode-textCodeBlock-background, var(--codehelm-bg-sunken));
+  border-radius: var(--codehelm-r-xs);
+  padding: 1px var(--codehelm-sp-1);
 }
 .md blockquote {
-  border-left: 3px solid var(--dsh-line);
+  border-left: 3px solid var(--codehelm-line);
   margin: 0.5em 0;
   padding: 0.2em 0.8em;
-  color: var(--dsh-fg-dim);
+  color: var(--codehelm-fg-dim);
 }
 .md ul,
 .md ol {
@@ -1489,36 +1724,36 @@ button.icon-btn.has-badge {
 .md table {
   border-collapse: collapse;
   margin: 0.5em 0;
-  font-size: var(--dsh-fs-md);
+  font-size: var(--codehelm-fs-md);
   display: block;
   overflow-x: auto;
 }
 .md th,
 .md td {
-  border: 1px solid var(--dsh-line);
-  padding: var(--dsh-sp-1) var(--dsh-sp-2);
+  border: 1px solid var(--codehelm-line);
+  padding: var(--codehelm-sp-1) var(--codehelm-sp-2);
   text-align: left;
 }
 .md th {
-  background: var(--dsh-bg-raised);
+  background: var(--codehelm-bg-raised);
   font-weight: 600;
 }
 .md a {
-  color: var(--dsh-link);
+  color: var(--codehelm-link);
 }
 .md hr {
   border: none;
-  border-top: 1px solid var(--dsh-line);
+  border-top: 1px solid var(--codehelm-line);
   margin: 0.8em 0;
 }
 
 /* 代码高亮：直接复用主题的符号色，浅色/深色主题自动适配 */
 .hljs {
-  color: var(--vscode-editor-foreground, var(--dsh-fg));
+  color: var(--vscode-editor-foreground, var(--codehelm-fg));
 }
 .hljs-comment,
 .hljs-quote {
-  color: var(--vscode-descriptionForeground, var(--dsh-fg-dim));
+  color: var(--vscode-descriptionForeground, var(--codehelm-fg-dim));
   font-style: italic;
 }
 .hljs-keyword,
@@ -1570,7 +1805,7 @@ button.icon-btn.has-badge {
 
 @media (max-width: 380px) {
   #header {
-    padding: 0 var(--dsh-sp-2);
+    padding: 0 var(--codehelm-sp-2);
   }
   .brand {
     display: none;
@@ -1579,17 +1814,17 @@ button.icon-btn.has-badge {
     content: none;
   }
   #main {
-    padding: var(--dsh-sp-3) var(--dsh-sp-2);
+    padding: var(--codehelm-sp-3) var(--codehelm-sp-2);
   }
   .state-banner,
   .pending-bar {
-    margin-left: var(--dsh-sp-2);
-    margin-right: var(--dsh-sp-2);
+    margin-left: var(--codehelm-sp-2);
+    margin-right: var(--codehelm-sp-2);
   }
   #composer,
   #meta-bar {
-    padding-left: var(--dsh-sp-2);
-    padding-right: var(--dsh-sp-2);
+    padding-left: var(--codehelm-sp-2);
+    padding-right: var(--codehelm-sp-2);
   }
   .hint {
     display: none;
@@ -1637,31 +1872,31 @@ button.icon-btn.has-badge {
   padding: 0;
   font-size: 13px;
   line-height: 1;
-  color: var(--dsh-fg-dim);
+  color: var(--codehelm-fg-dim);
   background: transparent;
   border: 1px solid transparent;
-  border-radius: var(--dsh-r-sm);
+  border-radius: var(--codehelm-r-sm);
   cursor: pointer;
 }
 .icon-btn:hover {
-  color: var(--dsh-fg);
-  background: var(--dsh-hover);
+  color: var(--codehelm-fg);
+  background: var(--codehelm-hover);
 }
 
 .image-staging {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--dsh-sp-1);
-  padding: 0 var(--dsh-sp-1) var(--dsh-sp-1);
+  gap: var(--codehelm-sp-1);
+  padding: 0 var(--codehelm-sp-1) var(--codehelm-sp-1);
 }
 .image-thumb {
   position: relative;
   width: 52px;
   height: 52px;
-  border: 1px solid var(--dsh-line);
-  border-radius: var(--dsh-r-sm);
+  border: 1px solid var(--codehelm-line);
+  border-radius: var(--codehelm-r-sm);
   overflow: hidden;
-  background: var(--dsh-bg-raised);
+  background: var(--codehelm-bg-raised);
 }
 .image-thumb img {
   display: block;
@@ -1682,29 +1917,29 @@ button.icon-btn.has-badge {
   color: #fff;
   background: rgba(0, 0, 0, 0.62);
   border: 0;
-  border-bottom-left-radius: var(--dsh-r-sm);
+  border-bottom-left-radius: var(--codehelm-r-sm);
   cursor: pointer;
 }
 .image-remove:hover {
-  background: var(--dsh-err);
+  background: var(--codehelm-err);
 }
 
 /* 拖放悬停：给出"松手就会附上"的即时反馈，否则用户不敢松手 */
 .composer-box.drop-target {
-  border-color: var(--dsh-focus);
-  box-shadow: 0 0 0 1px var(--dsh-focus);
+  border-color: var(--codehelm-focus);
+  box-shadow: 0 0 0 1px var(--codehelm-focus);
 }
 
 .composer-notice {
-  padding: 0 var(--dsh-sp-1);
-  font-size: var(--dsh-fs-xs);
-  color: var(--dsh-err);
+  padding: 0 var(--codehelm-sp-1);
+  font-size: var(--codehelm-fs-xs);
+  color: var(--codehelm-err);
 }
 
 /* 用户气泡里的图片 chip：不写字，直接显示缩略图（"发了哪张图"用看得见的方式回答） */
 .chip.chip-image {
   padding: 0;
-  border-radius: var(--dsh-r-sm);
+  border-radius: var(--codehelm-r-sm);
   overflow: hidden;
   line-height: 0;
 }

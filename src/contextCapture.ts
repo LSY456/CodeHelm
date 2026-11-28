@@ -20,7 +20,7 @@ export interface CaptureOptions {
 }
 
 export async function captureContext(opts?: CaptureOptions): Promise<Attachment[]> {
-  const cfg = vscode.workspace.getConfiguration('dsh');
+  const cfg = vscode.workspace.getConfiguration('codehelm');
   const maxFileBytes = opts?.maxFileBytes ?? cfg.get<number>('context.maxFileBytes', 200_000);
   const includeGitStatus = opts?.includeGitStatus ?? cfg.get<boolean>('context.gitStatus', true);
   const maxDiagnostics = opts?.maxDiagnostics ?? 50;

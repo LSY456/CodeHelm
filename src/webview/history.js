@@ -6,8 +6,10 @@
  *
  * 跨模块调用（回放历史要清空消息区、再逐条画消息）走 `ctx.api`。
  */
+import { MODEL_PRESETS, detectModelPreset, getModelPreset } from '../modelPresets.ts';
+
 export function createHistory(ctx) {
-  const { el, vscode, dom, api } = ctx;
+  const { el, vscode, dom, state, api } = ctx;
   const {
     historyList,
     historyPanel,
@@ -15,6 +17,10 @@ export function createHistory(ctx) {
     trajectoryBox,
     settingsMsg,
     btnSettingsRestart,
+    providerPresetsEl,
+    presetDescEl,
+    apiKeyHintEl,
+    settingsAdvancedEl,
     inpApiKey,
     inpModel,
     modelHintEl,
@@ -145,9 +151,98 @@ export function createHistory(ctx) {
     sel.appendChild(opt);
   }
 
+  function updatePresetUI(presetId) {
+    state.activePresetId = presetId;
+    const preset = getModelPreset(presetId) || MODEL_PRESETS[0];
+    if (providerPresetsEl) {
+      const buttons = providerPresetsEl.querySelectorAll('.preset-chip');
+      for (const b of buttons) {
+        const btn = /** @type {HTMLButtonElement} */ (b);
+        const on = btn.dataset.presetId === preset.id;
+        btn.classList.toggle('active', on);
+        btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+      }
+    }
+    if (presetDescEl) presetDescEl.textContent = preset.hint;
+    if (apiKeyHintEl) {
+      apiKeyHintEl.textContent = preset.requiresApiKey
+        ? '加密保存在系统密钥库，不写入项目或明文配置。'
+        : '本地模型或免鉴权服务可直接留空。';
+    }
+    inpApiKey.placeholder = state.hasApiKey
+      ? '已设置（留空不修改）'
+      : preset.keyPlaceholder || '未设置';
+  }
+
+  /** 渲染服务商预设按钮组（幂等：只建一次，后续通过 updatePresetUI 切高亮）。 */
+  function renderProviderPresets() {
+    if (!providerPresetsEl || providerPresetsEl.childElementCount > 0) return;
+    for (const preset of MODEL_PRESETS) {
+      const btn = el('button', 'preset-chip');
+      btn.type = 'button';
+      btn.dataset.presetId = preset.id;
+      btn.setAttribute('aria-pressed', 'false');
+      btn.appendChild(el('span', 'preset-chip-name', preset.label));
+      if (preset.badge) btn.appendChild(el('span', 'preset-chip-badge', preset.badge));
+      btn.addEventListener('click', () => selectProviderPreset(preset.id));
+      providerPresetsEl.appendChild(btn);
+    }
+  }
+
+  /** 用户点击某个服务商预设：填入端点与协议、立即探测可用模型（如 Ollama 本地模型）。 */
+  function selectProviderPreset(presetId) {
+    const preset = getModelPreset(presetId);
+    if (!preset) return;
+    if (preset.id === 'custom') {
+      if (settingsAdvancedEl) settingsAdvancedEl.open = true;
+      updatePresetUI('custom');
+      inpBaseURL.focus();
+      return;
+    }
+    inpBaseURL.value = preset.baseURL;
+    inpProvider.value = preset.provider;
+    updatePresetUI(preset.id);
+    if (preset.fallbackModels && preset.fallbackModels.length > 0) {
+      applyModelOptions({
+        models: preset.fallbackModels.map((m) => ({
+          id: m.id,
+          label: m.label,
+          source: 'builtin',
+        })),
+        modelsHint:
+          preset.id === 'ollama'
+            ? '正在自动探测本机 Ollama 已安装的模型…'
+            : `正在刷新 ${preset.label} 可用模型列表…`,
+        selected: preset.fallbackModels[0].id,
+      });
+    }
+    probeCurrentModels();
+  }
+
+  /** 主动向扩展请求探测当前表单端点的模型列表（不落盘配置）。 */
+  function probeCurrentModels() {
+    const baseURL = inpBaseURL.value.trim();
+    const provider = inpProvider.value.trim() || 'auto';
+    const apiKey = inpApiKey.value.trim();
+    const currentModel = inpModel.value.trim();
+    modelHintEl.textContent = '正在刷新可用模型列表…';
+    vscode.postMessage({
+      kind: 'settings.probeModels',
+      probe: { baseURL, provider, apiKey: apiKey || undefined, currentModel },
+    });
+  }
+
+  /** 用户手动编辑 Base URL 或协议时，同步预设按钮高亮。 */
+  function syncPresetFromInputs() {
+    renderProviderPresets();
+    const detected = detectModelPreset(inpBaseURL.value, inpProvider.value);
+    updatePresetUI(detected);
+  }
+
   function fillSettings(params) {
+    renderProviderPresets();
     const cfg = (params && params.config) || {};
-    inpApiKey.placeholder = params && params.hasApiKey ? '已设置（留空不修改）' : '未设置';
+    state.hasApiKey = !!(params && params.hasApiKey);
     // 顺序要紧：先建 option 再设值 —— <select> 的 value 只在对应 option 存在时才生效
     applyModelOptions({
       models: params && params.models,
@@ -156,6 +251,9 @@ export function createHistory(ctx) {
     });
     inpBaseURL.value = cfg.baseURL || '';
     inpProvider.value = cfg.provider || 'auto';
+    const detected = detectModelPreset(cfg.baseURL, cfg.provider);
+    updatePresetUI(detected);
+    if (settingsAdvancedEl && detected === 'custom') settingsAdvancedEl.open = true;
     // 预设是下拉（固定单选）—— 先把配置值保成选项，再设值，避免落成空串后反手改写配置
     const preset = cfg.preset || 'default';
     ensureOption(inpPreset, preset);
@@ -308,6 +406,8 @@ export function createHistory(ctx) {
     closeSheets,
     applyModelOptions,
     fillSettings,
+    probeCurrentModels,
+    syncPresetFromInputs,
     renderTrust,
     renderMemory,
   };

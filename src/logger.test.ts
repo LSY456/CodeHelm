@@ -156,7 +156,7 @@ describe('logger：错误详情与生命周期', () => {
   });
 });
 
-describe('logger：dsh.log.level 热切换（改完不必重载窗口）', () => {
+describe('logger：codehelm.log.level 热切换（改完不必重载窗口）', () => {
   it('syncLevelFromConfig 按新配置立刻放行 debug，并记录一行切换', async () => {
     const { logger } = await freshLogger();
     logger.init(makeContext());

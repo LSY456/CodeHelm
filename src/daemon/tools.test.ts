@@ -41,7 +41,7 @@ async function collectFiles(gen: AsyncGenerator<string>): Promise<string[]> {
 
 let root: string;
 beforeAll(() => {
-  root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-tools-'));
+  root = fs.mkdtempSync(path.join(os.tmpdir(), 'codehelm-tools-'));
   fs.writeFileSync(path.join(root, 'a.txt'), 'hello\nworld', 'utf8');
   fs.mkdirSync(path.join(root, 'sub'));
 });
@@ -92,7 +92,7 @@ describe('多根 root 规格', () => {
   let other = '';
 
   beforeAll(() => {
-    other = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-tools-b-'));
+    other = fs.mkdtempSync(path.join(os.tmpdir(), 'codehelm-tools-b-'));
     fs.writeFileSync(path.join(other, 'only-in-b.txt'), 'B', 'utf8');
   });
   afterAll(() => {
@@ -113,7 +113,7 @@ describe('多根 root 规格', () => {
   });
 
   it('数组里全不命中 -> 抛 PathError(-32012)', () => {
-    const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-tools-out-'));
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'codehelm-tools-out-'));
     try {
       try {
         resolveTarget([root, other], [], path.join(outside, 'x.txt'));
@@ -325,7 +325,7 @@ describe('checkPatchConflict（P0-2 乐观并发校验）', () => {
 describe('grep / glob 只读搜索', () => {
   let base: string;
   beforeAll(() => {
-    base = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-search-'));
+    base = fs.mkdtempSync(path.join(os.tmpdir(), 'codehelm-search-'));
     fs.writeFileSync(
       path.join(base, 'src.ts'),
       'function foo() {}\nexport const bar = foo;\nconst baz = 1;\n',
@@ -423,7 +423,7 @@ describe('grep / glob 只读搜索', () => {
   });
 
   it('grep：不跟随符号链接/联结目录逃出搜索根', async () => {
-    const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-outside-'));
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'codehelm-outside-'));
     fs.writeFileSync(path.join(outside, 'leak.txt'), 'foo leak\n', 'utf8');
     try {
       const type = process.platform === 'win32' ? 'junction' : 'dir';
@@ -518,7 +518,7 @@ describe('命令策略与执行', () => {
     expect(r.ok).toBe(true);
     expect(seen).toHaveLength(1);
     expect(seen[0].cwd).toBe(root);
-    expect(seen[0].env.DSH_DAEMON_TOKEN).toBeUndefined();
+    expect(seen[0].env.CODEHELM_DAEMON_TOKEN).toBeUndefined();
     expect(seen[0].env.PATH).toBeDefined();
   });
 });
@@ -534,11 +534,11 @@ describe('walkFiles 预算与去重（P1-2：别让一次搜索卡死事件循�
   const limits = (over: Partial<WalkLimits>): WalkLimits => ({ ...DEFAULT_WALK_LIMITS, ...over });
 
   beforeAll(() => {
-    wide = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-walk-wide-'));
+    wide = fs.mkdtempSync(path.join(os.tmpdir(), 'codehelm-walk-wide-'));
     for (let i = 0; i < 40; i += 1) fs.writeFileSync(path.join(wide, `w${i}.txt`), 'x', 'utf8');
     wideCanon = fs.realpathSync(wide);
 
-    deepDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-walk-deep-'));
+    deepDir = fs.mkdtempSync(path.join(os.tmpdir(), 'codehelm-walk-deep-'));
     let cur = deepDir;
     for (const name of ['a', 'b', 'c']) {
       cur = path.join(cur, name);
@@ -601,7 +601,7 @@ describe('walkFiles 预算与去重（P1-2：别让一次搜索卡死事件循�
   });
 
   it('符号链接自指不造成无限递归（realpath 去重切断环）', async () => {
-    const cycle = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-walk-cycle-'));
+    const cycle = fs.mkdtempSync(path.join(os.tmpdir(), 'codehelm-walk-cycle-'));
     const canon = fs.realpathSync(cycle);
     fs.writeFileSync(path.join(cycle, 'a.txt'), 'x', 'utf8');
     try {
@@ -632,7 +632,7 @@ describe('walkFiles 预算与去重（P1-2：别让一次搜索卡死事件循�
   });
 
   it('grep / glob 把遍历状态带出来（walkExhausted 恒为布尔，不再是 undefined）', async () => {
-    const base = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-walk-out-'));
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), 'codehelm-walk-out-'));
     fs.writeFileSync(path.join(base, 'x.ts'), 'needle\n', 'utf8');
     try {
       const g = await grepFiles(base, [], 'needle');
@@ -800,7 +800,7 @@ describe('grep / glob 异步遍历（B-2）', () => {
   let base: string;
 
   beforeAll(() => {
-    base = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-b2-'));
+    base = fs.mkdtempSync(path.join(os.tmpdir(), 'codehelm-b2-'));
     // 12 个命中文件 > 批大小 8，保证跨批，才能验出"输出按遍历序而不是按完成序"
     for (let i = 0; i < 12; i += 1) {
       fs.writeFileSync(path.join(base, `f${String(i).padStart(2, '0')}.txt`), 'hit\n', 'utf8');
@@ -847,9 +847,9 @@ describe('grep / glob 异步遍历（B-2）', () => {
     // 遍历改用后者之后，若根还留着前者的形态，isPathInside 的词法前缀比对必然不等 ——
     // 每个目录都被判成"逃逸"，整趟遍历静默返回零文件且 exhausted 仍是 false（CI 实测）。
     // 用链接制造同样的"根与子项 canonical 形态不同"，不依赖短名环境。
-    const realDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-b2-root-'));
+    const realDir = fs.mkdtempSync(path.join(os.tmpdir(), 'codehelm-b2-root-'));
     fs.writeFileSync(path.join(realDir, 'a.txt'), 'hit\n', 'utf8');
-    const linkPath = path.join(os.tmpdir(), `dsh-b2-link-${process.pid}-${Date.now()}`);
+    const linkPath = path.join(os.tmpdir(), `codehelm-b2-link-${process.pid}-${Date.now()}`);
     try {
       fs.symlinkSync(realDir, linkPath, process.platform === 'win32' ? 'junction' : 'dir');
     } catch {

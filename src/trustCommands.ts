@@ -5,7 +5,7 @@ import { TRUST_MANAGE_COMMAND } from './workspaceTrust';
 /**
  * 打开 VS Code 的「工作区信任」管理界面。
  *
- * 唯一出口：扩展命令 `dsh.trustWorkspace`、状态栏受限项、面板横幅的「信任此工作区」按钮都走它，
+ * 唯一出口：扩展命令 `codehelm.trustWorkspace`、状态栏受限项、面板横幅的「信任此工作区」按钮都走它，
  * 这样三处的行为与失败兜底文案不会各自漂移。
  */
 export async function openTrustManagement(): Promise<void> {

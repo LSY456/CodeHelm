@@ -2,7 +2,7 @@
  * 会话用量 / 过程质量聚合（P2 成本面板）。
  *
  * **唯一来源是迹线**：`trajectory.record` 已经是审计数据并且**已经落盘**
- * （`.dsh/trajectory/<sessionId>.jsonl`），其中的结构化字段（`tokens` / `ok` /
+ * （`.codehelm/trajectory/<sessionId>.jsonl`），其中的结构化字段（`tokens` / `ok` /
  * `durationMs` / `errorKind`）本就是为了聚合才加上的（P2-8）。因此这里不再新增协议、
  * 也不让 daemon 另算一份 —— 面板只是把同一条数据换个视角呈现。
  *

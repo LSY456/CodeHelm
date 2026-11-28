@@ -1,5 +1,5 @@
 /**
- * dsh Agent Daemon 协议契约（JSON-RPC 2.0 over WebSocket）。
+ * CodeHelm Daemon 协议契约（JSON-RPC 2.0 over WebSocket）。
  *
  * 该文件同时被 Extension Host（wsClient / daemonManager）与参考 daemon
  * （src/daemon/*）引用，保证两端消息结构完全一致。真实 daemon（例如
@@ -119,7 +119,7 @@ export const DEFAULT_MAX_CONTEXT_TOKENS = 48 * 1024;
  * `test -f x` 文件不存在返 1。把这些算进熔断，等于"正常的提问方式用三次就停机"。
  * 所以只数 `write_file` / `apply_patch` 的系统侧失败（路径越界、`search` 未命中、乐观锁冲突、IO）。
  *
- * 3 取自通行区间，本产品**无实测数据** —— 这正是它必须可配（`dsh.agent.maxWriteFailures`）的原因。
+ * 3 取自通行区间，本产品**无实测数据** —— 这正是它必须可配（`codehelm.agent.maxWriteFailures`）的原因。
  */
 export const DEFAULT_MAX_WRITE_FAILURES = 3;
 
@@ -826,7 +826,7 @@ export interface TrajectoryTokens {
  * 轨迹记录的结构化附加字段（P2-8）。
  *
  * 全部可选：旧记录（只有 sessionId/step/kind/detail/ts）仍能原样解析 —— 这是刻意的，
- * `.dsh/trajectory/*.jsonl` 是**已落盘的审计数据**，加字段不能以破坏历史可读性为代价。
+ * `.codehelm/trajectory/*.jsonl` 是**已落盘的审计数据**，加字段不能以破坏历史可读性为代价。
  */
 export interface TrajectoryMeta {
   /** 工具名（kind 为 tool / approval 时） */

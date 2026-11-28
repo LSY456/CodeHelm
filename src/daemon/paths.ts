@@ -193,9 +193,11 @@ export function assertPathInside(root: string, target: string): string {
   if (!isPathInside(rootCanon, targetCanon)) {
     // 补一句范围说明：多根工作区里"在第二个文件夹下"是最常见的误判来源，而 daemon
     // 只知道自己那一个 root、无从判断。与其让用户对着"越界"往权限方向排查，
-    // 不如直接把"dsh 只认一个文件夹"这个事实写进错误本身（对模型也同样有用：
+    // 不如直接把"CodeHelm 只认一个文件夹"这个事实写进错误本身（对模型也同样有用：
     // 它不会再反复换写法重试同一个路径）。
-    throw new PathError(`路径越界：${target} 不在工作区 ${root} 内（dsh 每次只作用于一个文件夹）`);
+    throw new PathError(
+      `路径越界：${target} 不在工作区 ${root} 内（CodeHelm 每次只作用于一个文件夹）`,
+    );
   }
   return targetCanon;
 }
