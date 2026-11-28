@@ -99,7 +99,7 @@ export function createMessages(ctx) {
 
   function addAssistantHtml(md) {
     const turn = el('div', 'turn assistant');
-    turn.appendChild(roleMark('dsh', 'agent'));
+    turn.appendChild(roleMark('CH', 'agent'));
     const body = el('div', 'message assistant md');
     body.innerHTML = renderMarkdown(md);
     turn.appendChild(body);
@@ -149,7 +149,7 @@ export function createMessages(ctx) {
   function ensureAnswer() {
     if (state.answerEl) return;
     state.answerEl = el('div', 'turn assistant');
-    state.answerEl.appendChild(roleMark('dsh', 'agent'));
+    state.answerEl.appendChild(roleMark('CH', 'agent'));
     state.answerBody = el('div', 'message assistant md streaming', '');
     state.answerEl.appendChild(state.answerBody);
     addMessage(state.answerEl);

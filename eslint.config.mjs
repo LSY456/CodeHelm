@@ -20,7 +20,7 @@ export default [
       'out/**',
       'dist/**',
       'coverage/**',
-      '.dsh/**',
+      '.codehelm/**',
       '.vscode-test/**',
       '.npm-cache/**',
       // 本地工具脚本，未入库（.gitignore 里），不属于项目源码
@@ -43,7 +43,7 @@ export default [
     rules: {
       // `== null` 是判空（同时排除 null 与 undefined）的惯用写法，不该被迫改成 ===
       eqeqeq: ['error', 'always', { null: 'ignore' }],
-      // 扩展/daemon 的诊断输出走 console 是有意的：VS Code 输出面板与 .dsh/ 日志的入口
+      // 扩展/daemon 的诊断输出走 console 是有意的：VS Code 输出面板与 .codehelm/ 日志的入口
       'no-console': 'off',
       // 默认 true 会把 `const crypto = require('crypto')` 判成「重复声明内建全局」。
       // 遮蔽内建全局是 CommonJS 的常规写法，只该管住用户自己声明的重复。

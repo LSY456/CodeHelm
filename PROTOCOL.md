@@ -1,6 +1,6 @@
-# dsh Agent Daemon 协议规范（Protocol v1.0）
+# CodeHelm Daemon 协议规范（Protocol v1.0）
 
-VSCode 扩展与 dsh Agent Daemon 之间通过 **JSON-RPC 2.0 over WebSocket** 通信。
+VSCode 扩展与 CodeHelm Daemon 之间通过 **JSON-RPC 2.0 over WebSocket** 通信。
 本文档是两端共享的契约（实现见 `shared/protocol.ts`，真实 daemon 须兼容）。
 
 ## 1. 传输与安全
@@ -11,8 +11,8 @@ VSCode 扩展与 dsh Agent Daemon 之间通过 **JSON-RPC 2.0 over WebSocket** �
 | 监听 | 仅 `127.0.0.1`，默认随机端口 |
 | 握手 | 打开连接时携带 `Authorization: Bearer <token>`，否则拒绝（close 握手失败） |
 | Origin 校验 | 携带浏览器 `Origin` 头的连接一律拒绝（防 CSWSH） |
-| Token 生成 | 扩展侧 `crypto.randomBytes(24).hex`，经环境变量 `DSH_DAEMON_TOKEN` 传给 daemon，不写盘 |
-| 端口发现 | daemon 就绪后向 stdout 打印 `DSH_DAEMON_PORT=<port>`，并可写 `--port-file` |
+| Token 生成 | 扩展侧 `crypto.randomBytes(24).hex`，经环境变量 `CODEHELM_DAEMON_TOKEN` 传给 daemon，不写盘 |
+| 端口发现 | daemon 就绪后向 stdout 打印 `CODEHELM_DAEMON_PORT=<port>`，并可写 `--port-file` |
 
 ## 2. 消息外壳
 
@@ -83,7 +83,7 @@ daemon 是独立进程，看不到编辑器的内存文档，读取只能落磁�
 
 与 Diff 审批互补：**审批是事前拦截，回滚是事后兜底**。
 
-- daemon 在**每个文件第一次被写入之前**把它的当前内容存成影子快照（`.dsh/snapshots/<sessionId>/`），
+- daemon 在**每个文件第一次被写入之前**把它的当前内容存成影子快照（`.codehelm/snapshots/<sessionId>/`），
   同一文件的后续改动**不再覆盖**——回滚语义是「回到本次会话开始前」，不是「回到上一次修改前」。
 - 落地通路的两条（写盘 / 交由编辑器 `applyInEditor`）都会记录；被拒绝、乐观锁冲突等**没有真正改动**的
   分支一律不记录。
@@ -100,7 +100,7 @@ daemon 是独立进程，看不到编辑器的内存文档，读取只能落磁�
   `index.json` 这个本机可写文件，只校验 `path` 等于留了半扇门。
 - `initialize` 的 `capabilities.rollback` 声明该实现支持会话级回滚（可选，老客户端忽略即可）；
 - `initialize` 返回的 `capabilities.plan` 声明该实现支持计划模式（可选，同上）。
-- 快照**只增不改**，清理交给用户（`.dsh/` 是旁路目录，可随时删）。
+- 快照**只增不改**，清理交给用户（`.codehelm/` 是旁路目录，可随时删）。
 
 ### 计划模式（Plan，P2-7）
 
@@ -137,14 +137,14 @@ daemon 是独立进程，看不到编辑器的内存文档，读取只能落磁�
 - 计划阶段不提供 `remember`（`capabilities` 之外还受"批准前不改动任何东西"约束，写记忆也是改动）。
 - 上限三处：条目数 40、单条 200 字、进系统提示词的字符预算 2000。超限**显式拒绝或明说还有多少条
   未展开**，不静默截断、不淘汰最旧一条。内容压成单行后存储（多行能在提示词里伪造出新的项目符号）。
-- 存储：`<workspace>/.dsh/memory.json`（`0600`，临时文件 + rename 原子写）。客户端**只经 `memory.*`
+- 存储：`<workspace>/.codehelm/memory.json`（`0600`，临时文件 + rename 原子写）。客户端**只经 `memory.*`
   访问**，不要直读该文件 —— 形状校验与清洗都在 daemon 侧。
 - **改写**（`memory.update { id, text }`）只换正文：`id` 与 `createdAt` **都不变**。时间轴记的是
   「用户什么时候提出这条偏好」，改措辞不该把它顶到最新（提示词按从旧到新排列，排序变了会让模型
   误判哪条更近）。清洗与新增一致；空内容拒绝（那是删除的语义）、与**其它**条目重复也拒绝
   （不静默合并；把自己改成只差大小写/空白是合法提交）。`persisted:false` 的语义同 `remember`。
 - 落盘失败（目录不可写、磁盘满）**不等于写入失败**：条目已在本会话生效，`remember` 的工具结果会把
-  「写入 `.dsh/memory.json` 失败，重启后不会保留」原样回灌给模型。任何一环都不允许只说"已记住"。
+  「写入 `.codehelm/memory.json` 失败，重启后不会保留」原样回灌给模型。任何一环都不允许只说"已记住"。
 - 开关：`initialize.memoryEnabled`（缺省开）。关掉后 daemon 既不注入提示词段落，也不提供
   `remember` 工具定义，`memory.*` 仍可用来查看/清理已有条目。
 - 该能力经 `initialize` 返回的 `capabilities.memory` 声明（可选，老客户端忽略即可）；
@@ -311,7 +311,7 @@ session.send ──> (流式事件...) ──> approval.request ──挂起─�
 | `errorKind` | `string` | 失败分类，仅 `ok === false` 时有意义。取值：`policy-denied`（被命令策略拒绝）、`tool-disabled`（`allowedTools` 未包含）、`approval-denied`（用户拒绝审批/补丁/计划）、`timeout`、`exec-failed`、`internal` |
 | `tokens` | `{ prompt?, completion?, total?, estimated? }` | 模型调用的 token 用量；`estimated: true` 表示**本地估算**而非网关返回的真实用量 |
 
-- **向后兼容是硬要求**：`.dsh/trajectory/*.jsonl` 是已落盘的审计数据，新增字段不得使历史记录不可解析
+- **向后兼容是硬要求**：`.codehelm/trajectory/*.jsonl` 是已落盘的审计数据，新增字段不得使历史记录不可解析
   （旧记录没有这些字段，消费方按"未知/不适用"处理即可）。
 - **脱敏覆盖所有字符串字段**（不只 `detail`）：新增字段不会成为凭据写入审计日志的旁路。
   脱敏规则按**形状固定**的凭据前缀识别（含 Google `AIza…`、GitHub `github_pat_`、GitLab `glpat-`、
@@ -336,7 +336,7 @@ session.send ──> (流式事件...) ──> approval.request ──挂起─�
 > 是否发起审批由命令策略与信任白名单决定。客户端不得据 `risk` 跳过人工确认。
 
 VSCode 侧将轨迹渲染为「执行迹线」面板（顶栏图标按钮按需打开，不常驻占位），并可据此实现审计、回放与失败定位；
-真实 daemon 的持久化轨迹会追加写 `.dsh/trajectory/<sessionId>.jsonl`（命中大小上限自动归档）。
+真实 daemon 的持久化轨迹会追加写 `.codehelm/trajectory/<sessionId>.jsonl`（命中大小上限自动归档）。
 
 ## 6b. Agent 工具约定（真实 daemon 实现参考）
 
@@ -385,7 +385,7 @@ VSCode 侧将轨迹渲染为「执行迹线」面板（顶栏图标按钮按需�
 就无从判断协议里有没有夹带实现细节。因此仓库里提供了一个**换语言的独立实现**：
 
 ```
-examples/python-daemon/dsh_daemon.py     # Python 3 + 仅标准库（无 pip 依赖）
+examples/python-daemon/codehelm_daemon.py     # Python 3 + 仅标准库（无 pip 依赖）
 ```
 
 它刻意最小化：只实现 `initialize` / `session.create` / `session.send` / `session.cancel` /

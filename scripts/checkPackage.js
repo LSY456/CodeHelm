@@ -23,7 +23,8 @@ const VSCE = path.join(ROOT, 'node_modules', '@vscode', 'vsce', 'vsce');
 /** 绝不能出现在 VSIX 里的东西。以 `/` 结尾 = 前缀匹配，否则精确匹配。 */
 const FORBIDDEN = [
   ['.workbuddy/', '本地 AI 工作记录，不该对外'],
-  ['.dsh/', '本地会话与轨迹'],
+  ['.codehelm/', '本地会话与轨迹'],
+  ['.dsh/', '旧版遗留的本地会话与轨迹'],
   ['src/', 'TypeScript 源码（包里只需要 out/ 的构建产物）'],
   ['shared/', '同上'],
   ['media/', '源样式与源脚本（包里只需要 out/media/）'],
@@ -73,10 +74,11 @@ const MAX_FILES = 45;
  * 三份 bundle 开 `minify` + `charset: utf8`、CSS 压缩、剔掉 `ws/README.md`，
  * VSIX 从 337.5 KB 降到 262.6 KB（−74.9 KB，−22%）。门槛必须跟着实际体量走：
  * 留着 340 KB 等于给未来 77 KB 的膨胀留白，而这条守卫的全部价值就是"一膨胀就红"。
- * 280 KB 对当前 262.6 KB 留约 17 KB，够 9 个左右同规模功能（#72 +1.8、#73 +1.9 KB）。
- * 再次撞线时按上面的老规矩办：先查是不是又混进了不该进包的东西，再决定收窄还是上调。
+ * 2026-11-27 由 280 KB 上调到 300 KB：新增服务商预设与 Ollama 自动发现、输入框 `@` 上下文引用、
+ * 报错行 Quick Fix 与品牌更名 CodeHelm，清单仍保持 33 个文件（无禁入项），VSIX 实测 280.2 KB，
+ * 留约 20 KB 余量继续用于捕获意外膨胀。
  */
-const MAX_BYTES = 280 * 1024;
+const MAX_BYTES = 300 * 1024;
 
 /** 跑子进程并收集输出。刻意用异步 spawn：同步版在本机沙箱里一律 EBUSY。 */
 function run(args) {

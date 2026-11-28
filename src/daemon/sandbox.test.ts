@@ -5,7 +5,7 @@ import * as path from 'path';
 import { BwrapSandbox, confineCwd, detectSandbox, ProcessSandbox, sanitizeEnv } from './sandbox';
 
 function tempWorkspace(): string {
-  return fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-sb-'));
+  return fs.mkdtempSync(path.join(os.tmpdir(), 'codehelm-sb-'));
 }
 
 describe('sanitizeEnv', () => {
@@ -14,7 +14,7 @@ describe('sanitizeEnv', () => {
       PATH: '/usr/bin:/bin',
       HOME: '/home/u',
       SystemRoot: 'C:\\Windows',
-      DSH_DAEMON_TOKEN: 'secret-token',
+      CODEHELM_DAEMON_TOKEN: 'secret-token',
       DEEPSEEK_API_KEY: 'sk-deep-secret',
       ANTHROPIC_API_KEY: 'sk-ant-secret',
       OPENAI_API_KEY: 'sk-open-secret',
@@ -25,7 +25,7 @@ describe('sanitizeEnv', () => {
     expect(env.HOME).toBe('/home/u');
     expect(env.SystemRoot).toBe('C:\\Windows');
     // 敏感项必须被剥离
-    expect(env.DSH_DAEMON_TOKEN).toBeUndefined();
+    expect(env.CODEHELM_DAEMON_TOKEN).toBeUndefined();
     expect(env.DEEPSEEK_API_KEY).toBeUndefined();
     expect(env.ANTHROPIC_API_KEY).toBeUndefined();
     expect(env.OPENAI_API_KEY).toBeUndefined();
@@ -64,7 +64,7 @@ describe('sanitizeEnv 大小写处理', () => {
 
   it('Windows：忽略大小写不等于放宽白名单，敏感项照样剥离', () => {
     const env = sanitizeEnv(
-      { DSH_DAEMON_TOKEN: 't', deepseek_api_key: 'k', my_app_secret: 'x', Path: 'C:\\bin' },
+      { CODEHELM_DAEMON_TOKEN: 't', deepseek_api_key: 'k', my_app_secret: 'x', Path: 'C:\\bin' },
       'win32',
     );
     expect(Object.keys(env)).toEqual(['Path']);
@@ -82,7 +82,7 @@ describe('confineCwd', () => {
     const ws = tempWorkspace();
     const inside = path.join(ws, 'sub');
     fs.mkdirSync(inside, { recursive: true });
-    const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-out-'));
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'codehelm-out-'));
     try {
       expect(confineCwd('', ws)).toBe(ws);
       expect(confineCwd(inside, ws)).toBe(inside); // 工作区内保留（realpath）
@@ -96,7 +96,7 @@ describe('confineCwd', () => {
   it('多根：cwd 落在任一文件夹内都保留，越界才回退主根', () => {
     const a = tempWorkspace();
     const b = tempWorkspace();
-    const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-out-'));
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'codehelm-out-'));
     try {
       const inB = path.join(b, 'sub');
       fs.mkdirSync(inB, { recursive: true });
@@ -121,7 +121,7 @@ describe('ProcessSandbox', () => {
     try {
       expect(spec.shell).toBe(false);
       expect(spec.cwd).toBe(ws);
-      expect(spec.env.DSH_DAEMON_TOKEN).toBeUndefined();
+      expect(spec.env.CODEHELM_DAEMON_TOKEN).toBeUndefined();
       expect(spec.env.PATH).toBeDefined();
       if (process.platform === 'win32') {
         expect(spec.command.toLowerCase()).toContain('cmd.exe');
@@ -157,9 +157,9 @@ describe('BwrapSandbox', () => {
   it('tmpfs /tmp 必须排在 bind 工作区之前（否则工作区被盖掉、--chdir 必失败）', () => {
     // bwrap 按参数顺序挂载、后者覆盖前者。先 bind 工作区再 tmpfs /tmp 的话，
     // 工作区会被空 tmpfs 整块盖掉；工作区恰在 /tmp 下（CI 的 smoke 临时目录就是
-    // /tmp/dsh-smoke-XXXX）时，bwrap 报 `Can't chdir to /tmp/…: No such file or directory`。
-    const sb = new BwrapSandbox({ workspaceRoot: '/tmp/dsh-smoke-abc123' });
-    const spec = sb.prepare('echo hi', '/tmp/dsh-smoke-abc123');
+    // /tmp/codehelm-smoke-XXXX）时，bwrap 报 `Can't chdir to /tmp/…: No such file or directory`。
+    const sb = new BwrapSandbox({ workspaceRoot: '/tmp/codehelm-smoke-abc123' });
+    const spec = sb.prepare('echo hi', '/tmp/codehelm-smoke-abc123');
 
     const tmpfsAt = spec.args.indexOf('--tmpfs');
     const bindAt = spec.args.indexOf('--bind');

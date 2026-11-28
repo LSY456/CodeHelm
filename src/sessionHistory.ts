@@ -6,17 +6,17 @@
  *
  * 设计要点（企业级约束）：
  *  - 依赖注入 MementoLike（只声明 get/update），生产用 FileMemento（文件后端，工作区
- *    .dsh/history.json，跨 daemon 重启/换机持久），测试用内存假体或临时文件做确定性验证，
+ *    .codehelm/history.json，跨 daemon 重启/换机持久），测试用内存假体或临时文件做确定性验证，
  *    不依赖 vscode 运行时；
  *  - 每次追加即持久化（用户量级小、写频繁但代价可接受），并统一裁剪到最近 N 个会话
- *    （N 来自 `dsh.history.maxSessions`，缺省 50、0 = 不限）、
+ *    （N 来自 `codehelm.history.maxSessions`，缺省 50、0 = 不限）、
  *    单条消息截断到 MAX_MESSAGE_LEN，避免存储无限膨胀；
  *  - 流式回答以「内存暂挂 delta + finishAssistant 落盘」的方式累积，避免每个 token 都写存储；
  *    endSession 兜底调 finishAssistant，保证异常中断时最后一段回答也不丢。
  */
 import * as fs from 'fs';
 import * as path from 'path';
-import { ensureDshDir } from '../shared/dshDir';
+import { ensureCodeHelmDir } from '../shared/codehelmDir';
 
 export interface MementoLike {
   get<T>(key: string): T | undefined;
@@ -43,9 +43,9 @@ export class FileMemento implements MementoLike {
     if (!this.file) return Promise.resolve();
     this.load()[key] = value;
     const write = this.pending.then(async () => {
-      // P0-3：顺手补上 `.dsh/` 的自守 .gitignore（只在目录名恰为 `.dsh` 时才写，
+      // P0-3：顺手补上 `.codehelm/` 的自守 .gitignore（只在目录名恰为 `.codehelm` 时才写，
       // 否则本函数被复用到临时目录时会越界塞忽略文件）
-      ensureDshDir(path.dirname(this.file));
+      ensureCodeHelmDir(path.dirname(this.file));
       await fs.promises.mkdir(path.dirname(this.file), { recursive: true, mode: 0o700 });
       // 原子写（先写 .tmp 再 rename）：直接覆写会有一段「已 truncate、内容还没写完」的窗口，
       // 这段时间里任何读者都只能读到空文件或半截 JSON。
@@ -106,8 +106,8 @@ export interface SessionSummary {
   messageCount: number;
 }
 
-const STORAGE_KEY = 'dsh.sessionHistory.v1';
-/** 缺省保留条数；可经 `dsh.history.maxSessions` 覆盖（0 = 不限） */
+const STORAGE_KEY = 'codehelm.sessionHistory.v1';
+/** 缺省保留条数；可经 `codehelm.history.maxSessions` 覆盖（0 = 不限） */
 export const DEFAULT_MAX_SESSIONS = 50;
 const MAX_MESSAGE_LEN = 40_000;
 const TITLE_LEN = 40;

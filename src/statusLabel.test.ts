@@ -2,7 +2,7 @@
  * 状态文案（P1-3）验证。
  *
  * 要钉住的核心：**每个状态都有中文文案，且不会把内部枚举原样丢给用户**。
- * 旧实现在状态栏里拼 `dsh: connected`、通知里拼 `dsh daemon 状态: connecting` ——
+ * 旧实现在状态栏里拼 `CodeHelm: connected`、通知里拼 `CodeHelm daemon 状态: connecting` ——
  * 用户看不懂，而面板里其实另有一份中文映射（两处漂移的典型）。
  */
 import { describe, expect, it } from 'vitest';

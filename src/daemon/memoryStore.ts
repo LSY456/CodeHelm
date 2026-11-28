@@ -10,7 +10,7 @@
  *     不做自动抽取 —— 自动写进去的偏好若错了，用户根本不知道它正在影响后续回答。
  *  ② **进提示词有硬上限**。系统提示词是每轮重发的固定开销，而记忆是其中唯一会长期增长的
  *     部分，所以条数、单条长度、整段字符数三处都封顶；超了**显式说明**，不静默截断。
- *  ③ **文件可审阅、可删除**。落在 `<workspace>/.dsh/memory.json`（0600、原子写），
+ *  ③ **文件可审阅、可删除**。落在 `<workspace>/.codehelm/memory.json`（0600、原子写），
  *     设置面板里逐条可见可删，也能一键清空。
  *
  * 纯逻辑 + 文件依赖注入（与 `trust.ts` 同一套写法），便于确定性测试。
@@ -25,7 +25,7 @@ import {
 } from '../../shared/protocol';
 
 export interface MemoryStoreOptions {
-  /** 持久化文件路径（`<workspace>/.dsh/memory.json`） */
+  /** 持久化文件路径（`<workspace>/.codehelm/memory.json`） */
   file: string;
   now?: () => number;
 }

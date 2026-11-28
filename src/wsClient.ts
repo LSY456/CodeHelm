@@ -1,5 +1,5 @@
 /**
- * dsh daemon 的 WebSocket/JSON-RPC 客户端。
+ * CodeHelm daemon 的 WebSocket/JSON-RPC 客户端。
  *
  * 职责：
  *  - 建立/断开连接（连接管理、重连策略由 DaemonManager 负责）

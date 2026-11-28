@@ -15,13 +15,14 @@
  *  - 多会话并发（同一会话串行，不同会话并行）
  *
  * P2-6 会话级事务回滚：
- *  - 写盘 / 改编辑器之前留影子快照（`.dsh/snapshots/<会话>/`），`session.rollback` 一键还原
+ *  - 写盘 / 改编辑器之前留影子快照（`.codehelm/snapshots/<会话>/`），`session.rollback` 一键还原
  *  - 运行中的会话拒绝回滚；编辑器里有未保存改动的文件一律跳过并如实回报
  */
 import * as fs from 'fs';
 import * as http from 'http';
 import * as path from 'path';
 import { WebSocket, WebSocketServer, RawData } from 'ws';
+import { isLoopbackBaseUrl } from '../modelPresets';
 import {
   EVENTS,
   ERROR_CODES,
@@ -66,7 +67,7 @@ import {
 import type { HandshakeInfo, NormalizedCapabilities } from './serverGuards';
 import { SessionSnapshotStore } from './sessionSnapshot';
 import { TrajectoryStore } from './trajectoryStore';
-import { VSD_DSH_VERSION } from '../../shared/version';
+import { VSD_CODEHELM_VERSION } from '../../shared/version';
 import { readBuildId } from '../../shared/buildId';
 import { TrustStore } from './trust';
 import { MemoryStore } from './memoryStore';
@@ -75,7 +76,7 @@ import { detectSandbox } from './sandbox';
 export interface DaemonServerOptions {
   token: string;
   /**
-   * 主根：`.dsh/`（会话/轨迹/快照/信任/记忆）、日志、端口文件、相对路径锚点、命令初始 cwd
+   * 主根：`.codehelm/`（会话/轨迹/快照/信任/记忆）、日志、端口文件、相对路径锚点、命令初始 cwd
    * 全部以它为准。
    */
   workspaceRoot: string;
@@ -176,7 +177,7 @@ export function memoryEnabledIn(rt: RuntimeConfig): boolean {
  * 连接级运行状态（P0-4 下沉）。
  *
  * capabilities / approvalTtlMs / 模型配置原先定义在**服务实例**作用域，而 daemon 可被同一
- * 工作区的多个 VSCode 窗口复用（auto 探测复用 .dsh/daemon.json）——最后一个 initialize 会
+ * 工作区的多个 VSCode 窗口复用（auto 探测复用 .codehelm/daemon.json）——最后一个 initialize 会
  * 整体覆盖所有人，导致 A 窗口声明的 allowedTools 白名单被 B 窗口的空配置冲掉，安全语义被
  * 跨窗口静默污染。现改为每个 WebSocket 连接各持一份，互不影响。
  */
@@ -197,11 +198,15 @@ export interface AgentDecision {
   reason?: 'no-api-key' | 'forced-mock';
 }
 
-/** 解析最终生效的 Agent 实现：显式 real/mock 优先，auto 时以是否有 apiKey 决定。 */
+/**
+ * 解析最终生效的 Agent 实现：显式 real/mock 优先；
+ * auto 时有 apiKey 或指向本机回环模型服务（如 Ollama）即进入真实模型模式。
+ */
 export function resolveAgentDecision(rt: RuntimeConfig): AgentDecision {
   if (rt.agent === 'real') return { mode: 'real' };
   if (rt.agent === 'mock') return { mode: 'mock', reason: 'forced-mock' };
-  return rt.apiKey ? { mode: 'real' } : { mode: 'mock', reason: 'no-api-key' };
+  if (rt.apiKey || isLoopbackBaseUrl(rt.baseURL)) return { mode: 'real' };
+  return { mode: 'mock', reason: 'no-api-key' };
 }
 
 /** 只需要模式时的便捷入口（与 resolveAgentDecision 同源，不会漂移）。 */
@@ -230,23 +235,27 @@ export async function startDaemonServer(opts: DaemonServerOptions): Promise<Daem
   // 空数组按"未声明"处理，避免一个坏输入把整个 daemon 的读写全部判成越界。
   const roots = opts.workspaceRoots?.length ? opts.workspaceRoots : [opts.workspaceRoot];
   const sessions = new SessionManager(opts.workspaceRoot);
-  const trajectoryStore = new TrajectoryStore(path.join(opts.workspaceRoot, '.dsh', 'trajectory'));
-  // B1 信任记忆：免审批白名单，持久化于 <workspace>/.dsh/trust.json（0600，用户可审阅/删除）
-  const trustStore = new TrustStore({ file: path.join(opts.workspaceRoot, '.dsh', 'trust.json') });
-  // 长期记忆：跨会话保留的用户偏好，持久化于 <workspace>/.dsh/memory.json（0600，原子写）
-  const memoryStore = new MemoryStore({
-    file: path.join(opts.workspaceRoot, '.dsh', 'memory.json'),
+  const trajectoryStore = new TrajectoryStore(
+    path.join(opts.workspaceRoot, '.codehelm', 'trajectory'),
+  );
+  // B1 信任记忆：免审批白名单，持久化于 <workspace>/.codehelm/trust.json（0600，用户可审阅/删除）
+  const trustStore = new TrustStore({
+    file: path.join(opts.workspaceRoot, '.codehelm', 'trust.json'),
   });
-  // P2-6 会话级事务回滚：影子快照落在 <workspace>/.dsh/snapshots/<会话>/（0700 / 0600）
+  // 长期记忆：跨会话保留的用户偏好，持久化于 <workspace>/.codehelm/memory.json（0600，原子写）
+  const memoryStore = new MemoryStore({
+    file: path.join(opts.workspaceRoot, '.codehelm', 'memory.json'),
+  });
+  // P2-6 会话级事务回滚：影子快照落在 <workspace>/.codehelm/snapshots/<会话>/（0700 / 0600）
   const snapshots = new SessionSnapshotStore({
-    root: path.join(opts.workspaceRoot, '.dsh', 'snapshots'),
+    root: path.join(opts.workspaceRoot, '.codehelm', 'snapshots'),
     workspaceRoot: opts.workspaceRoot,
     // 还原时也要认全部根，否则第二个文件夹的文件会被判越界、在回滚报告里显示成 failed
     workspaceRoots: roots,
   });
   // P3.5+ 命令沙箱：检测 OS 级后端（Linux bwrap），不可用则应用层兜底；降级原因经 warnings 披露
   const { sandbox, warnings } = detectSandbox(roots);
-  if (warnings.length > 0) console.warn(`[dsh-daemon] 命令沙箱：${warnings.join('；')}`);
+  if (warnings.length > 0) console.warn(`[codehelm-daemon] 命令沙箱：${warnings.join('；')}`);
 
   /**
    * 依据连接级运行时配置创建真实模型（auto 切换 + 集成假模型）。
@@ -269,8 +278,8 @@ export async function startDaemonServer(opts: DaemonServerOptions): Promise<Daem
   const server = http.createServer((_req, res) => {
     // 非升级（非 WebSocket）请求一律拒绝，且**不回任何可识别内容**。
     //
-    // 此前这里对任意 GET 都回 `200 dsh daemon (reference implementation)` —— 等于给了本机
-    // 任意进程一个"这个端口上跑着 dsh daemon、版本几何"的确认信号（端口探测/指纹识别）。
+    // 此前这里对任意 GET 都回 `200 CodeHelm daemon (reference implementation)` —— 等于给了本机
+    // 任意进程一个"这个端口上跑着 CodeHelm daemon、版本几何"的确认信号（端口探测/指纹识别）。
     // 该端口只为 WS 升级存在，没有任何合法的普通 HTTP 用途，故直接 404 + 空正文：
     // 用 404 而非 426 是有意的 —— 426 会带上 `Upgrade: websocket`，仍然确认了"这是个 WS 端点"，
     // 而这里要的正是"什么都别泄露"。
@@ -402,7 +411,7 @@ export async function startDaemonServer(opts: DaemonServerOptions): Promise<Daem
           // 声明与启动参数不一致只告警（见 serverGuards.rootDeclarationWarning）：
           // 同一路径可能被写成另一种形式，硬拒会把正常连接打断；边界始终以启动参数为准
           const rootWarn = rootDeclarationWarning(p, roots);
-          if (rootWarn) console.warn(`[dsh-daemon] ${rootWarn}`);
+          if (rootWarn) console.warn(`[codehelm-daemon] ${rootWarn}`);
           // 能力分级：**本连接**声明、本连接执行（P0-4：不再污染其他窗口/连接）。
           // 收敛（字段类型校验 + TTL 钳制）在 serverGuards.normalizeDeclaration，见 P1-17。
           const decl = normalizeDeclaration(p.capabilities);
@@ -463,7 +472,7 @@ export async function startDaemonServer(opts: DaemonServerOptions): Promise<Daem
           // 显式回报「为什么是 mock」，让前端能提示"演示模式"而不是静默降级
           const decision = resolveAgentDecision(rt);
           const result: InitializeResult = {
-            daemonVersion: VSD_DSH_VERSION,
+            daemonVersion: VSD_CODEHELM_VERSION,
             buildId: readBuildId(),
             // 自报 pid：扩展侧回收陈旧 daemon 时据此确认"要杀的就是这个进程"，不必读命令行
             pid: process.pid,
@@ -599,7 +608,7 @@ export async function startDaemonServer(opts: DaemonServerOptions): Promise<Daem
                       ? { ok: true, message: `已记入长期记忆：${r.entry.text}` }
                       : {
                           ok: true,
-                          message: `已在本会话生效，但写入 .dsh/memory.json 失败，重启后不会保留：${r.entry.text}`,
+                          message: `已在本会话生效，但写入 .codehelm/memory.json 失败，重启后不会保留：${r.entry.text}`,
                         };
                   },
                 }
@@ -821,7 +830,7 @@ export async function startDaemonServer(opts: DaemonServerOptions): Promise<Daem
           return;
         }
         case METHODS.TrajectoryList: {
-          // C3：以协议回放持久化轨迹（脱敏、已落盘），替代直接读 .dsh/trajectory/*.jsonl
+          // C3：以协议回放持久化轨迹（脱敏、已落盘），替代直接读 .codehelm/trajectory/*.jsonl
           const p = req.params as { sessionId?: string };
           const records = p?.sessionId ? trajectoryStore.read(p.sessionId) : [];
           sendResult(conn.ws, req.id, { records });

@@ -1,20 +1,26 @@
 /**
- * dsh VSCode 扩展入口。
+ * CodeHelm VSCode 扩展入口。
  *
  * 组装：
  *  - DaemonManager：daemon 进程生命周期 + WebSocket 连接/握手/重连
- *  - DshDiffManager：原生 Diff 预览与补丁审批
+ *  - CodeHelmDiffManager：原生 Diff 预览与补丁审批
  *  - WebviewPanelHost：对话 / 推理流 / 工具卡 / 审批卡 UI
- *  - 命令：dsh.openPanel / dsh.sendSelection / dsh.daemon.restart / dsh.daemon.status
- *          / dsh.newSession / dsh.rollbackSession（P2-6 会话回滚）
+ *  - 命令：codehelm.openPanel / codehelm.sendSelection / codehelm.daemon.restart / codehelm.daemon.status
+ *          / codehelm.newSession / codehelm.rollbackSession（P2-6 会话回滚）
  */
 import * as vscode from 'vscode';
 import { ConfigAccessor } from './configAccessor';
 import { captureContext } from './contextCapture';
 import { DaemonManager, DaemonStatus } from './daemonManager';
-import { DshDiffManager } from './diffProvider';
+import { CodeHelmDiffManager } from './diffProvider';
 import { DirtyTracker } from './dirtyTracker';
 import { logger } from './logger';
+import {
+  CodeHelmQuickFixProvider,
+  FIX_DIAGNOSTIC_COMMAND,
+  buildDiagnosticFixPrompt,
+} from './quickFixProvider';
+import { QuickFixDiagnostic } from './quickFix';
 import { daemonStateLabel } from './statusLabel';
 import { openTrustManagement } from './trustCommands';
 import { WebviewPanelHost } from './webviewPanel';
@@ -34,22 +40,22 @@ const STATUS_ICONS: Record<DaemonStatus, string> = {
 let activeDaemon: DaemonManager | undefined;
 
 /** 集成测试钩子：@vscode/test-electron 经 getExtension().exports 获取，运行时不改变产品行为。 */
-export interface DshApi {
+export interface CodeHelmApi {
   daemon: DaemonManager;
-  diff: DshDiffManager;
+  diff: CodeHelmDiffManager;
   panel: WebviewPanelHost;
 }
 
-export function activate(context: vscode.ExtensionContext): DshApi {
+export function activate(context: vscode.ExtensionContext): CodeHelmApi {
   logger.init(context);
-  logger.info('vscode-dsh 激活');
+  logger.info('codehelm 激活');
 
-  // `dsh.log.level` 是排查问题用的开关：用户去设置里改成 debug 时，正等着下一次请求的细节输出，
+  // `codehelm.log.level` 是排查问题用的开关：用户去设置里改成 debug 时，正等着下一次请求的细节输出，
   // 不可能接受"重载窗口后才生效"（旧实现里 setLevel 根本没有调用点）。
-  // 只判精确的 'dsh.log.level'：改模型参数、采样温度之类的配置没有重读日志级别的必要。
+  // 只判精确的 'codehelm.log.level'：改模型参数、采样温度之类的配置没有重读日志级别的必要。
   context.subscriptions.push(
     vscode.workspace.onDidChangeConfiguration((e) => {
-      if (e.affectsConfiguration('dsh.log.level')) logger.syncLevelFromConfig();
+      if (e.affectsConfiguration('codehelm.log.level')) logger.syncLevelFromConfig();
     }),
   );
 
@@ -61,10 +67,12 @@ export function activate(context: vscode.ExtensionContext): DshApi {
       delete: (k) => context.secrets.delete(k),
     },
     {
-      get: <T>(k: string, d: T): T => vscode.workspace.getConfiguration('dsh').get<T>(k, d),
+      get: <T>(k: string, d: T): T => vscode.workspace.getConfiguration('codehelm').get<T>(k, d),
       update: (k, v) =>
         Promise.resolve(
-          vscode.workspace.getConfiguration('dsh').update(k, v, vscode.ConfigurationTarget.Global),
+          vscode.workspace
+            .getConfiguration('codehelm')
+            .update(k, v, vscode.ConfigurationTarget.Global),
         ),
     },
   );
@@ -78,19 +86,19 @@ export function activate(context: vscode.ExtensionContext): DshApi {
     isTrusted: () => vscode.workspace.isTrusted,
   });
   activeDaemon = daemon;
-  const diff = new DshDiffManager(() => daemon.client);
+  const diff = new CodeHelmDiffManager(() => daemon.client);
   // P0-1：脏文档跟随——把编辑器里未保存的缓冲区内容同步给 daemon，
   // 使 Agent 读到的是"用户此刻看到的内容"，而不是过期的磁盘版本
   const dirty = new DirtyTracker({ getClient: () => daemon.client });
   const panel = new WebviewPanelHost(context, daemon, diff, configAccessor, dirty);
   context.subscriptions.push(dirty);
-  // 侧边栏常驻入口（活动栏 dsh 图标 -> Agent 视图）
+  // 侧边栏常驻入口（活动栏 CodeHelm 图标 -> Agent 视图）
   panel.register(context);
 
   // ---- 状态栏
   const statusBar = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 100);
-  statusBar.command = 'dsh.openPanel';
-  statusBar.text = '$(hubot) dsh: 启动中';
+  statusBar.command = 'codehelm.openPanel';
+  statusBar.text = '$(hubot) CodeHelm: 启动中';
 
   /**
    * 受限模式在状态栏上的呈现：文案给**动作**（而不是把 `restricted` 这个内部枚举丢给用户），
@@ -100,33 +108,33 @@ export function activate(context: vscode.ExtensionContext): DshApi {
     const gate = resolveTrustGate(vscode.workspace.isTrusted);
     if (!gate.blocked) {
       statusBar.backgroundColor = undefined;
-      statusBar.command = 'dsh.openPanel';
+      statusBar.command = 'codehelm.openPanel';
       return;
     }
-    statusBar.text = '$(lock) dsh: 需要信任此工作区';
-    statusBar.tooltip = `dsh ${gate.statusLabel}\n${gate.statusDetail}`;
-    statusBar.command = 'dsh.trustWorkspace';
+    statusBar.text = '$(lock) CodeHelm: 需要信任此工作区';
+    statusBar.tooltip = `CodeHelm ${gate.statusLabel}\n${gate.statusDetail}`;
+    statusBar.command = 'codehelm.trustWorkspace';
     statusBar.backgroundColor = new vscode.ThemeColor('statusBarItem.warningBackground');
   }
 
   daemon.onStatus((info) => {
-    // 正文只给用户看得懂的文案（旧实现在界面上直接显示 `dsh: connected` 这类内部枚举）；
+    // 正文只给用户看得懂的文案（旧实现在界面上直接显示 `CodeHelm: connected` 这类内部枚举）；
     // 原始枚举留在 tooltip 里，排障时仍可看到
-    statusBar.text = `${STATUS_ICONS[info.status] ?? '$(circle-outline)'} dsh: ${daemonStateLabel(info.status)}`;
-    statusBar.tooltip = `dsh daemon\n状态: ${daemonStateLabel(info.status)}（${info.status}）\n详情: ${info.detail}`;
+    statusBar.text = `${STATUS_ICONS[info.status] ?? '$(circle-outline)'} CodeHelm: ${daemonStateLabel(info.status)}`;
+    statusBar.tooltip = `CodeHelm daemon\n状态: ${daemonStateLabel(info.status)}（${info.status}）\n详情: ${info.detail}`;
     applyTrustAppearance();
     statusBar.show();
   });
 
   // ---- 命令
   context.subscriptions.push(
-    vscode.commands.registerCommand('dsh.openPanel', () => {
+    vscode.commands.registerCommand('codehelm.openPanel', () => {
       void panel.reveal();
     }),
-    vscode.commands.registerCommand('dsh.openEditor', () => {
+    vscode.commands.registerCommand('codehelm.openEditor', () => {
       panel.createOrShowEditorPanel();
     }),
-    vscode.commands.registerCommand('dsh.newSession', async () => {
+    vscode.commands.registerCommand('codehelm.newSession', async () => {
       try {
         await panel.newSession();
       } catch (err) {
@@ -136,8 +144,8 @@ export function activate(context: vscode.ExtensionContext): DshApi {
       }
     }),
     // P2-6 会话级事务回滚：把本次会话改动过的文件还原到会话开始前（确认与汇报都在 panel 里）
-    vscode.commands.registerCommand('dsh.rollbackSession', () => panel.rollbackSession()),
-    vscode.commands.registerCommand('dsh.sendSelection', async () => {
+    vscode.commands.registerCommand('codehelm.rollbackSession', () => panel.rollbackSession()),
+    vscode.commands.registerCommand('codehelm.sendSelection', async () => {
       const editor = vscode.window.activeTextEditor;
       let prompt = '请分析当前文件并给出建议。';
       if (editor) {
@@ -152,41 +160,63 @@ export function activate(context: vscode.ExtensionContext): DshApi {
       }
       await panel.sendPrompt(prompt);
     }),
-    vscode.commands.registerCommand('dsh.daemon.restart', async () => {
+    vscode.commands.registerCommand('codehelm.daemon.restart', async () => {
       await vscode.window.withProgress(
-        { location: vscode.ProgressLocation.Notification, title: 'dsh: 重启 daemon…' },
+        { location: vscode.ProgressLocation.Notification, title: 'CodeHelm: 重启 daemon…' },
         async () => {
           await daemon.restart();
         },
       );
       const s = daemon.getStatus();
       if (s.status === 'connected') {
-        void vscode.window.showInformationMessage(`dsh daemon 已连接: ${s.detail}`);
+        void vscode.window.showInformationMessage(`CodeHelm daemon 已连接: ${s.detail}`);
       } else {
         void vscode.window.showErrorMessage(
-          `dsh daemon ${daemonStateLabel(s.status)}: ${s.detail}`,
+          `CodeHelm daemon ${daemonStateLabel(s.status)}: ${s.detail}`,
         );
       }
     }),
-    vscode.commands.registerCommand('dsh.daemon.status', () => {
+    vscode.commands.registerCommand('codehelm.daemon.status', () => {
       const s = daemon.getStatus();
       void vscode.window.showInformationMessage(
-        `dsh daemon: ${daemonStateLabel(s.status)}\n${s.detail}`,
+        `CodeHelm daemon: ${daemonStateLabel(s.status)}\n${s.detail}`,
       );
     }),
     // 受限模式的唯一出口：状态栏 / 面板横幅 / 命令面板三处都走它。
     // package.json 里带 enablement: !isWorkspaceTrusted —— 已信任时不该出现在命令面板。
-    vscode.commands.registerCommand('dsh.trustWorkspace', () => openTrustManagement()),
+    vscode.commands.registerCommand('codehelm.trustWorkspace', () => openTrustManagement()),
+    // 报错行 Quick Fix：从编辑器诊断灯泡唤起，带上下文与诊断信息直接启动修复会话
+    vscode.commands.registerCommand(
+      FIX_DIAGNOSTIC_COMMAND,
+      async (uri?: vscode.Uri, range?: vscode.Range, diagnostics?: QuickFixDiagnostic[]) => {
+        if (!uri || !range || !Array.isArray(diagnostics) || diagnostics.length === 0) return;
+        try {
+          const prompt = await buildDiagnosticFixPrompt(uri, range, diagnostics);
+          await panel.sendPrompt(prompt);
+        } catch (err) {
+          void vscode.window.showErrorMessage(
+            `准备诊断修复上下文失败: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
+      },
+    ),
+    vscode.languages.registerCodeActionsProvider(
+      { scheme: 'file' },
+      new CodeHelmQuickFixProvider(),
+      {
+        providedCodeActionKinds: CodeHelmQuickFixProvider.providedCodeActionKinds,
+      },
+    ),
     statusBar,
   );
 
   // ---- 调试辅助：在输出面板打印当前捕获的上下文
   // P2-3：OutputChannel 在注册期创建一次并交给 subscriptions 回收。旧实现每次点击命令都
   // 新建一个且从不 dispose —— 反复触发会持续堆叠输出面板（真实的小泄漏）。
-  const debugOutput = vscode.window.createOutputChannel('dsh Debug');
+  const debugOutput = vscode.window.createOutputChannel('CodeHelm Debug');
   context.subscriptions.push(
     debugOutput,
-    vscode.commands.registerCommand('dsh.debug.captureContext', async () => {
+    vscode.commands.registerCommand('codehelm.debug.captureContext', async () => {
       debugOutput.show(true);
       const attachments = await captureContext();
       debugOutput.appendLine(JSON.stringify(attachments, null, 2));

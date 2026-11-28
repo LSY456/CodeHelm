@@ -64,7 +64,7 @@ describe('assertPathInside canonical 护栏（防符号链接/联结逃逸）', 
   let symlinkSupported = false;
 
   beforeAll(() => {
-    const base = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-paths-'));
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), 'codehelm-paths-'));
     root = path.join(base, 'workspace');
     outside = path.join(base, 'outside');
     fs.mkdirSync(root, { recursive: true });
@@ -236,7 +236,7 @@ describe('assertPathInsideAny 多根护栏', () => {
   let outside = '';
 
   beforeAll(() => {
-    base = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-multiroot-'));
+    base = fs.mkdtempSync(path.join(os.tmpdir(), 'codehelm-multiroot-'));
     rootA = path.join(base, 'a');
     rootB = path.join(base, 'b');
     outside = path.join(base, 'outside');

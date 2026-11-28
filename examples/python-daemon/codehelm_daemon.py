@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""dsh Agent Daemon 的**第二实现**（Python 3 + 仅标准库）。
+"""CodeHelm Daemon 的**第二实现**（Python 3 + 仅标准库）。
 
-存在的唯一理由：证明 dsh 协议是**可插拔契约**，而不是"只有内置那个 Node 参考 daemon 能用"。
+存在的唯一理由：证明 CodeHelm 协议是**可插拔契约**，而不是"只有内置那个 Node 参考 daemon 能用"。
 它刻意换了一门语言、不依赖任何第三方包（连 WebSocket 服务端都是手写的 RFC 6455 子集），
 因此如果它能被 VSCode 扩展侧正常驱动，就说明协议本身没有泄露实现细节。
 
@@ -13,10 +13,10 @@
 断线续跑、轨迹持久化、多会话并发。这些都不影响"协议可插拔"的证明。
 
 用法：
-  DSH_DAEMON_TOKEN=<token> python3 dsh_daemon.py \\
+  CODEHELM_DAEMON_TOKEN=<token> python3 codehelm_daemon.py \\
       [--port 0] [--port-file <path>] [--workspace <path>] [--name py-ref]
 
-端口就绪后向 stdout 打印一行 `DSH_DAEMON_PORT=<port>`（与协议 §1 一致）。
+端口就绪后向 stdout 打印一行 `CODEHELM_DAEMON_PORT=<port>`（与协议 §1 一致）。
 """
 
 import base64
@@ -356,9 +356,9 @@ def parse_args(argv):
 
 def main() -> int:
     args = parse_args(sys.argv[1:])
-    token = os.environ.get("DSH_DAEMON_TOKEN") or ""
+    token = os.environ.get("CODEHELM_DAEMON_TOKEN") or ""
     if not token:
-        print("[py-ref-daemon] 缺少 token：请设置 DSH_DAEMON_TOKEN 环境变量。", file=sys.stderr)
+        print("[py-ref-daemon] 缺少 token：请设置 CODEHELM_DAEMON_TOKEN 环境变量。", file=sys.stderr)
         return 1
 
     daemon = Daemon(token=token, workspace=args["workspace"], name=args["name"])
@@ -367,7 +367,7 @@ def main() -> int:
     srv.bind(("127.0.0.1", args["port"]))
     srv.listen(8)
     port = srv.getsockname()[1]
-    print(f"DSH_DAEMON_PORT={port}", flush=True)
+    print(f"CODEHELM_DAEMON_PORT={port}", flush=True)
     print(f"[{args['name']}] listening on ws://127.0.0.1:{port} (workspace: {daemon.workspace})", flush=True)
     if args["port_file"]:
         os.makedirs(os.path.dirname(args["port_file"]), exist_ok=True)

@@ -18,7 +18,7 @@ const template = readFileSync(path.join(process.cwd(), 'media', 'webview.html'),
 
 const PARTS = {
   nonce: 'nonce-abc123',
-  css: ':root { --dsh-role-col: 20px; }\nbody { color: red; }',
+  css: ':root { --codehelm-role-col: 20px; }\nbody { color: red; }',
   cspSource: 'https://file+.vscode-resource.vscode-cdn.net',
   jsUri: 'https://file+.vscode-resource.vscode-cdn.net/c%3A/x/out/media/webview.js?v=deadbeef',
 };
@@ -37,7 +37,7 @@ describe('renderWebviewHtml', () => {
       expect(html).not.toContain(p);
     }
     expect(html).not.toContain('<!--'); // 注释是写给模板读者的，不进运行时产物
-    expect(html).toContain('<title>dsh Agent</title>');
+    expect(html).toContain('<title>CodeHelm</title>');
   });
 
   it('样式内联进带 nonce 的 <style>，不再引用外部样式表', () => {

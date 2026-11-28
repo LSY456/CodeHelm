@@ -3,7 +3,7 @@
  *
  * 要钉住的核心不变式：**拦下来的时候，一个配置项都还没被读**。
  * 这两道门之所以是 P0：`start()` 是唯一会 spawn 子进程的入口（`restart()` 也走它），
- * 而"要执行的命令"来自配置项 `dsh.daemon.command` —— 门开在配置之前，恶意/异常的工作区
+ * 而"要执行的命令"来自配置项 `codehelm.daemon.command` —— 门开在配置之前，恶意/异常的工作区
  * 才无从注入；门开在配置之后，就只是个提示而已。
  *
  * 环境说明：本仓库没有 vitest alias 配置，扩展侧模块（import vscode）在这里统一靠
@@ -76,7 +76,7 @@ describe('DaemonManager：工作区信任门禁（P0-1）', () => {
 
     expect(m.getStatus().status).toBe('restricted');
     expect(m.getStatus().detail).toContain('信任此工作区');
-    // 关键不变式：连 dsh.daemon.command 都没被读到，恶意工作区无从注入要执行的进程
+    // 关键不变式：连 codehelm.daemon.command 都没被读到，恶意工作区无从注入要执行的进程
     expect(read).toEqual([]);
   });
 
@@ -194,7 +194,7 @@ describe('splitCommandLine：解析用户配置的外部 daemon 启动命令', (
 describe('isDshDaemonCommandLine：回收陈旧 daemon 前的身份核对', () => {
   // 用真实的 VSIX 安装布局：安装根下按版本分目录，升级后旧目录还留在那里
   const EXT_ROOT = '/home/u/.vscode/extensions';
-  const EXT = `${EXT_ROOT}/pub.dsh-0.9.0`;
+  const EXT = `${EXT_ROOT}/pub.codehelm-0.9.0`;
   const ROOT = '/home/u/proj';
 
   it('认出本扩展当前目录拉起的 daemon', () => {
@@ -211,7 +211,7 @@ describe('isDshDaemonCommandLine：回收陈旧 daemon 前的身份核对', () =
     // 陈旧 daemon 的意义就在这里：它跑在上一版目录里，只比完整路径会漏掉它
     expect(
       isDshDaemonCommandLine(
-        `node ${EXT_ROOT}/pub.dsh-0.8.0/out/daemon/index.js --port 0 --workspace ${ROOT}`,
+        `node ${EXT_ROOT}/pub.codehelm-0.8.0/out/daemon/index.js --port 0 --workspace ${ROOT}`,
         EXT,
         ROOT,
       ),
@@ -221,9 +221,9 @@ describe('isDshDaemonCommandLine：回收陈旧 daemon 前的身份核对', () =
   it('Windows 反斜杠路径同样识别（大小写与分隔符统一归一化）', () => {
     expect(
       isDshDaemonCommandLine(
-        'node.exe C:\\Users\\u\\.vscode\\extensions\\pub.dsh-0.9.0\\out\\daemon\\index.js ' +
+        'node.exe C:\\Users\\u\\.vscode\\extensions\\pub.codehelm-0.9.0\\out\\daemon\\index.js ' +
           '--port 0 --workspace C:\\Users\\u\\Proj',
-        'C:\\Users\\u\\.vscode\\extensions\\pub.dsh-0.9.0',
+        'C:\\Users\\u\\.vscode\\extensions\\pub.codehelm-0.9.0',
         'c:\\users\\u\\proj',
       ),
     ).toBe(true);
@@ -297,7 +297,7 @@ describe('recycleStaleDaemon：杀进程前先验身份（失败关闭）', () =
   }
 
   function writePortFile(dir: string, pid: number): string {
-    const dsh = path.join(dir, '.dsh');
+    const dsh = path.join(dir, '.codehelm');
     fs.mkdirSync(dsh, { recursive: true });
     const file = path.join(dsh, 'daemon.json');
     fs.writeFileSync(file, JSON.stringify({ port: 12345, pid }), 'utf8');
@@ -305,7 +305,7 @@ describe('recycleStaleDaemon：杀进程前先验身份（失败关闭）', () =
   }
 
   function withTmpDir<T>(fn: (dir: string) => Promise<T>): Promise<T> {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-recycle-'));
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'codehelm-recycle-'));
     return fn(dir).finally(() => {
       try {
         fs.rmSync(dir, { recursive: true, force: true });
@@ -364,7 +364,7 @@ describe('recycleStaleDaemon：杀进程前先验身份（失败关闭）', () =
     });
   });
 
-  it('确认为 dsh daemon 进程：才真的结束它', async () => {
+  it('确认为 CodeHelm daemon 进程：才真的结束它', async () => {
     await withTmpDir(async (dir) => {
       writePortFile(dir, 4244);
       const kill = vi.spyOn(process, 'kill').mockImplementation(() => true);
@@ -416,7 +416,7 @@ describe('recycleStaleDaemon：杀进程前先验身份（失败关闭）', () =
 
   it('端口文件缺失或损坏：不抛错、不 kill', async () => {
     await withTmpDir(async (dir) => {
-      const dsh = path.join(dir, '.dsh');
+      const dsh = path.join(dir, '.codehelm');
       fs.mkdirSync(dsh, { recursive: true });
       fs.writeFileSync(path.join(dsh, 'daemon.json'), 'not json', 'utf8');
       const kill = vi.spyOn(process, 'kill').mockImplementation(() => true);
@@ -448,7 +448,7 @@ describe('recycleStaleDaemon：杀进程前先验身份（失败关闭）', () =
  */
 describe('buildDaemonArgs：多根时每个文件夹都要进 argv', () => {
   it('N 个根 → N 组 `--workspace <dir>`，顺序与 roots 一致（第一个即主根）', () => {
-    const args = buildDaemonArgs('/ext/out/daemon/index.js', '/a/.dsh/daemon.json', [
+    const args = buildDaemonArgs('/ext/out/daemon/index.js', '/a/.codehelm/daemon.json', [
       '/a',
       '/b',
       '/c',
@@ -458,7 +458,7 @@ describe('buildDaemonArgs：多根时每个文件夹都要进 argv', () => {
       '--port',
       '0',
       '--port-file',
-      '/a/.dsh/daemon.json',
+      '/a/.codehelm/daemon.json',
       '--workspace',
       '/a',
       '--workspace',
@@ -469,14 +469,16 @@ describe('buildDaemonArgs：多根时每个文件夹都要进 argv', () => {
   });
 
   it('单根时与旧参数形态逐字一致（多根改造不得改变单根行为）', () => {
-    expect(buildDaemonArgs('/ext/out/daemon/index.js', '/a/.dsh/daemon.json', ['/a'])).toEqual([
-      '/ext/out/daemon/index.js',
-      '--port',
-      '0',
-      '--port-file',
-      '/a/.dsh/daemon.json',
-      '--workspace',
-      '/a',
-    ]);
+    expect(buildDaemonArgs('/ext/out/daemon/index.js', '/a/.codehelm/daemon.json', ['/a'])).toEqual(
+      [
+        '/ext/out/daemon/index.js',
+        '--port',
+        '0',
+        '--port-file',
+        '/a/.codehelm/daemon.json',
+        '--workspace',
+        '/a',
+      ],
+    );
   });
 });

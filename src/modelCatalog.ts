@@ -20,6 +20,8 @@
  * 发请求的部分在 `modelCatalogFetch.ts`，面板接线在 `webviewPanel.ts`。
  */
 
+import { isLoopbackBaseUrl } from './modelPresets';
+
 /** 内置快照用的默认模型名 = DeepSeek 官方 "Your First API Call" 的首个推荐值。 */
 export const DEFAULT_MODEL_ID = 'deepseek-flash';
 
@@ -146,6 +148,11 @@ export function modelEndpointCandidates(baseURL?: string): string[] {
   const out = [`${base}/models`];
   const stripped = base.replace(/\/(?:v1|anthropic)$/i, '');
   if (stripped !== base) out.push(`${stripped}/models`);
+  // 本机回环服务（如 Ollama）：补充原生 `/api/tags` 兜底，兼容未开启或旧版 `/v1/models` 的场景
+  if (isLoopbackBaseUrl(base)) {
+    const tags = `${stripped}/api/tags`;
+    if (!out.includes(tags)) out.push(tags);
+  }
   return out;
 }
 
@@ -154,19 +161,23 @@ export function modelEndpointCandidates(baseURL?: string): string[] {
 // ---------------------------------------------------------------------------
 
 /**
- * 解析 `/models` 响应，取出模型 id。
- * 兼容 `{data:[{id}]}`（OpenAI 规范）、`{data:["id"]}`、`{models:[...]}` 与裸数组；
+ * 解析 `/models` 或 Ollama `/api/tags` 响应，取出模型 id。
+ * 兼容 `{data:[{id}]}`（OpenAI 规范）、`{data:["id"]}`、`{models:[{id|name|model}]}` 与裸数组；
  * 去空白、去重、保序；形状不对时返回空数组（由调用方按 bad-payload 处理）。
  */
 export function parseModelIds(payload: unknown): string[] {
-  const raw = pickRawModelList(payload);
+  const picked = pickRawModelList(payload);
   const out: string[] = [];
-  for (const item of raw) {
+  for (const item of picked.items) {
     let id = '';
     if (typeof item === 'string') id = item;
     else if (item && typeof item === 'object') {
-      const candidate = (item as { id?: unknown }).id;
-      if (typeof candidate === 'string') id = candidate;
+      const rec = item as { id?: unknown; name?: unknown; model?: unknown };
+      if (typeof rec.id === 'string') id = rec.id;
+      else if (picked.allowName) {
+        if (typeof rec.name === 'string') id = rec.name;
+        else if (typeof rec.model === 'string') id = rec.model;
+      }
     }
     const trimmed = id.trim();
     if (trimmed && out.indexOf(trimmed) < 0) out.push(trimmed);
@@ -174,14 +185,15 @@ export function parseModelIds(payload: unknown): string[] {
   return out;
 }
 
-function pickRawModelList(payload: unknown): unknown[] {
-  if (Array.isArray(payload)) return payload;
+function pickRawModelList(payload: unknown): { items: unknown[]; allowName: boolean } {
+  if (Array.isArray(payload)) return { items: payload, allowName: false };
   if (payload && typeof payload === 'object') {
     const obj = payload as { data?: unknown; models?: unknown };
-    if (Array.isArray(obj.data)) return obj.data;
-    if (Array.isArray(obj.models)) return obj.models;
+    if (Array.isArray(obj.data)) return { items: obj.data, allowName: false };
+    // Ollama `/api/tags` 返回 `{ models: [{ name: "qwen2.5-coder:7b", model: "..." }] }`
+    if (Array.isArray(obj.models)) return { items: obj.models, allowName: true };
   }
-  return [];
+  return { items: [], allowName: false };
 }
 
 /**
@@ -225,13 +237,19 @@ export function isModelCatalogCacheFresh(
  */
 export function buildModelCatalog(input: {
   current?: string;
-  /** 来自在线（或在线缓存）的 id 列表；空/未传则用内置快照 */
+  /** 来自在线（或在线缓存）的 id 列表；空/未传则用兜底快照 */
   live?: string[];
+  /** 可选：当前服务商预设的内置兜底列表（缺省回落 DeepSeek 快照） */
+  fallbackModels?: readonly BuiltinModel[];
   meta: ModelCatalogMeta;
 }): ModelCatalog {
+  const fallback =
+    input.fallbackModels && input.fallbackModels.length > 0
+      ? input.fallbackModels
+      : BUILTIN_DEEPSEEK_MODELS;
   const liveIds = (input.live ?? []).filter((id) => typeof id === 'string' && id.trim() !== '');
   const useLive = liveIds.length > 0;
-  const sourceIds = useLive ? liveIds : BUILTIN_DEEPSEEK_MODELS.map((m) => m.id);
+  const sourceIds = useLive ? liveIds : fallback.map((m) => m.id);
 
   const models: ModelOption[] = [];
   const seen = new Set<string>();
@@ -242,7 +260,7 @@ export function buildModelCatalog(input: {
     models.push({
       id,
       // 在线拉回来的 id 若在内置表里认识，就沿用那条更友好的文案
-      label: builtinLabelOf(id) ?? id,
+      label: builtinLabelOf(id, fallback) ?? id,
       source: useLive ? 'live' : 'builtin',
     });
   }
@@ -264,8 +282,10 @@ export function buildModelCatalog(input: {
   return { models, hint: describeModelCatalog(input.meta, models, current) };
 }
 
-function builtinLabelOf(id: string): string | undefined {
-  return BUILTIN_DEEPSEEK_MODELS.find((m) => m.id === id)?.label;
+function builtinLabelOf(id: string, list: readonly BuiltinModel[]): string | undefined {
+  return (
+    list.find((m) => m.id === id)?.label ?? BUILTIN_DEEPSEEK_MODELS.find((m) => m.id === id)?.label
+  );
 }
 
 /** 失败原因 → 人话（文案唯一出口；不含任何凭据信息）。 */
@@ -291,13 +311,19 @@ function describeModelCatalog(
   current: string,
 ): string {
   const count = models.length;
+  const isLocalHost = /^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(meta.endpointHost);
   let head: string;
   if (meta.source === 'live')
-    head = `已从 ${meta.endpointHost} 在线更新模型列表（${count} 个可选）`;
+    head = isLocalHost
+      ? `已自动发现本机模型（${meta.endpointHost}，${count} 个可用）`
+      : `已从 ${meta.endpointHost} 在线更新模型列表（${count} 个可选）`;
   else if (meta.source === 'cache')
     head = `模型列表来自 ${meta.endpointHost} 的在线缓存（${count} 个可选）`;
   else if (meta.failure) {
-    head = `未能获取在线模型列表：${describeFetchFailure(meta.failure, meta.failureDetail)}；用内置快照（${BUILTIN_AS_OF}）`;
+    head =
+      isLocalHost && (meta.failure === 'network' || meta.failure === 'timeout')
+        ? `未检测到本机模型服务（${meta.endpointHost}），请先启动 Ollama 等本地服务；暂显常用候选`
+        : `未能获取在线模型列表：${describeFetchFailure(meta.failure, meta.failureDetail)}；用内置快照（${BUILTIN_AS_OF}）`;
   } else head = `内置快照（${BUILTIN_AS_OF}）`;
 
   const preserved =

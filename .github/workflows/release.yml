@@ -55,3 +55,17 @@ jobs:
           generate_release_notes: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # 可选：在仓库 Secrets 配置 VSCE_PAT 后，打 tag 自动同步发布到 VS Code Marketplace
+      - name: Publish to VS Code Marketplace
+        if: ${{ secrets.VSCE_PAT != '' }}
+        env:
+          VSCE_PAT: ${{ secrets.VSCE_PAT }}
+        run: npx vsce publish --packagePath dist/*.vsix -p "$VSCE_PAT"
+
+      # 可选：在仓库 Secrets 配置 OVSX_PAT 后，打 tag 自动同步发布到 Open VSX（Cursor / VSCodium 等）
+      - name: Publish to Open VSX
+        if: ${{ secrets.OVSX_PAT != '' }}
+        env:
+          OVSX_PAT: ${{ secrets.OVSX_PAT }}
+        run: npx ovsx publish dist/*.vsix -p "$OVSX_PAT"

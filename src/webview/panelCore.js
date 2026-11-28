@@ -56,6 +56,9 @@ export function createPanel() {
     btnSend: $('btn-send'),
     btnCancel: $('btn-cancel'),
     composerBox: $('composer-box'),
+    mentionMenu: $('mention-menu'),
+    mentionStaging: $('mention-staging'),
+    btnMention: $('btn-mention'),
     btnAttach: $('btn-attach'),
     fileInput: $('file-input', HTMLInputElement),
     btnNew: $('btn-new'),
@@ -71,6 +74,11 @@ export function createPanel() {
     btnSettings: $('btn-settings'),
     settingsPanel: $('settings-panel'),
     settingsForm: $('settings-form'),
+    providerPresetsEl: $('provider-presets'),
+    presetDescEl: $('preset-desc'),
+    apiKeyHintEl: $('apikey-hint'),
+    btnRefreshModels: $('btn-refresh-models', HTMLButtonElement),
+    settingsAdvancedEl: $('settings-advanced', HTMLDetailsElement),
     inpApiKey: $('inp-apikey', HTMLInputElement),
     inpModel: $('inp-model', HTMLInputElement),
     modelHintEl: $('model-catalog-hint'),
@@ -185,6 +193,18 @@ export function createPanel() {
     inFlightImageIds: [],
     imageSeq: 0,
     noticeTimer: null,
+
+    // `@` 上下文引用
+    stagedMentions: [],
+    inFlightMentions: false,
+    mentionTrigger: null,
+    mentionItems: [],
+    mentionActiveIdx: 0,
+    mentionTimer: null,
+
+    // 设置面板服务商预设态
+    activePresetId: 'deepseek',
+    hasApiKey: false,
   };
 
   // -------------------------------------------------------------------------

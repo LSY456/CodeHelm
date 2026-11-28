@@ -12,7 +12,7 @@
  * 看起来像打包坏了，实际是目录不存在。这里顺手 mkdir。
  *
  * 用法：`node scripts/packageVsix.js [--out <文件路径>]`
- *   缺省输出 `dist/vscode-dsh-<package.json 的 version>.vsix`。
+ *   缺省输出 `dist/codehelm-<package.json 的 version>.vsix`。
  *   `--out` 供测试用（不必为了验证覆盖掉 dist/ 里的正式产物）。
  *
  * 注意 `vsce package` 会触发 `vscode:prepublish`（= `npm run build`），所以不需要先手动 build。
@@ -36,7 +36,7 @@ function resolveOut(argv) {
     return path.resolve(v);
   }
   const { version } = require(path.join(ROOT, 'package.json'));
-  return path.join(ROOT, 'dist', `vscode-dsh-${version}.vsix`);
+  return path.join(ROOT, 'dist', `codehelm-${version}.vsix`);
 }
 
 const out = resolveOut(process.argv.slice(2));

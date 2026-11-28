@@ -7,7 +7,7 @@ import { buildMemorySection, MemoryStore, normalizeMemoryText } from './memorySt
 
 let root = '';
 beforeAll(() => {
-  root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-memory-'));
+  root = fs.mkdtempSync(path.join(os.tmpdir(), 'codehelm-memory-'));
 });
 afterAll(() => {
   try {

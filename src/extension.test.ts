@@ -8,7 +8,7 @@
  *  2. **状态栏的三态**：正常连接、受限模式（未信任工作区）、信任恢复。受限模式是
  *     "缺一个前置条件"，文案必须给**动作**（去信任）而不是把内部枚举 `restricted` 丢给用户，
  *     点击目标也必须是信任入口；信任恢复后还要把颜色与命令收回去。
- * 另外 `dsh.sendSelection` 的提示词拼装是纯逻辑，也一并锁住。
+ * 另外 `codehelm.sendSelection` 的提示词拼装是纯逻辑，也一并锁住。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import * as fs from 'fs';
@@ -43,7 +43,7 @@ const h = vi.hoisted(() => {
     diffs: [] as Array<{ registered: number }>,
     dirty: [] as Array<{ disposed: number }>,
     trustHandlers: [] as Array<() => void>,
-    /** 配置变更监听器（dsh.log.level 热切换用） */
+    /** 配置变更监听器（codehelm.log.level 热切换用） */
     configHandlers: [] as Array<(e: { affectsConfiguration(section: string): boolean }) => void>,
     isTrusted: true,
     /** 当前活动编辑器（sendSelection 读它） */
@@ -57,6 +57,26 @@ vi.mock('vscode', () => ({
   StatusBarAlignment: { Left: 1 },
   ProgressLocation: { Notification: 15 },
   ConfigurationTarget: { Global: 1 },
+  CodeActionKind: { QuickFix: 'quickfix' },
+  DiagnosticSeverity: { Error: 0, Warning: 1, Information: 2, Hint: 3 },
+  CodeAction: class {
+    title: string;
+    kind: unknown;
+    diagnostics?: unknown[];
+    command?: unknown;
+    constructor(title: string, kind: unknown) {
+      this.title = title;
+      this.kind = kind;
+    }
+  },
+  Range: class {
+    constructor(
+      public startLine: number,
+      public startChar: number,
+      public endLine: number,
+      public endChar: number,
+    ) {}
+  },
   ThemeColor: class {
     id: string;
     constructor(id: string) {
@@ -146,6 +166,9 @@ vi.mock('vscode', () => ({
       return { dispose() {} };
     },
   },
+  languages: {
+    registerCodeActionsProvider: () => ({ dispose() {} }),
+  },
 }));
 
 vi.mock('./daemonManager', () => ({
@@ -208,7 +231,7 @@ vi.mock('./webviewPanel', () => ({
 }));
 
 vi.mock('./diffProvider', () => ({
-  DshDiffManager: class {
+  CodeHelmDiffManager: class {
     private rec = { registered: 0 };
     constructor() {
       h.diffs.push(this.rec);
@@ -218,10 +241,10 @@ vi.mock('./diffProvider', () => ({
       // 真实的注册逻辑有自己的单测（diffProvider.test.ts）；这里只把 4 个 Diff 命令
       // 登记进同一张表，让"声明 vs 实现"的断言看得到全貌
       for (const id of [
-        'dsh.diff.open',
-        'dsh.diff.accept',
-        'dsh.diff.reject',
-        'dsh.diff.applyEdited',
+        'codehelm.diff.open',
+        'codehelm.diff.accept',
+        'codehelm.diff.reject',
+        'codehelm.diff.applyEdited',
       ]) {
         h.commands.set(id, () => undefined);
       }
@@ -326,18 +349,18 @@ describe('extension：状态栏三态', () => {
   it('已连接：文案给中文字面，原始枚举留在 tooltip 里', () => {
     activateWith(true);
     h.daemons[0].onStatusCb!({ status: 'connected', detail: '127.0.0.1:1' });
-    expect(statusBar().text).toContain('dsh: ');
+    expect(statusBar().text).toContain('CodeHelm: ');
     expect(statusBar().text).toContain('$(circle-filled)');
     expect(statusBar().tooltip).toContain('connected');
-    expect(statusBar().command).toBe('dsh.openPanel');
+    expect(statusBar().command).toBe('codehelm.openPanel');
     expect(statusBar().shown).toBeGreaterThan(0);
   });
 
   it('未受信任：给动作而不是内部枚举，点击进信任入口并带警示色', () => {
     activateWith(false);
     h.daemons[0].onStatusCb!({ status: 'restricted', detail: '工作区未受信任' });
-    expect(statusBar().text).toBe('$(lock) dsh: 需要信任此工作区');
-    expect(statusBar().command).toBe('dsh.trustWorkspace');
+    expect(statusBar().text).toBe('$(lock) CodeHelm: 需要信任此工作区');
+    expect(statusBar().command).toBe('codehelm.trustWorkspace');
     expect(statusBar().backgroundColor).toEqual({ id: 'statusBarItem.warningBackground' });
   });
 
@@ -347,18 +370,18 @@ describe('extension：状态栏三态', () => {
     h.isTrusted = true;
     for (const fn of h.trustHandlers) fn();
     expect(statusBar().backgroundColor).toBeUndefined();
-    expect(statusBar().command).toBe('dsh.openPanel');
+    expect(statusBar().command).toBe('codehelm.openPanel');
     // 信任之后必须真的把 daemon 拉起来：否则用户信任完还得手动重启窗口
     expect(h.daemons[0].startCount).toBe(2);
     expect(h.panels[0].trustNotices).toBe(1);
   });
 });
 
-describe('extension：dsh.sendSelection 的提示词', () => {
+describe('extension：codehelm.sendSelection 的提示词', () => {
   async function runSend(editor: unknown) {
     activateWith(true);
     h.editor = editor;
-    await h.commands.get('dsh.sendSelection')!();
+    await h.commands.get('codehelm.sendSelection')!();
     return h.panels[0].sentPrompts.at(-1) as string;
   }
 
@@ -389,18 +412,18 @@ describe('extension：dsh.sendSelection 的提示词', () => {
   });
 });
 
-describe('extension：dsh.log.level 改完立即生效', () => {
-  it('只对点名 dsh.log.level 的变更重读级别，其它配置项不触发', () => {
+describe('extension：codehelm.log.level 改完立即生效', () => {
+  it('只对点名 codehelm.log.level 的变更重读级别，其它配置项不触发', () => {
     activateWith(true);
     // 旧实现的真实问题：logger.setLevel 全仓没有调用点，改完配置必须重载窗口。
     // 这里的断言锁的是"接线在"，不是 setLevel 本身（后者由 logger.test.ts 覆盖）。
     const spy = vi.spyOn(logger, 'syncLevelFromConfig');
     expect(h.configHandlers).toHaveLength(1);
 
-    h.configHandlers[0]({ affectsConfiguration: (s) => s === 'dsh.model.temperature' });
+    h.configHandlers[0]({ affectsConfiguration: (s) => s === 'codehelm.model.temperature' });
     expect(spy).not.toHaveBeenCalled();
 
-    h.configHandlers[0]({ affectsConfiguration: (s) => s === 'dsh.log.level' });
+    h.configHandlers[0]({ affectsConfiguration: (s) => s === 'codehelm.log.level' });
     expect(spy).toHaveBeenCalledTimes(1);
 
     spy.mockRestore();

@@ -15,8 +15,8 @@ let tmp: string;
 let trustFile: string;
 
 beforeAll(() => {
-  tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-trust-'));
-  trustFile = path.join(tmp, '.dsh', 'trust.json'); // 真实布局：<workspace>/.dsh/trust.json
+  tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'codehelm-trust-'));
+  trustFile = path.join(tmp, '.codehelm', 'trust.json'); // 真实布局：<workspace>/.codehelm/trust.json
 });
 afterAll(() => {
   try {
@@ -174,8 +174,8 @@ describe('TrustStore：持久化与生命周期（真实使用）', () => {
     expect(reloaded.list().some((r) => r.pattern === 'npm run')).toBe(true);
   });
 
-  it('持久化文件 0600 且位于 .dsh 下，用户可审阅', () => {
-    expect(trustFile.includes('.dsh')).toBe(true); // 调用方用 .dsh/trust.json
+  it('持久化文件 0600 且位于 .codehelm 下，用户可审阅', () => {
+    expect(trustFile.includes('.codehelm')).toBe(true); // 调用方用 .codehelm/trust.json
     const raw = JSON.parse(fs.readFileSync(trustFile, 'utf8')) as { rules?: unknown[] };
     expect(Array.isArray(raw.rules)).toBe(true);
   });
@@ -233,7 +233,7 @@ describe('复合命令：命令拼接不得命中前缀规则', () => {
       'npm run build `whoami`',
       'npm run build $(whoami)',
       'npm run build > .env',
-      'npm run build < .dsh/trust.json',
+      'npm run build < .codehelm/trust.json',
     ];
     for (const cmd of samples) {
       expect(ruleMatches(prefix, cmd)).toBe(false);

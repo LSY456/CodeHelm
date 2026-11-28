@@ -115,7 +115,7 @@ export interface RealAgentConfig {
 let fallbackStepCounter = 0;
 
 const SYSTEM_PROMPT = [
-  '你是 dsh，运行在 VSCode 扩展中的编程智能体。你通过工具与工作区交互，并遵守以下规则：',
+  '你是 CodeHelm，运行在 VSCode 扩展中的编程智能体。你通过工具与工作区交互，并遵守以下规则：',
   '',
   '1. 需要读取文件时调用工具 read_file（配合 grep 定位的 文件:行号，用 startLine/endLine 精读片段）；',
   '   列出目录调用 list_dir；按文件名定位文件调用 glob（如 `*.ts`）；跨文件搜索关键字调用 grep。',
@@ -244,14 +244,14 @@ const TOOL_DEFINITIONS: ToolDefinition[] = [
  * 长期记忆工具。**故意不放进 `TOOL_DEFINITIONS`**：
  * 那个数组同时是「全部工具」与「计划模式的只读子集」的来源，把 `remember` 塞进去会让它
  * 自动出现在计划阶段的工具清单里 —— 而计划模式的承诺是"批准前不改动任何东西"，
- * 写 `.dsh/memory.json` 也是改动。
+ * 写 `.codehelm/memory.json` 也是改动。
  *
  * 只在这个连接确实提供记忆层时才拼进工具清单（见 runRealAgent）。
  */
 const REMEMBER_TOOL: ToolDefinition = {
   name: 'remember',
   description:
-    '把一条**跨会话仍然成立**的用户偏好或项目约定记入长期记忆（写入 .dsh/memory.json，需用户确认）。' +
+    '把一条**跨会话仍然成立**的用户偏好或项目约定记入长期记忆（写入 .codehelm/memory.json，需用户确认）。' +
     '只在用户明确要求记住、或明确表达了一条长期约束时调用；一次只记一条，用一句话写清结论。' +
     '临时任务细节、当前文件的实现细节、能从代码里直接读到的内容都不要记 —— 记忆每轮都会重发，' +
     '多记一条就是给之后每一场会话增加固定开销。',
@@ -433,7 +433,7 @@ export async function runRealAgent(
    * 收束请求复用同一条通路，保证流式渲染与结束时的定妆完全一致。
    *
    * 正文增量会先过一遍围栏过滤器：模型把工具调用写在正文里（```toolcall / ```json），
-   * 原样推出的话每轮调用的原始 JSON 会永久留在答案气泡里，还会被扩展写进 `.dsh/history.json`。
+   * 原样推出的话每轮调用的原始 JSON 会永久留在答案气泡里，还会被扩展写进 `.codehelm/history.json`。
    * 过滤器只吞「确实解析成工具调用」的块（见 toolcall.ts），代码块与普通 JSON 不受影响。
    */
   const streamChunk = (c: StreamChunk) => {
@@ -490,7 +490,7 @@ export async function runRealAgent(
   const writeFailureNotice = (streak: number) =>
     `\n\n> ⚠️ 写入类工具连续失败 ${streak} 次（阈值 ${maxWriteFailures}），已停止继续尝试修改文件。\n` +
     '> 每次失败的具体原因见上方对应的工具行。\n' +
-    '> 你可以确认文件路径与原文后再发一条消息，或在设置里调整 `dsh.agent.maxWriteFailures`。\n\n';
+    '> 你可以确认文件路径与原文后再发一条消息，或在设置里调整 `codehelm.agent.maxWriteFailures`。\n\n';
 
   /**
    * 累计 token 预算达上限时的收尾文案。
@@ -501,7 +501,7 @@ export async function runRealAgent(
   const tokenBudgetNotice = () =>
     `\n\n> ⚠️ 本场会话累计约 ${sessionTokens} token，已达上限（${configuredSessionTokens}）。\n` +
     '> 接下来不再调用工具，只基于已有信息给出结论。\n' +
-    '> 需要继续深入可以新开一场对话，或在设置里调整 `dsh.agent.maxSessionTokens`。\n\n';
+    '> 需要继续深入可以新开一场对话，或在设置里调整 `codehelm.agent.maxSessionTokens`。\n\n';
 
   /**
    * 本场会话的**可变**上下文预算，初值取自配置。
@@ -615,7 +615,7 @@ export async function runRealAgent(
       return true;
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      console.error(`[dsh-daemon] 收束回答失败（session=${ctx.sessionId}）：${msg}`);
+      console.error(`[codehelm-daemon] 收束回答失败（session=${ctx.sessionId}）：${msg}`);
       ctx.notify(EVENTS.Error, {
         sessionId: ctx.sessionId,
         code: ERROR_CODES.InternalError,
@@ -678,7 +678,7 @@ export async function runRealAgent(
         }
         if (failed) {
           console.error(
-            `[dsh-daemon] 计划阶段模型调用失败（session=${ctx.sessionId}）：${failed.message}`,
+            `[codehelm-daemon] 计划阶段模型调用失败（session=${ctx.sessionId}）：${failed.message}`,
           );
           ctx.notify(EVENTS.Error, {
             sessionId: ctx.sessionId,
@@ -737,7 +737,7 @@ export async function runRealAgent(
           }
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
-          console.error(`[dsh-daemon] 计划收束失败（session=${ctx.sessionId}）：${msg}`);
+          console.error(`[codehelm-daemon] 计划收束失败（session=${ctx.sessionId}）：${msg}`);
           ctx.notify(EVENTS.Error, {
             sessionId: ctx.sessionId,
             code: ERROR_CODES.InternalError,
@@ -882,9 +882,9 @@ export async function runRealAgent(
     if (streamFailed) {
       // 真机排查：daemon.log 此前只有启动行，模型失败的真实原因（HTTP 状态 / 上游原文）
       // 既不落盘也不进会话历史，事后完全无法诊断。这里 console.error 会被 logFile 的 tee
-      // 镜像到 <workspace>/.dsh/logs/daemon.log。
+      // 镜像到 <workspace>/.codehelm/logs/daemon.log。
       console.error(
-        `[dsh-daemon] 模型调用失败（session=${ctx.sessionId}，第 ${round + 1}/${maxRounds} 轮）：${streamFailed.message}`,
+        `[codehelm-daemon] 模型调用失败（session=${ctx.sessionId}，第 ${round + 1}/${maxRounds} 轮）：${streamFailed.message}`,
       );
       ctx.notify(EVENTS.Error, {
         sessionId: ctx.sessionId,
@@ -1346,7 +1346,7 @@ async function dispatchTool(
       input: { text },
       risk: 'low',
       reason:
-        '模型希望把这条内容记入长期记忆：确认后它会写进 .dsh/memory.json，之后每场会话开始都带上。',
+        '模型希望把这条内容记入长期记忆：确认后它会写进 .codehelm/memory.json，之后每场会话开始都带上。',
       // 刻意不给 trustKind：记忆没有"同类不再问"的粒度，每一条都必须单独看过
     };
     ctx.notify(EVENTS.ApprovalRequest, memoryApproval);
@@ -1667,7 +1667,7 @@ export async function generateTitle(model: ChatModel, prompt: string): Promise<s
 // 这里原先还留着一份本地 48K 拷贝，数值虽相同，却是"第二份真相"，一并删掉。
 
 /**
- * 上下文预算的**下限**，与 `dsh.agent.maxContextTokens` 配置项的最小值保持一致。
+ * 上下文预算的**下限**，与 `codehelm.agent.maxContextTokens` 配置项的最小值保持一致。
  *
  * 413 降级时预算会被反复砍半，砍到这个值就不再往下：再低就只剩 system + user，
  * 已经不具备回答问题的信息量 —— 那样的"降级"等于清空上下文重问一遍。

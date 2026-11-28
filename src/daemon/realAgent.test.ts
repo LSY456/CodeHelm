@@ -28,7 +28,7 @@ import { PLAN_MODE_MARKER } from './planMode';
 let root = '';
 let file = '';
 beforeAll(() => {
-  root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-realagent-'));
+  root = fs.mkdtempSync(path.join(os.tmpdir(), 'codehelm-realagent-'));
   file = path.join(root, 'a.txt');
   fs.writeFileSync(file, 'TODO\nline2\n', 'utf8');
 });
@@ -1091,7 +1091,7 @@ describe('realAgent：工具轮次耗尽必须收束（不得静默结束）', (
  * 展示层剥离（回归）。
  *
  * 真实缺陷：模型把工具调用写在正文里，`streamChunk` 原样把它当 `message.delta` 推给面板，
- * 于是每轮调用的原始 JSON 永久留在答案气泡里（还进 `.dsh/history.json`）。
+ * 于是每轮调用的原始 JSON 永久留在答案气泡里（还进 `.codehelm/history.json`）。
  * 这里在**事件层**钉住症状：正文照常流式，围栏与原始 JSON 不得出现在 `message.delta` 里。
  */
 describe('realAgent：工具调用围栏不落进答案区', () => {
@@ -1273,7 +1273,7 @@ describe('realAgent：Plan 模式（P2-7）', () => {
     const execCall = rec.calls.find((c) => c.tools?.includes('write_file'))!;
     expect(execCall.messages[0].role).toBe('system');
     expect(execCall.messages[0].content).not.toContain(PLAN_MODE_MARKER);
-    expect(execCall.messages[0].content).toContain('你是 dsh');
+    expect(execCall.messages[0].content).toContain('你是 CodeHelm');
     // 调研阶段的上下文要留下（不然执行阶段会把同一批文件再读一遍）
     expect(
       execCall.messages.some((m) => contentToText(m.content).startsWith('【已批准的计划】')),
@@ -2134,10 +2134,10 @@ describe('realAgent：长期记忆', () => {
     const seen: SeenCall[] = [];
     await runRealAgent(ctx, baseParams, { model: recordingModel([{ content: '好的' }], seen) });
 
-    expect(seen[0].system).toContain('你是 dsh');
+    expect(seen[0].system).toContain('你是 CodeHelm');
     expect(seen[0].system).toContain('本项目用 pnpm');
     expect(seen[0].system.indexOf('本项目用 pnpm')).toBeGreaterThan(
-      seen[0].system.indexOf('你是 dsh'),
+      seen[0].system.indexOf('你是 CodeHelm'),
     );
   });
 
@@ -2146,7 +2146,7 @@ describe('realAgent：长期记忆', () => {
     const seen: SeenCall[] = [];
     await runRealAgent(ctx, baseParams, { model: recordingModel([{ content: '好的' }], seen) });
 
-    expect(seen[0].system).toContain('你是 dsh');
+    expect(seen[0].system).toContain('你是 CodeHelm');
     expect(seen[0].system).not.toContain('【长期记忆】');
   });
 

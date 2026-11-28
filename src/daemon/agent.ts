@@ -37,7 +37,7 @@ export interface AgentCapabilities {
 export interface AgentContext {
   sessionId: string;
   /**
-   * 主根：`.dsh/` 锚点、相对路径锚点、命令初始 cwd 都以它为准。
+   * 主根：`.codehelm/` 锚点、相对路径锚点、命令初始 cwd 都以它为准。
    *
    * 保留为必填的单值，是为了让所有 `path.join(ctx.workspaceRoot, …)` 兜底与文案
    * 不必改成「取数组第一个」——那些地方本来也只需要一个确定的目录。
@@ -94,7 +94,7 @@ export interface AgentContext {
   isPatchAppliedInEditor?(patchId: string): boolean;
   /**
    * P2-6 会话级回滚：在文件被改动之前记下改动前的内容，并附上本次写入的内容
-   * （server 注入，落 `.dsh/snapshots/<会话>/`）。未提供（测试里的裸 context）时自动退化为
+   * （server 注入，落 `.codehelm/snapshots/<会话>/`）。未提供（测试里的裸 context）时自动退化为
    * "不留快照"，回滚功能不可用但不影响写盘。
    */
   recordSnapshot?(
@@ -514,6 +514,6 @@ function extractPath(prompt: string): string | null {
 
 function buildNewContent(oldContent: string): string {
   const replaced = oldContent.replace(/TODO/g, 'DONE');
-  const banner = `\n// edited by dsh mock agent @ ${new Date().toISOString()}\n`;
+  const banner = `\n// edited by CodeHelm mock agent @ ${new Date().toISOString()}\n`;
   return replaced.endsWith('\n') ? replaced + banner : replaced + '\n' + banner;
 }

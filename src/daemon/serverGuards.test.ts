@@ -237,7 +237,7 @@ describe('pendingRespondError（P1-17 挂起项错误码映射）', () => {
  * 用真实临时目录测，因为判定依赖 canonicalize（解析符号链接）—— 假路径测不出这层。
  */
 describe('resolvePathWithin（P1-17 路径护栏）', () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-guard-'));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'codehelm-guard-'));
   const sub = path.join(root, 'sub');
   const other = path.join(root, 'other');
   fs.mkdirSync(sub, { recursive: true });
@@ -261,7 +261,7 @@ describe('resolvePathWithin（P1-17 路径护栏）', () => {
   });
 
   it('工作区外的路径 -> error（不抛，交给调用方映射成 PathOutsideWorkspace）', () => {
-    const outside = path.join(root, '..', `dsh-outside-${Date.now()}`);
+    const outside = path.join(root, '..', `codehelm-outside-${Date.now()}`);
     const r = resolvePathWithin(root, [], outside);
     expect('error' in r).toBe(true);
     expect((r as { error: string }).error).toContain('路径越界');
@@ -288,7 +288,7 @@ describe('resolvePathWithin（P1-17 路径护栏）', () => {
   });
 
   it('allowedDirs 指向工作区外时，该条目自身无效（不会反向放宽）', () => {
-    const outside = path.join(root, '..', `dsh-outside-${Date.now()}`);
+    const outside = path.join(root, '..', `codehelm-outside-${Date.now()}`);
     const r = resolvePathWithin(root, [outside], 'sub');
     expect('error' in r).toBe(true);
   });
@@ -306,7 +306,7 @@ describe('resolvePathWithin 多根', () => {
   let outsideDir = '';
 
   beforeAll(() => {
-    tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-guard-multi-'));
+    tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), 'codehelm-guard-multi-'));
     rootA = path.join(tmpBase, 'a');
     rootB = path.join(tmpBase, 'b');
     outsideDir = path.join(tmpBase, 'outside');

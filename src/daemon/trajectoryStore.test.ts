@@ -17,7 +17,7 @@ function rec(step: number, detail?: string): EventTrajectory {
 
 const bases: string[] = [];
 function mkBase(): string {
-  const b = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-traj-'));
+  const b = fs.mkdtempSync(path.join(os.tmpdir(), 'codehelm-traj-'));
   bases.push(b);
   return b;
 }
@@ -96,7 +96,7 @@ describe('redactSecrets', () => {
  *
  * 旧规则集只认 OpenAI `sk-`、GitHub 传统 Token、AWS AKIA、Slack、Bearer 与「键=值」形态，
  * 于是 Google API Key、GitHub fine-grained PAT、PEM 私钥会整段原样落进
- * `.dsh/trajectory/*.jsonl` —— 而轨迹是明文审计日志，落进去就等于泄了。
+ * `.codehelm/trajectory/*.jsonl` —— 而轨迹是明文审计日志，落进去就等于泄了。
  *
  * 这里既钉「认得出来」，也钉「不误伤」：脱敏一旦开始给正常输出打码，审计价值就没了。
  */
@@ -186,7 +186,7 @@ describe('redactSecrets：现代凭据格式', () => {
  *
  * 旧规则的取值部分是 `[^\s'"]+`，遇到第一个空格就收尾，于是
  * `password="my pass word 123"` 只会被脱成 `password="[REDACTED] pass word 123"` ——
- * 后半截明文照样落进 `.dsh/trajectory/*.jsonl`。这里钉住四种形状：成对引号、
+ * 后半截明文照样落进 `.codehelm/trajectory/*.jsonl`。这里钉住四种形状：成对引号、
  * 引号值后面还跟着参数、被截断的未闭合引号，以及 JSON 的「带引号键名」。
  * 末一条钉「不误伤」：脱敏一旦咬到正常日志，审计价值就没了。
  */
@@ -238,7 +238,7 @@ describe('redactSecrets：引号包裹的值', () => {
  * 将来加字段仍然会漏，而漏掉的后果是把凭据写进审计日志。
  */
 describe('轨迹结构化字段（P2-8）', () => {
-  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-traj-meta-'));
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'codehelm-traj-meta-'));
   afterAll(() => fs.rmSync(base, { recursive: true, force: true }));
 
   /** 落盘 -> 回读 -> 清掉该会话文件（各用例互不干扰）。 */

@@ -58,6 +58,7 @@ export function createEvents(ctx) {
     switch (method) {
       case 'user.message':
         api.commitStagedImages();
+        api.commitStagedMentions();
         api.resetTurn();
         api.addUser(params.text, params.attachments, params.planMode);
         break;
@@ -145,12 +146,15 @@ export function createEvents(ctx) {
         // 后台刷新回来的在线模型列表：只换选项，不动用户此刻的选择（见 applyModelOptions）
         api.applyModelOptions(params);
         break;
+      case 'mention.results':
+        api.renderMentionResults(params);
+        break;
       case 'balance.info':
         // 扩展本地事件：账户余额（状态行）。不可用时隐藏整块 chip
         api.setBalance(params);
         break;
       case 'settings.applied':
-        dom.settingsMsg.textContent = '已保存，重启 daemon 后生效。';
+        dom.settingsMsg.textContent = '配置已保存，点击重启后生效。';
         dom.btnSettingsRestart.hidden = false;
         dom.inpApiKey.value = '';
         break;
@@ -163,7 +167,7 @@ export function createEvents(ctx) {
         break;
       case 'daemon.restarted':
         dom.btnSettingsRestart.disabled = false;
-        dom.settingsMsg.textContent = 'daemon 已重启。';
+        dom.settingsMsg.textContent = '后台服务已重启并生效。';
         break;
       case 'error':
         api.setRunning(false);

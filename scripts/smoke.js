@@ -159,7 +159,7 @@ async function openSession(port, initializeParams) {
 /** 拉起 daemon 进程，返回 { child, port }（port 为 Promise）。 */
 function spawnDaemon(extraArgs) {
   const child = spawn(process.execPath, [DAEMON_SCRIPT, ...extraArgs], {
-    env: { ...process.env, DSH_DAEMON_TOKEN: TOKEN },
+    env: { ...process.env, CODEHELM_DAEMON_TOKEN: TOKEN },
     stdio: ['ignore', 'pipe', 'pipe'],
     windowsHide: true,
   });
@@ -170,7 +170,7 @@ function spawnDaemon(extraArgs) {
     const timer = setTimeout(() => reject(new Error('daemon 端口超时: ' + stderr)), 15000);
     child.stdout.on('data', (d) => {
       out += d.toString();
-      const m = out.match(/DSH_DAEMON_PORT=(\d+)/);
+      const m = out.match(/CODEHELM_DAEMON_PORT=(\d+)/);
       if (m) {
         clearTimeout(timer);
         resolve(Number(m[1]));
@@ -191,7 +191,7 @@ async function main() {
   }
 
   // ---- 0. 准备工作区与样例文件
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-smoke-'));
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'codehelm-smoke-'));
   const samplePath = path.join(tmpDir, 'sample.txt');
   const sample2Path = path.join(tmpDir, 'sample2.txt');
   const original = 'line1\nTODO: fix bug\nline3\n';
@@ -251,7 +251,7 @@ async function main() {
   // 改写（memory.update）：正文可改，id 与 createdAt 不动。
   // 直接往磁盘预置一条 —— 从这里"新增"必须走模型提议 + 审批，那条链路由 realAgent 单测覆盖；
   // 本节要验的是 protocol → dispatch → MemoryStore 这一段真的接通了。
-  const memoryFile = path.join(tmpDir, '.dsh', 'memory.json');
+  const memoryFile = path.join(tmpDir, '.codehelm', 'memory.json');
   fs.writeFileSync(
     memoryFile,
     JSON.stringify(
@@ -839,12 +839,12 @@ async function main() {
   assert(rb2.restored.length === 0, '内容已变时不做还原');
   assert(fs.readFileSync(samplePath, 'utf8') === userSaved, '用户会话之后的改动被保住');
 
-  // 影子快照落在 .dsh/snapshots/<会话>/（首写优先，只增不改）
-  const snapDir = path.join(tmpDir, '.dsh', 'snapshots', rsessionId);
+  // 影子快照落在 .codehelm/snapshots/<会话>/（首写优先，只增不改）
+  const snapDir = path.join(tmpDir, '.codehelm', 'snapshots', rsessionId);
   assert(
     fs.existsSync(path.join(snapDir, 'index.json')) &&
       fs.readdirSync(snapDir).some((f) => f.endsWith('.snap')),
-    '影子快照已落盘（.dsh/snapshots/<会话>/index.json + *.snap）',
+    '影子快照已落盘（.codehelm/snapshots/<会话>/index.json + *.snap）',
   );
 
   // ---- 10d. P2-4 图片输入：daemon 侧复验 + 图片**真的**进了请求体
@@ -1078,11 +1078,11 @@ async function main() {
     '计划审批已进入执行迹线（kind=plan）',
   );
 
-  // 验证轨迹已持久化到 .dsh/trajectory
-  const trajFile = path.join(tmpDir, '.dsh', 'trajectory', rsessionId + '.jsonl');
+  // 验证轨迹已持久化到 .codehelm/trajectory
+  const trajFile = path.join(tmpDir, '.codehelm', 'trajectory', rsessionId + '.jsonl');
   assert(
     fs.existsSync(trajFile) && fs.statSync(trajFile).size > 0,
-    '轨迹已持久化（.dsh/trajectory/*.jsonl）',
+    '轨迹已持久化（.codehelm/trajectory/*.jsonl）',
   );
 
   // C3：trajectory.list 协议回放（替代直接读 JSONL 文件）
@@ -1117,28 +1117,29 @@ async function main() {
     'P2-8：审批被拒（回滚/拒绝路径）按 approval-denied 分类',
   );
 
-  // C2：daemon 日志落盘（tee stdout/stderr 到 .dsh/logs/daemon.log）
-  const daemonLog = path.join(tmpDir, '.dsh', 'logs', 'daemon.log');
+  // C2：daemon 日志落盘（tee stdout/stderr 到 .codehelm/logs/daemon.log）
+  const daemonLog = path.join(tmpDir, '.codehelm', 'logs', 'daemon.log');
   assert(
-    fs.existsSync(daemonLog) && fs.readFileSync(daemonLog, 'utf8').includes('DSH_DAEMON_PORT='),
-    'daemon 日志已落盘（.dsh/logs/daemon.log）',
+    fs.existsSync(daemonLog) &&
+      fs.readFileSync(daemonLog, 'utf8').includes('CODEHELM_DAEMON_PORT='),
+    'daemon 日志已落盘（.codehelm/logs/daemon.log）',
   );
 
-  // P0-3：`.dsh/` 必须自守 —— daemon 进程自己写下忽略规则，否则用户的 git status
+  // P0-3：`.codehelm/` 必须自守 —— daemon 进程自己写下忽略规则，否则用户的 git status
   // 会暴露会话全文 / 工具轨迹 / 日志，一个 git add -A 就带进仓库
-  const dshIgnore = path.join(tmpDir, '.dsh', '.gitignore');
+  const dshIgnore = path.join(tmpDir, '.codehelm', '.gitignore');
   assert(
     fs.existsSync(dshIgnore) && fs.readFileSync(dshIgnore, 'utf8').split(/\r?\n/).includes('*'),
-    '.dsh/ 自守忽略已生成（.dsh/.gitignore 含 *）',
+    '.codehelm/ 自守忽略已生成（.codehelm/.gitignore 含 *）',
   );
 
   await rconn.rpc.request('shutdown', {});
   rconn.ws.close();
 
-  // ---- 10.9 多根工作区（S2）：读写放宽到全部根，但 .dsh/ 只留在主根
+  // ---- 10.9 多根工作区（S2）：读写放宽到全部根，但 .codehelm/ 只留在主根
   console.log('[smoke] 多根工作区…');
-  const rootB = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-smoke-b-'));
-  const outsideDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-smoke-out-'));
+  const rootB = fs.mkdtempSync(path.join(os.tmpdir(), 'codehelm-smoke-b-'));
+  const outsideDir = fs.mkdtempSync(path.join(os.tmpdir(), 'codehelm-smoke-out-'));
   const fileB = path.join(rootB, 'hello.txt');
   fs.writeFileSync(fileB, 'B-ORIGINAL', 'utf8');
   fs.writeFileSync(path.join(outsideDir, 'secret.txt'), 'NO', 'utf8');
@@ -1202,9 +1203,9 @@ async function main() {
   );
   assert(fs.readFileSync(fileB, 'utf8') !== 'B-ORIGINAL', '第二个文件夹内的写入已落盘');
 
-  // ④ .dsh/ 只在主根：会话记录、信任、快照都只有一个来源
-  assert(fs.existsSync(path.join(tmpDir, '.dsh')), '.dsh/ 在主根存在');
-  assert(!fs.existsSync(path.join(rootB, '.dsh')), '第二个文件夹里没有 .dsh/');
+  // ④ .codehelm/ 只在主根：会话记录、信任、快照都只有一个来源
+  assert(fs.existsSync(path.join(tmpDir, '.codehelm')), '.codehelm/ 在主根存在');
+  assert(!fs.existsSync(path.join(rootB, '.codehelm')), '第二个文件夹里没有 .codehelm/');
 
   await mconn.rpc.request('shutdown', {});
   mconn.ws.close();

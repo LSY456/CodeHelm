@@ -10,12 +10,12 @@
  * 安全的运算符，因此这里不会抛 `ReferenceError`。占位符刻意不写真实版本号 ——
  * 否则它又会成为"第二份真相"，重演本次修的这个缺陷。
  */
-declare const __DSH_PKG_VERSION__: string | undefined;
+declare const __CODEHELM_PKG_VERSION__: string | undefined;
 
 /** 未注入时的占位符（源码直跑）；刻意不是合法发布号。 */
 export const FALLBACK_VERSION = '0.0.0-dev';
 
-export const VSD_DSH_VERSION: string =
-  typeof __DSH_PKG_VERSION__ === 'string' && __DSH_PKG_VERSION__
-    ? __DSH_PKG_VERSION__
+export const VSD_CODEHELM_VERSION: string =
+  typeof __CODEHELM_PKG_VERSION__ === 'string' && __CODEHELM_PKG_VERSION__
+    ? __CODEHELM_PKG_VERSION__
     : FALLBACK_VERSION;

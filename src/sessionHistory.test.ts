@@ -82,7 +82,7 @@ describe('SessionHistoryStore：持久化往返（面板重开不丢）', () => 
 
   it('加载损坏数据（非数组）时安全回退为空', () => {
     const memento = new FakeMemento();
-    void memento.update('dsh.sessionHistory.v1', 'garbage');
+    void memento.update('codehelm.sessionHistory.v1', 'garbage');
     const store = new SessionHistoryStore(memento, makeClock());
     expect(store.list()).toEqual([]);
   });
@@ -144,7 +144,7 @@ describe('SessionHistoryStore：存储上限与兜底', () => {
   });
 });
 
-describe('SessionHistoryStore：保留条数可配置（dsh.history.maxSessions）', () => {
+describe('SessionHistoryStore：保留条数可配置（codehelm.history.maxSessions）', () => {
   /** 逐条写入 n 个会话（每次写入即触发一次裁剪） */
   function fill(store: SessionHistoryStore, n: number): void {
     for (let i = 0; i < n; i++) {
@@ -231,7 +231,7 @@ describe('SessionHistoryStore：边界', () => {
 describe('FileMemento：历史外置到文件（daemon 重启 / 换机持久）', () => {
   const base = path.join(
     os.tmpdir(),
-    `dsh-history-test-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    `codehelm-history-test-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
   );
 
   afterAll(() => {
@@ -243,7 +243,7 @@ describe('FileMemento：历史外置到文件（daemon 重启 / 换机持久）'
   });
 
   it('跨实例往返：写文件后新实例从同一文件恢复，数据一致', async () => {
-    const file = path.join(base, '.dsh', 'history.json');
+    const file = path.join(base, '.codehelm', 'history.json');
     const memento = new FileMemento(file);
     const first = new SessionHistoryStore(memento, makeClock());
     first.appendUser('s1', '问题A');
@@ -311,7 +311,7 @@ describe('FileMemento：历史外置到文件（daemon 重启 / 换机持久）'
     expect(wrote).toContain(`${file}.tmp`);
     expect(renamed).toContainEqual([`${file}.tmp`, file]);
     // 原子写不能牺牲最终内容
-    expect(JSON.parse(fs.readFileSync(file, 'utf8'))['dsh.sessionHistory.v1']).toHaveLength(1);
+    expect(JSON.parse(fs.readFileSync(file, 'utf8'))['codehelm.sessionHistory.v1']).toHaveLength(1);
   });
 
   it('无文件路径（无工作区降级）时不落盘，内存仍可用', () => {

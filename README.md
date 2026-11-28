@@ -1,6 +1,6 @@
-# vscode-dsh — 开箱可用的 VSCode 本地 Agent
+# codehelm — 开箱可用的 VSCode 本地 Agent
 
-**vscode-dsh** 是一个**自带 Agent 内核、装上就能用**的 VSCode 编程助手。模型路由、工具沙箱、
+**codehelm** 是一个**自带 Agent 内核、装上就能用**的 VSCode 编程助手。模型路由、工具沙箱、
 会话状态全部跑在一个独立的本地 **daemon 进程**里，编辑器侧只负责"上下文捕获 + 交互面板"，
 两者通过 **JSON-RPC 2.0 over WebSocket** 解耦通信。
 
@@ -9,7 +9,7 @@
 | 层次 | 是什么 | 谁需要 |
 | --- | --- | --- |
 | **1 · 开箱可用的本地 Agent** | 仓库内置**完整 Agent 内核**（`src/daemon/realAgent.ts`）：原生 function calling + fenced 兜底解析、工具沙箱、审批门控、原生 Diff 审查、上下文 token 预算、可中断请求 + 空闲超时、脏文档一致性。**配好模型 Key 即用**，不依赖任何外部组件 | 想直接拿来写代码 |
-| **2 · 开放协议 + 参考实现** | 协议契约（[PROTOCOL.md](PROTOCOL.md)）+ **两个可运行实现**：本仓库的 Node daemon，以及一个换语言的 [Python 参考 daemon](examples/python-daemon/dsh_daemon.py)（仅标准库、手写 WebSocket）。第三方内核实现同一协议即可接入（`dsh.daemon.mode=external` + `dsh.daemon.command`） | 想换内核 / 接自研 Agent |
+| **2 · 开放协议 + 参考实现** | 协议契约（[PROTOCOL.md](PROTOCOL.md)）+ **两个可运行实现**：本仓库的 Node daemon，以及一个换语言的 [Python 参考 daemon](examples/python-daemon/codehelm_daemon.py)（仅标准库、手写 WebSocket）。第三方内核实现同一协议即可接入（`codehelm.daemon.mode=external` + `codehelm.daemon.command`） | 想换内核 / 接自研 Agent |
 | **3 · mock agent** | 关键字驱动的模拟循环，**仅用于测试与离线演示**：不接真实模型也能端到端跑通协议、审批、补丁、续跑全流程 | 读代码 / 跑测试 / 断网演示 |
 
 `auto`（缺省）决定走哪条：**配了模型 Key 就走层次 1 的真实内核**，否则回落到层次 3 的 mock。
@@ -38,15 +38,15 @@
 
 | 能力 | 说明 |
 | --- | --- |
-| 🧠 **Agent 独立成 daemon** | 模型路由、工具调度、会话状态全部下沉到独立进程，与编辑器解耦；长任务不再拖垮编辑器，同一 Agent 内核可复用于 CLI / Web / 其他 IDE。注意：daemon 由扩展宿主 `spawn`、并在 `deactivate()` 时被回收，**它不跨窗口存活**；但同一工作区的多个窗口可复用同一个 daemon（能力/脏文档覆盖层按连接隔离，互不污染） |
-| 📎 **上下文不失真** | 发送 Prompt 时自动打包活动文件全文、高亮选区（带行号）、编译诊断、git status 为结构化附件，不再需要手动复制粘贴、不再丢失编辑现场 |
-| 🖼️ **图片也能直接问** | 报错截图直接粘贴（Ctrl+V）/ 拖进输入框 / 点图片按钮选择，图片作为**独立内容块**发给模型（OpenAI 兼容 `image_url` / Anthropic `source.base64`），文本侧保留 `[图片 N]` 位置标记；限额在扩展与 daemon **各校验一次**，不合规**整条拒绝**而不是静默少发一张 |
-| 🛡️ **改动可控** | 高危工具调用必须过**审批卡**（Human-in-the-Loop）；文件修改必须先看**原生 Diff 并排视图**再决定落盘——把"AI 盲改"变成"AI 提议、人拍板" |
-| 📋 **计划模式** | 可以要求 Agent **先出方案再动手**：调研阶段只读、给出一份可审阅的计划（目标 / 步骤 / 涉及文件 / 风险），**批准后才进入执行**。想清楚再改，避免"边想边改"把仓库改花 |
-| 📌 **记得住你的偏好** | 你说过的长期约定（「本项目用 pnpm」「不要用 tab 缩进」）不必每场会话重复：Agent 可提出「记住这条」，**你点确认后**才写进工作区 `.dsh/memory.json`，之后每场会话自动带上。不做自动抽取，设置面板里逐条可见、可删、可一键清空 |
-| 🔒 **安全边界干净** | 工具在独立 daemon 进程执行，仅监听 127.0.0.1 随机端口，WS 握手必须带一次性 Bearer token、拒绝带浏览器 Origin 的连接 |
-| 🔌 **协议化可插拔** | 一份明确 JSON-RPC 契约（方法/事件见 [PROTOCOL.md](PROTOCOL.md)），前端可换（VSCode / JetBrains / CLI），后端可换（内置内核 / 第三方 daemon / 自研 Agent）——而且**有两个可运行的实现**（Node + [Python](examples/python-daemon/dsh_daemon.py)）来证明它，不是纸面承诺 |
-| 📜 **全程可追溯** | daemon 内部轨迹以 `trajectory.record` 事件流投影到 UI 的"执行迹线"面板，步骤级审计、回放与失败定位 |
+| ⚡ **一键接主流模型 & Ollama 本地自动发现** | 内置 **DeepSeek（推荐）/ Ollama 本地（免 Key）/ 硅基流动 / 阿里云百炼 / OpenRouter / Claude / 自定义** 服务商预设；选 Ollama 自动探测本机 `11434` 已安装模型并直接进入真实模式，零配置、数据不出本机 |
+| 🎯 **主动 `@` 引用 & 自动现场捕获** | 自动打包当前活动文件、选区、诊断与 git status；输入框打 **`@`**（或点 `@` 按钮）可精准点名工作区任意文件、`@problems`（工作区报错）或 `@git`（当前 diff） |
+| 💡 **报错行一键 Quick Fix** | 光标停在任意编译 / Lint 报错波浪线上按 `Ctrl+.`（点灯泡），选择「用 CodeHelm 修复此问题」即可自动携带报错信息与上下代码直接发起修复 |
+| 🖼️ **图片也能直接问** | 报错截图直接粘贴（Ctrl+V）/ 拖进输入框 / 点图片按钮选择，图片作为**独立内容块**发给模型（OpenAI 兼容 `image_url` / Anthropic `source.base64`），文本侧保留 `[图片 N]` 位置标记；超限整条拒绝不静默丢图 |
+| 🛡️ **改动可控 · 随时一键回滚** | 高危工具调用必须过**审批卡**（Human-in-the-Loop）；文件修改先看**原生 Diff 并排视图**再决定落盘，且保证与编辑器未保存内容一致；每次改动前留影子快照，支持**会话级一键回滚** |
+| 📋 **计划模式** | 开启输入框左侧**「计划」**开关后，调研阶段强制只读，给出「目标 / 步骤 / 涉及文件 / 风险」方案卡，**你批准后才开始改代码** |
+| 📌 **记得住你的偏好** | 经你确认保存的长期约定写入 `.codehelm/memory.json`，之后每场会话自动带上；设置面板中逐条可见、支持行内编辑与删除 |
+| 🧠 **极轻本地 Daemon + 开放协议** | 安装包仅 **~270 KB**、零遥测；独立 daemon 仅监听 `127.0.0.1` 随机端口 + 一次性 Bearer Token + Origin 校验，附 [PROTOCOL.md](PROTOCOL.md) 与 [Python 参考实现](examples/python-daemon/codehelm_daemon.py) |
+| 📜 **全程可追溯** | 内部轨迹以 `trajectory.record` 落盘（自动脱敏凭据）并投影到「执行迹线」面板，会话结束给出估算用量与工具质量汇总 |
 
 ## 它解决什么痛点
 
@@ -77,7 +77,7 @@
                └─────────────┬─────────────┘
                              ▼
 ┌─────────────────────────────────────────────────────────┐
-│          dsh Agent Daemon（内置内核 / 第三方实现）       │
+│          CodeHelm Daemon（内置内核 / 第三方实现）       │
 │  ┌──────────────┐  ┌──────────────┐  ┌──────────────┐   │
 │  │ Model Adapter│  │ Tool Sandbox │  │ Trajectory   │   │
 │  └──────────────┘  └──────────────┘  └──────────────┘   │
@@ -94,12 +94,12 @@
 - **扩展运行在工作区侧（`extensionKind: ["workspace"]`）**：daemon 由扩展宿主 `spawn`、工作区根取自
   `workspaceFolders`，所以 Remote-SSH / WSL / Dev Containers 场景下扩展必须加载在**远端工作区侧**
   才能拿到真实路径与进程环境（否则会在 UI 侧启动一个进程、拿着远端不存在的本地路径干活）。
-- **原生 Diff 审查**：补丁不直接落盘，先以虚拟文档（scheme `dsh-patch`）打开 `vscode.diff`
+- **原生 Diff 审查**：补丁不直接落盘，先以虚拟文档（scheme `codehelm-patch`）打开 `vscode.diff`
   并排视图，用户确认后才回传 `file.patch.respond(accept)` 由 daemon 写盘。
 
 ## 四个关键流程
 
-1. **生命周期与握手**：`DaemonManager` 探测工作区 `.dsh/daemon.json` → 无则静默拉起
+1. **生命周期与握手**：`DaemonManager` 探测工作区 `.codehelm/daemon.json` → 无则静默拉起
    `node out/daemon/index.js`（随机端口、token 走环境变量）→ WebSocket 连接 → `initialize`
    握手（workspaceRoot / apiKey / preset）→ 断线指数退避重连。
 2. **主动上下文捕获**：发送 Prompt 前由 `contextCapture.ts` 自动打包活动文件全文、高亮选区、
@@ -131,7 +131,7 @@ npm run smoke:protocol      # 协议「第二实现」：用 Python 参考 daemo
 
 # 5. 配置真实模型（可选）：打开面板 → 设置，只需填 API Key（SecretStorage 安全存储）；
 #    模型名从下拉里选（列表自动跟随 DeepSeek 官方更新，无需手写）；
-#    或直接配置 dsh.model.model / dsh.model.baseURL（旧 dsh.apiKey 明文配置会自动回迁到
+#    或直接配置 codehelm.model.model / codehelm.model.baseURL（旧 codehelm.apiKey 明文配置会自动回迁到
 #    SecretStorage 并清除，不再落盘 settings.json）
 
 # 6. 在 VSCode 中按 F5 启动 Extension Development Host
@@ -139,8 +139,8 @@ npm run smoke:protocol      # 协议「第二实现」：用 Python 参考 daemo
 
 启动后：
 
-- **点活动栏的 dsh 图标**即可打开 `Agent` 侧边栏面板（常驻入口）；也可用命令
-  **`dsh: 打开 Agent 面板`**，或点状态栏的 `dsh` 图标（绿点=已连接）。
+- **点活动栏的 CodeHelm 图标**即可打开 `Agent` 侧边栏面板（常驻入口）；也可用命令
+  **`CodeHelm: 打开 Agent 面板`**，或点状态栏的 `CodeHelm` 图标（绿点=已连接）。
 - 面板顶栏是图标动作组：**新建会话** / **历史会话**（点任意会话即切回，可继续对话，daemon 重启过则只读回放）
   / **回滚本会话改动**（还原到会话开始前）/ **执行迹线**（按需打开的审计面板，按钮上带步骤计数）
   / **模型设置**；顶栏同时显示当前会话标题，
@@ -148,8 +148,8 @@ npm run smoke:protocol      # 协议「第二实现」：用 Python 参考 daemo
   点击立刻重取；只在 DeepSeek 官方端点上取，拿不到就整块隐藏）。会话结束时状态行还会多一枚
   **用量 chip**（`≈12.3k tok`）：点开是执行迹线抽屉顶部的本场汇总——用量、工具失败与平均耗时、
   审批拒绝数、失败分类。数值是**本机按字符数估算**，不是账单；没有真实模型调用（演示模式）时整块不出现。
-- **会话级回滚**：`dsh: 回滚本次会话的文件改动`（命令面板 / 面板顶栏；执行前有模态确认）。daemon 在每个文件
-  **第一次被改动之前**留一份影子快照（`.dsh/snapshots/<会话>/`，只增不改），回滚即把文件还原到本次会话开始前、
+- **会话级回滚**：`CodeHelm: 回滚本次会话的文件改动`（命令面板 / 面板顶栏；执行前有模态确认）。daemon 在每个文件
+  **第一次被改动之前**留一份影子快照（`.codehelm/snapshots/<会话>/`，只增不改），回滚即把文件还原到本次会话开始前、
   本次新建的文件被删除。审批是"事前拦截"，回滚是"事后兜底"。两种"别动它"的情况一律**跳过并如实汇报**：
   目标文件此刻在编辑器里有未保存改动，或它在本次会话之后**又被改过**（比如你手工编辑并保存了）——
   绝不覆盖你的改动。结果按类分列（还原 / 删除 / 脏跳过 / 内容已变 / 不可还原 / 失败 / 未记录），
@@ -164,73 +164,74 @@ npm run smoke:protocol      # 协议「第二实现」：用 Python 参考 daemo
   限额：单条最多 4 张 · 单张 ≤ 5 MB · 合计 ≤ 12 MB（支持 png / jpeg / webp / gif；GIF 不压缩以免丢动图），
   大图在发送前自动缩到长边 1568px。超限时**整条消息会被拒绝**并说明原因（那张图往往就是问题本身，
   静默少发一张比直接报错更难发现）。图片只存在于会话消息里，不会被写进工作区。
-- 需要大屏审阅时用 **`dsh: 在编辑器列打开 Agent`**，侧边栏与编辑器列两个视图共享同一会话状态。
-- 编辑器选中代码后右键 **`dsh: 将选中代码发送给 Agent`**。
+- 需要大屏审阅时用 **`CodeHelm: 在编辑器列打开 Agent`**，侧边栏与编辑器列两个视图共享同一会话状态。
+- 编辑器选中代码后右键 **`CodeHelm: 将选中代码发送给 Agent`**。
 - 补丁 Diff 的**标题栏**带 `应用 / 编辑后应用 / 拒绝` 按钮，不必回面板点。
 - 在面板输入自然语言即可，例如 `解释当前文件的关键逻辑` / `请修改当前文件中的 TODO`。
   配了模型 Key 时由真实内核处理；**未配 Key 时面板顶部会出现「演示模式」横幅**，
   此时落到 mock agent，靠关键字触发特定分支（关键字表见 [docs/mock-agent.md](docs/mock-agent.md)）。
-- 命令 `dsh: 重启 Daemon` / `dsh: 查看 Daemon 状态`；**完整清单与各自入口见[命令](#命令)一节**
-  （其中 `dsh: 调试 - 打印捕获的上下文` 刻意不在命令面板里，需要自己绑快捷键）。
+- 命令 `CodeHelm: 重启 Daemon` / `CodeHelm: 查看 Daemon 状态`；**完整清单与各自入口见[命令](#命令)一节**
+  （其中 `CodeHelm: 调试 - 打印捕获的上下文` 刻意不在命令面板里，需要自己绑快捷键）。
 
 ## 命令
 
-所有命令都在 `dsh` 分类下（命令面板输入 `dsh:` 即可过滤）。**「入口」一列比命令名更重要**：
+所有命令都在 `CodeHelm` 分类下（命令面板输入 `CodeHelm:` 即可过滤）。**「入口」一列比命令名更重要**：
 有几条命令刻意不常驻命令面板，照着名字去搜是搜不到的。
 
 | 命令 | 入口 |
 | --- | --- |
-| `dsh: 打开 Agent 面板` | 活动栏 `dsh` 图标（展开侧边栏视图）/ 状态栏 `dsh` / 命令面板 |
-| `dsh: 在编辑器列打开 Agent` | 命令面板（大屏审阅长回答或 Diff 时用，与侧边栏共享同一会话） |
-| `dsh: 新建会话` | 面板顶栏 / 命令面板 |
-| `dsh: 回滚本次会话的文件改动` | 面板顶栏 / 命令面板（执行前有模态确认，结果按七类分列） |
-| `dsh: 将选中代码发送给 Agent` | 编辑器右键菜单（有选区时）/ 命令面板 |
-| `dsh: 重启 Daemon` | 命令面板 |
-| `dsh: 查看 Daemon 状态` | 命令面板 |
-| `dsh: 信任此工作区（启用 Agent）` | 受限模式下的状态栏 / 面板横幅 / 命令面板（已信任时命令**灰显不可用**，见 `enablement`） |
-| `dsh: 应用此补丁` | 补丁 Diff 的标题栏 —— **仅当补丁 Diff 打开时**可用 |
-| `dsh: 应用 Diff 中的编辑（编辑后应用）` | 同上 |
-| `dsh: 拒绝此补丁` | 同上 |
-| `dsh: 调试 - 打印捕获的上下文` | **不在命令面板**（`commandPalette: when:false`，避免占搜索位）；要调用它需在「键盘快捷方式」里搜 `dsh.debug.captureContext` 自行绑一个键 |
+| `CodeHelm: 打开 Agent 面板` | 活动栏 `CodeHelm` 图标（展开侧边栏视图）/ 状态栏 `CodeHelm` / 命令面板 |
+| `CodeHelm: 在编辑器列打开 Agent` | 命令面板（大屏审阅长回答或 Diff 时用，与侧边栏共享同一会话） |
+| `CodeHelm: 新建会话` | 面板顶栏 / 命令面板 |
+| `CodeHelm: 回滚本次会话的文件改动` | 面板顶栏 / 命令面板（执行前有模态确认，结果按七类分列） |
+| `CodeHelm: 将选中代码发送给 Agent` | 编辑器右键菜单（有选区时）/ 命令面板 |
+| `CodeHelm: 重启 Daemon` | 命令面板 |
+| `CodeHelm: 查看 Daemon 状态` | 命令面板 |
+| `CodeHelm: 信任此工作区（启用 Agent）` | 受限模式下的状态栏 / 面板横幅 / 命令面板（已信任时命令**灰显不可用**，见 `enablement`） |
+| `CodeHelm: 应用此补丁` | 补丁 Diff 的标题栏 —— **仅当补丁 Diff 打开时**可用 |
+| `CodeHelm: 应用 Diff 中的编辑（编辑后应用）` | 同上 |
+| `CodeHelm: 拒绝此补丁` | 同上 |
+| `CodeHelm: 用 CodeHelm 修复此诊断问题` | 编辑器报错/警告行的 Quick Fix 灯泡（`Ctrl+.`）—— 不占命令面板搜索位 |
+| `CodeHelm: 调试 - 打印捕获的上下文` | **不在命令面板**（`commandPalette: when:false`，避免占搜索位）；要调用它需在「键盘快捷方式」里搜 `codehelm.debug.captureContext` 自行绑一个键 |
 
-补丁 Diff 的三条命令只在 `resourceScheme == dsh-patch` 的编辑器里可用 —— 没有补丁时点了不会有反应，
+补丁 Diff 的三条命令只在 `resourceScheme == codehelm-patch` 的编辑器里可用 —— 没有补丁时点了不会有反应，
 这是刻意的（假入口不如没有）。
 
 ## 配置项（settings.json）
 
 | key | 默认 | 说明 |
 | --- | --- | --- |
-| `dsh.daemon.mode` | `auto` | `auto` 自动拉起 / `external` 连接已有 daemon / `none` 仅 UI |
-| `dsh.daemon.command` | `""` | 外部 daemon 启动命令模板（支持 `{portFile} {workspace} {token}` 占位） |
-| `dsh.daemon.port` | `0` | `external` 模式端口 |
-| `dsh.daemon.token` | `""` | `external` 模式握手令牌 |
-| `dsh.apiKey`（已弃用） | `""` | 旧版明文 API Key；首次读取自动回迁到 SecretStorage 并清除，推荐改用「面板 → 设置」 |
-| `dsh.preset` | `default` | 握手时传给 daemon 的 Agent 预设（行为档位名，不是模型名）；当前只有 `default` 一档，且该值只被记录、不影响行为 |
-| `dsh.model.baseURL` | `https://api.deepseek.com/v1` | 模型 API 端点 base（OpenAI 兼容）。**留空或保持缺省时**，`provider=anthropic` 会自动改用 Anthropic 官方端点；填了别的地址则一律以填的为准（自定义网关、`https://api.deepseek.com/anthropic` 这类兼容入口都照用） |
-| `dsh.model.model` | `deepseek-flash` | 模型名。建议在侧边栏「模型设置」里从下拉选择（列表自动跟随 DeepSeek 官方更新） |
-| `dsh.model.provider` | `auto` | `auto`（缺省）与 `openai` 等价，走 OpenAI 兼容协议（DeepSeek / 通义 / 本地推理等）；`anthropic` 走 Claude Messages。切成 `anthropic` 而 `baseURL` 仍是出厂缺省时，端点自动改用 Anthropic 官方地址（判据是「等不等于缺省值」，不是看域名） |
-| `dsh.model.idleTimeoutSeconds` | `60` | 模型请求空闲超时秒数（0–1800，0 = 关闭）；距上一个流式增量超时即中断，防会话永久挂起 |
-| `dsh.model.temperature` | *（空）* | 采样温度 0–2；**留空 = 内置缺省 `0.2`**（留空时 daemon 根本不下发该值，行为与引入本项之前逐字节一致）。Anthropic 合法区间是 0–1，超出会被钳制 |
-| `dsh.model.maxTokens` | *（空）* | 单次输出上限；留空 = **不发送该字段**，由服务端决定上限。Anthropic 把 `max_tokens` 列为必填，留空时回落 4096 |
-| `dsh.agent.maxToolRounds` | `8` | 单轮会话最多工具调用轮次（1–50）；跑满后强制收束（`requestFinalAnswer`），不带工具再问一次给出正文 |
-| `dsh.agent.maxContextTokens` | `49152` | 上下文预算 token 数（4000–1000000）；超出后按滑动窗口丢弃最旧的工具轮次（保留系统提示与用户原始消息） |
-| `dsh.agent.maxWriteFailures` | `3` | 写入类工具**连续**失败几次就停止尝试（1–20）；只数 `write_file` / `apply_patch` 的系统侧失败，一次成功即清零 |
-| `dsh.agent.maxToolCallsPerRound` | `8` | 单轮最多执行几个工具调用（1–50）；超出的不执行，但会告诉模型「这一批没执行」，让它下一轮挑重点 |
-| `dsh.agent.maxSessionTokens` | `524288` | 一场会话累计消耗的 token 上限（0 = 不限制）；达到后不再调用工具，只让模型基于已有信息给结论。本地估算，用于止损，不是账单 |
-| `dsh.memory.enabled` | `true` | 长期记忆开关：关掉后不再读取已有记忆，也不再向模型提供 `remember` 工具（已存条目仍在 `.dsh/memory.json`，重开即恢复）。记忆为空时系统提示词一字不加 |
-| `dsh.context.gitStatus` | `true` | 附带 git status（失败静默跳过） |
-| `dsh.context.maxFileBytes` | `200000` | 附件内联内容阈值；超出改为 `contentOmitted` 按需 `file.read` |
-| `dsh.diff.autoOpen` | `true` | 补丁到达时自动打开 Diff 视图 |
-| `dsh.log.level` | `info` | 扩展 OutputChannel 日志级别：`info` 只记关键事件；`debug` 额外输出请求与工具细节，排查问题时用。改完立即生效，不必重载窗口 |
-| `dsh.history.maxSessions` | `50` | 会话历史保留条数（0–10000，0 = 不限）；超出按创建时间裁剪最旧的 |
-| `dsh.capabilities.allowedTools` | `[]` | 工具白名单（空 = 全部允许），如 `["bash_execute"]` |
-| `dsh.capabilities.maxConcurrency` | `0` | daemon 全局并发会话上限（0 = 不限） |
-| `dsh.approval.ttlSeconds` | `60` | 审批 / 补丁 / 计划挂起的超时秒数（10–3600，到点按拒绝处理；改后重启 daemon 生效） |
+| `codehelm.daemon.mode` | `auto` | `auto` 自动拉起 / `external` 连接已有 daemon / `none` 仅 UI |
+| `codehelm.daemon.command` | `""` | 外部 daemon 启动命令模板（支持 `{portFile} {workspace} {token}` 占位） |
+| `codehelm.daemon.port` | `0` | `external` 模式端口 |
+| `codehelm.daemon.token` | `""` | `external` 模式握手令牌 |
+| `codehelm.apiKey`（已弃用） | `""` | 旧版明文 API Key；首次读取自动回迁到 SecretStorage 并清除，推荐改用「面板 → 设置」 |
+| `codehelm.preset` | `default` | 握手时传给 daemon 的 Agent 预设（行为档位名，不是模型名）；当前只有 `default` 一档，且该值只被记录、不影响行为 |
+| `codehelm.model.baseURL` | `https://api.deepseek.com/v1` | 模型 API 端点 base（OpenAI 兼容）。**留空或保持缺省时**，`provider=anthropic` 会自动改用 Anthropic 官方端点；填了别的地址则一律以填的为准（自定义网关、`https://api.deepseek.com/anthropic` 这类兼容入口都照用） |
+| `codehelm.model.model` | `deepseek-flash` | 模型名。建议在侧边栏「模型设置」里从下拉选择（列表自动跟随 DeepSeek 官方更新） |
+| `codehelm.model.provider` | `auto` | `auto`（缺省）与 `openai` 等价，走 OpenAI 兼容协议（DeepSeek / 通义 / 本地推理等）；`anthropic` 走 Claude Messages。切成 `anthropic` 而 `baseURL` 仍是出厂缺省时，端点自动改用 Anthropic 官方地址（判据是「等不等于缺省值」，不是看域名） |
+| `codehelm.model.idleTimeoutSeconds` | `60` | 模型请求空闲超时秒数（0–1800，0 = 关闭）；距上一个流式增量超时即中断，防会话永久挂起 |
+| `codehelm.model.temperature` | *（空）* | 采样温度 0–2；**留空 = 内置缺省 `0.2`**（留空时 daemon 根本不下发该值，行为与引入本项之前逐字节一致）。Anthropic 合法区间是 0–1，超出会被钳制 |
+| `codehelm.model.maxTokens` | *（空）* | 单次输出上限；留空 = **不发送该字段**，由服务端决定上限。Anthropic 把 `max_tokens` 列为必填，留空时回落 4096 |
+| `codehelm.agent.maxToolRounds` | `8` | 单轮会话最多工具调用轮次（1–50）；跑满后强制收束（`requestFinalAnswer`），不带工具再问一次给出正文 |
+| `codehelm.agent.maxContextTokens` | `49152` | 上下文预算 token 数（4000–1000000）；超出后按滑动窗口丢弃最旧的工具轮次（保留系统提示与用户原始消息） |
+| `codehelm.agent.maxWriteFailures` | `3` | 写入类工具**连续**失败几次就停止尝试（1–20）；只数 `write_file` / `apply_patch` 的系统侧失败，一次成功即清零 |
+| `codehelm.agent.maxToolCallsPerRound` | `8` | 单轮最多执行几个工具调用（1–50）；超出的不执行，但会告诉模型「这一批没执行」，让它下一轮挑重点 |
+| `codehelm.agent.maxSessionTokens` | `524288` | 一场会话累计消耗的 token 上限（0 = 不限制）；达到后不再调用工具，只让模型基于已有信息给结论。本地估算，用于止损，不是账单 |
+| `codehelm.memory.enabled` | `true` | 长期记忆开关：关掉后不再读取已有记忆，也不再向模型提供 `remember` 工具（已存条目仍在 `.codehelm/memory.json`，重开即恢复）。记忆为空时系统提示词一字不加 |
+| `codehelm.context.gitStatus` | `true` | 附带 git status（失败静默跳过） |
+| `codehelm.context.maxFileBytes` | `200000` | 附件内联内容阈值；超出改为 `contentOmitted` 按需 `file.read` |
+| `codehelm.diff.autoOpen` | `true` | 补丁到达时自动打开 Diff 视图 |
+| `codehelm.log.level` | `info` | 扩展 OutputChannel 日志级别：`info` 只记关键事件；`debug` 额外输出请求与工具细节，排查问题时用。改完立即生效，不必重载窗口 |
+| `codehelm.history.maxSessions` | `50` | 会话历史保留条数（0–10000，0 = 不限）；超出按创建时间裁剪最旧的 |
+| `codehelm.capabilities.allowedTools` | `[]` | 工具白名单（空 = 全部允许），如 `["bash_execute"]` |
+| `codehelm.capabilities.maxConcurrency` | `0` | daemon 全局并发会话上限（0 = 不限） |
+| `codehelm.approval.ttlSeconds` | `60` | 审批 / 补丁 / 计划挂起的超时秒数（10–3600，到点按拒绝处理；改后重启 daemon 生效） |
 
 ## 目录结构
 
 ```
-vscode-dsh/
+codehelm/
 ├── package.json            # 扩展清单（命令/配置/激活事件）
 ├── esbuild.js              # 构建：extension + daemon + media
 ├── tsconfig.json           # 类型检查：src/**/*.ts + shared/**/*.ts
@@ -246,7 +247,7 @@ vscode-dsh/
 │   ├── contextCapture.ts   # 主动上下文捕获（文件/选区/诊断/git，大文件按需读取）
 │   ├── diffProvider.ts     # 虚拟文档 + vscode.diff + 补丁审批
 │   ├── webviewPanel.ts     # Webview 面板宿主与消息桥
-│   ├── sessionHistory.ts   # 会话历史持久化（FileMemento，工作区 .dsh/history.json）
+│   ├── sessionHistory.ts   # 会话历史持久化（FileMemento，工作区 .codehelm/history.json）
 │   ├── configAccessor.ts   # 配置存取（apiKey SecretStorage 安全化 + 面板数据源）
 │   ├── logger.ts           # OutputChannel 分级日志
 │   └── daemon/
@@ -260,13 +261,13 @@ vscode-dsh/
 │       ├── model.ts        # 模型适配层（OpenAI 兼容流式 + Anthropic Messages + FakeChatModel）
 │       ├── tools.ts        # 真实工具沙箱（只读搜索/写入 Diff 审查/bash 策略门控）
 │       ├── toolcall.ts     # 模型工具调用 fenced 块协议
-│       ├── trust.ts        # 信任记忆（免审批白名单，.dsh/trust.json）
-│       ├── memoryStore.ts  # 长期记忆（跨会话偏好，.dsh/memory.json；原子写 + 三处上限）
+│       ├── trust.ts        # 信任记忆（免审批白名单，.codehelm/trust.json）
+│       ├── memoryStore.ts  # 长期记忆（跨会话偏好，.codehelm/memory.json；原子写 + 三处上限）
 │       ├── sandbox.ts      # 命令执行沙箱（bubblewrap 命名空间 / 应用层兜底，可插拔后端）
-│       ├── logFile.ts      # daemon 日志落盘（.dsh/logs/daemon.log，轮转 + 0600）
-│       └── trajectoryStore.ts # 轨迹持久化（.dsh/trajectory/*.jsonl）
+│       ├── logFile.ts      # daemon 日志落盘（.codehelm/logs/daemon.log，轮转 + 0600）
+│       └── trajectoryStore.ts # 轨迹持久化（.codehelm/trajectory/*.jsonl）
 ├── media/                  # Webview 静态资源（HTML/CSS/JS）
-├── resources/              # 活动栏图标等随包资源（dsh-activity.svg）
+├── resources/              # 活动栏图标等随包资源（codehelm-activity.svg）
 ├── examples/
 │   └── python-daemon/      # ★ 协议第二实现：Python 3 + 仅标准库，手写 WebSocket 服务端
 ├── scripts/
@@ -287,30 +288,30 @@ vscode-dsh/
 ## 安全设计
 
 - **工作区信任门禁（P0-1）**：未受信任的工作区（受限模式）**不启动 daemon** —— 它会读写工作区文件、
-  执行命令、并在 `.dsh/` 下落盘会话记录。同时把会执行代码 / 触及网络 / 放开工具白名单 / 携带凭据的
-  配置项（`dsh.daemon.command`、`dsh.daemon.mode`、`dsh.daemon.port`、`dsh.daemon.token`、
-  `dsh.capabilities.allowedTools`、`dsh.model.baseURL`、`dsh.apiKey`）声明为受限配置，并把其中会执行进程的钉成
+  执行命令、并在 `.codehelm/` 下落盘会话记录。同时把会执行代码 / 触及网络 / 放开工具白名单 / 携带凭据的
+  配置项（`codehelm.daemon.command`、`codehelm.daemon.mode`、`codehelm.daemon.port`、`codehelm.daemon.token`、
+  `codehelm.capabilities.allowedTools`、`codehelm.model.baseURL`、`codehelm.apiKey`）声明为受限配置，并把其中会执行进程的钉成
   **机器作用域**（工作区设置无法改写）—— 否则仓库里放一份 `.vscode/settings.json` 就能在用户点开面板时
-  执行任意进程。受限时面板横幅与状态栏会说明原因并提供「信任此工作区」入口（命令 `dsh: 信任此工作区`）；
+  执行任意进程。受限时面板横幅与状态栏会说明原因并提供「信任此工作区」入口（命令 `CodeHelm: 信任此工作区`）；
   信任后自动补齐启动，无需重启窗口。
 - **不猜工作区根（P0-2）**：没有打开文件夹时**明确拒绝启动**（状态「仅 UI 模式」+ 指引先打开文件夹），
-  而不是回落 `process.cwd()` —— 后者会让"工作区"变成扩展宿主的工作目录，端口文件、`.dsh/` 与路径护栏
+  而不是回落 `process.cwd()` —— 后者会让"工作区"变成扩展宿主的工作目录，端口文件、`.codehelm/` 与路径护栏
   的根全跟着跑偏。工作区根由 `src/workspaceRoot.ts` 单点解析：多根时**可读写全部文件夹**，
-  但 `.dsh/`、会话记录、快照与命令初始目录仍以第一个文件夹为准（面板首条提示会讲清这一点）。
-  自定义 `dsh.daemon.command` 起的外部 daemon 只拿得到主根 —— 它的 CLI 契约不由本扩展决定。
-- **`.dsh/` 自守（P0-3）**：首次创建 `.dsh/` 时自动写入 `.gitignore`（内容 `*`）—— 目录里是对话全文
+  但 `.codehelm/`、会话记录、快照与命令初始目录仍以第一个文件夹为准（面板首条提示会讲清这一点）。
+  自定义 `codehelm.daemon.command` 起的外部 daemon 只拿得到主根 —— 它的 CLI 契约不由本扩展决定。
+- **`.codehelm/` 自守（P0-3）**：首次创建 `.codehelm/` 时自动写入 `.gitignore`（内容 `*`）—— 目录里是对话全文
   （`history.json`）、工具输入输出（`trajectory/*.jsonl`）、日志、信任规则与长期记忆，不该出现在你的
   `git status` 里，更不该被 `git add -A` 带进仓库。已存在的 `.gitignore` 不会被覆盖。
 - **长期记忆写入必过审批**：`remember` 是**模型侧唯一**的写入通路，每次都要用户点「记住」——
   daemon 不做自动抽取（自动写进去的偏好若错了，用户根本不知道它正在影响后续回答）。用户本人
   也可以随时在设置面板里逐条**改写或删除**（`memory.update` / `memory.delete`）：改写只换正文，
   id 与创建时间不变。落盘
-  `.dsh/memory.json`（`0600`、临时文件 + rename 原子写）；内容压成**单行**再存，避免多行文本在
+  `.codehelm/memory.json`（`0600`、临时文件 + rename 原子写）；内容压成**单行**再存，避免多行文本在
   系统提示词里伪造出新的项目符号。条数（40）、单条长度（200 字）、进提示词的字符预算（2000）三处封顶，
   超限**明确拒绝或明说还有多少条未展开**，不静默截断。
 - **端口**：daemon 仅监听 `127.0.0.1` 随机端口；端口经 stdout/端口文件上报，不暴露公网；
   对非 WebSocket 升级请求返回 **404 空响应**（不回 426，那等于告诉探测者"这里有个 WS 端点"）。
-- **回收陈旧 daemon 前核对进程身份**：pid 取自 `<workspace>/.dsh/daemon.json` —— 一个本机任意进程
+- **回收陈旧 daemon 前核对进程身份**：pid 取自 `<workspace>/.codehelm/daemon.json` —— 一个本机任意进程
   都能写的文件。pid 复用或文件被篡改时，无条件 `process.kill` 就是**杀别人的进程**。现在先读该进程的
   命令行，确认它确实是本扩展拉起的 daemon 入口脚本才动手；读不到命令行（权限不足 / 探针不可用）
   同样按"身份不明"处理 —— **失败关闭，宁可不杀**（代价只是留一个会自行退出的孤儿进程）。
@@ -328,8 +329,8 @@ vscode-dsh/
   **低危不等于免审批**：等级只影响界面提示强度，免审批仍然只由信任白名单决定。
 - **密钥脱敏 + 权限**：轨迹持久化前统一脱敏密钥 / Token / 密码词面，且**遍历记录里所有字符串字段**
   （每新增一个字段都可能是一条新的明文旁路）；PEM 私钥按整块处理（含被截断的半截块）。
-  `.dsh/` 的可读范围**按平台收紧** —— POSIX 用目录 `0700` / 文件 `0600`，Windows 上 `mode` 只切
-  只读位、拦不住 DACL，改为直接改 ACL（`shared/dshDir.ts#hardenDshDirAcl`，见 `SECURITY.md`）。
+  `.codehelm/` 的可读范围**按平台收紧** —— POSIX 用目录 `0700` / 文件 `0600`，Windows 上 `mode` 只切
+  只读位、拦不住 DACL，改为直接改 ACL（`shared/codehelmDir.ts#hardenCodeHelmDirAcl`，见 `SECURITY.md`）。
 - **余额只在官方端点取**：账户余额（`GET /user/balance`）只在 `api.deepseek.com` 上请求 —— 它是
   DeepSeek 的**账户级**接口，用户自配的第三方网关未必有它，也不该为"锦上添花的展示"把 API Key
   送到第三方去。非官方端点直接视为「不适用」（界面隐藏该 chip），不产生必然的 404。
@@ -355,12 +356,12 @@ daemon 内部轨迹以 **`trajectory.record` 事件流**投影到 VSCode，每�
 
 1. **什么都不做** —— 用内置内核：配好模型 Key 走 `realAgent`（层次 1），没配则落到 mock 并在面板
    顶部显示「演示模式」横幅（层次 3）。
-2. **换一个 daemon 进程** —— 启动你自己的 daemon，实现 `DSH_DAEMON_PORT=<port>` 端口上报与同一协议，
+2. **换一个 daemon 进程** —— 启动你自己的 daemon，实现 `CODEHELM_DAEMON_PORT=<port>` 端口上报与同一协议，
    然后二选一：
-   - `dsh.daemon.mode = external` + `dsh.daemon.port` / `dsh.daemon.token`
-   - `dsh.daemon.command`（模板，支持 `{portFile}` `{workspace}` `{token}` 占位符；auto 模式优先使用它）
+   - `codehelm.daemon.mode = external` + `codehelm.daemon.port` / `codehelm.daemon.token`
+   - `codehelm.daemon.command`（模板，支持 `{portFile}` `{workspace}` `{token}` 占位符；auto 模式优先使用它）
 
-   最小可跑样例就是 [examples/python-daemon/dsh_daemon.py](examples/python-daemon/dsh_daemon.py)：
+   最小可跑样例就是 [examples/python-daemon/codehelm_daemon.py](examples/python-daemon/codehelm_daemon.py)：
    仅用标准库、WebSocket 服务端手写，`npm run smoke:protocol` 可以看到它被完整驱动一轮。
 3. **换一套前端栈** —— 协议与传输（JSON-RPC 2.0 over WebSocket）不绑定编辑器，同一个后端可给
    CLI / 其他 IDE 复用。
@@ -372,12 +373,12 @@ daemon 内部轨迹以 **`trajectory.record` 事件流**投影到 VSCode，每�
 
 ## 已知局限
 
-- 模型支持 OpenAI 兼容端点（DeepSeek/OpenAI/通义/本地推理等）与 Anthropic Messages，经 `dsh.model.provider` 选择。
+- 模型支持 OpenAI 兼容端点（DeepSeek/OpenAI/通义/本地推理等）与 Anthropic Messages，经 `codehelm.model.provider` 选择。
 - 命令执行在"策略门控 + 人工审批"之外已加应用层加固（cwd 约束 + 环境最小化 + 超时进程树终止）；
   OS 级命名空间隔离仅在 Linux 且检测到 bubblewrap 时启用，其余平台仍非容器/VM 隔离，请谨慎配置命令白名单。
 - 断线续跑（`resume` 继续进行中的对话）仍限同一 daemon 进程内；daemon 重启后已在进行的会话无法续跑，需新建会话（历史记录不受影响）。
 - Remote-SSH / WSL / Containers 场景尚未在真实环境实测；daemon 仍仅监听 127.0.0.1，跨主机访问需先做 TLS + 鉴权升级。
-- 会话历史外置到工作区 `.dsh/history.json`（跨 daemon 重启持久、换机随工作区迁移），仍按工作区分文件隔离。
+- 会话历史外置到工作区 `.codehelm/history.json`（跨 daemon 重启持久、换机随工作区迁移），仍按工作区分文件隔离。
 - **daemon 生命周期与窗口绑定**：daemon 由扩展宿主 `spawn`，在扩展 `deactivate()`（关闭该窗口的扩展宿主 /
   退出 VSCode）时被回收，**不会跨窗口长期存活**。同一工作区的多个窗口可复用同一个 daemon（谁先拉起谁负责回收），
   所有者退出后其他窗口会在下次需要时按 `auto` 重新拉起自己的 daemon；因此"关掉窗口再打开，未完成的会话"

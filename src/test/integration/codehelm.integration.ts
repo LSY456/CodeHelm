@@ -18,15 +18,15 @@ import * as path from 'path';
 import * as vscode from 'vscode';
 import { EVENTS, METHODS } from '../../../shared/protocol';
 import type { DaemonManager } from '../../daemonManager';
-import type { DshDiffManager } from '../../diffProvider';
+import type { CodeHelmDiffManager } from '../../diffProvider';
 import type { WebviewPanelHost } from '../../webviewPanel';
 import type { DshClient } from '../../wsClient';
 
 // = `package.json` 的 `publisher` + `name`。
-// 这里曾硬编码成 `deepseek-ai.vscode-dsh`（早期 publisher 名）。因为集成测试在 CI 上
+// 这里曾硬编码成 `deepseek-ai.codehelm`（早期 publisher 名）。因为集成测试在 CI 上
 // 长期是 skipped（`needs` 的 test 作业先挂在 checkPackage 的 ENOENT），这个笔误一直没暴露；
 // 上游一修好、集成测试首次真正运行，"before all" 就以「扩展未找到」整族失败（T1–T9 全没跑）。
-const EXT_ID = 'LSY456.vscode-dsh';
+const EXT_ID = 'LSY456.codehelm';
 
 interface EventRecord {
   method: string;
@@ -35,7 +35,7 @@ interface EventRecord {
 
 let daemon: DaemonManager;
 let client: DshClient;
-let diff: DshDiffManager;
+let diff: CodeHelmDiffManager;
 let panel: WebviewPanelHost;
 const events: EventRecord[] = [];
 
@@ -45,7 +45,7 @@ function sleep(ms: number): Promise<void> {
 
 async function activateExtension(): Promise<{
   daemon: DaemonManager;
-  diff: DshDiffManager;
+  diff: CodeHelmDiffManager;
   panel: WebviewPanelHost;
 }> {
   const ext = vscode.extensions.getExtension(EXT_ID);
@@ -53,7 +53,7 @@ async function activateExtension(): Promise<{
   // 扩展的 activationEvents 无自动触发，需显式 activate() 拿到 exports
   return (await ext.activate()) as {
     daemon: DaemonManager;
-    diff: DshDiffManager;
+    diff: CodeHelmDiffManager;
     panel: WebviewPanelHost;
   };
 }
@@ -63,10 +63,10 @@ interface HistoryRecord {
   messages: { role: string; text: string }[];
 }
 
-/** 读取工作区 .dsh/history.json 中某个会话的落库记录（黑盒断言，不依赖内部状态）。 */
+/** 读取工作区 .codehelm/history.json 中某个会话的落库记录（黑盒断言，不依赖内部状态）。 */
 function readHistoryRecord(file: string, sessionId: string): HistoryRecord | undefined {
   const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, HistoryRecord[]>;
-  const list = raw['dsh.sessionHistory.v1'] ?? [];
+  const list = raw['codehelm.sessionHistory.v1'] ?? [];
   return list.find((r) => r.sessionId === sessionId);
 }
 
@@ -74,13 +74,13 @@ function assistantCount(rec: HistoryRecord | undefined): number {
   return rec ? rec.messages.filter((m) => m.role === 'assistant').length : 0;
 }
 
-/** 找到补丁 Diff 的新内容侧文档（scheme: dsh-patch）。 */
+/** 找到补丁 Diff 的新内容侧文档（scheme: codehelm-patch）。 */
 function findPatchNewDocument(patchId: string): vscode.TextDocument | undefined {
   return vscode.window.visibleTextEditors
     .map((e) => e.document)
     .find(
       (d) =>
-        d.uri.scheme === 'dsh-patch' &&
+        d.uri.scheme === 'codehelm-patch' &&
         d.uri.query.includes('side=new') &&
         d.uri.query.includes(encodeURIComponent(patchId)),
     );
@@ -206,7 +206,7 @@ describe('dsh 集成（扩展宿主层 ↔ daemon 闭环）', function () {
     assert.strictEqual(approval.tool, 'bash_execute');
     assert.strictEqual(approval.risk, 'high');
     assert.ok(approval.input.command.includes('rm -rf'), '命令应为高危 rm -rf');
-    // dsh.approval.ttlSeconds（缺省 60）经 initialize 传到 daemon，再盖戳到事件上
+    // codehelm.approval.ttlSeconds（缺省 60）经 initialize 传到 daemon，再盖戳到事件上
     const ttl = (approval.expiresAt ?? 0) - Date.now();
     assert.ok(ttl > 0 && ttl <= 61_000, `审批事件应带 expiresAt（缺省 60s，实际 ${ttl}ms）`);
 
@@ -351,7 +351,7 @@ describe('dsh 集成（扩展宿主层 ↔ daemon 闭环）', function () {
     await nextEvent(EVENTS.SessionEnded);
     await sleep(400); // 等历史落库队列
 
-    const historyFile = path.join(workspaceRoot(), '.dsh', 'history.json');
+    const historyFile = path.join(workspaceRoot(), '.codehelm', 'history.json');
     const before = readHistoryRecord(historyFile, sid);
     assert.strictEqual(assistantCount(before), 1, '首次对话应落库 1 条回答');
 
@@ -370,10 +370,10 @@ describe('dsh 集成（扩展宿主层 ↔ daemon 闭环）', function () {
   it('T9 侧边栏入口：视图已贡献且可加载出 webview surface', async function () {
     const commands = await vscode.commands.getCommands(true);
     assert.ok(
-      commands.includes('dsh.agentView.focus'),
-      'dsh.agentView 应作为 webview 视图注册（活动栏常驻入口）',
+      commands.includes('codehelm.agentView.focus'),
+      'codehelm.agentView 应作为 webview 视图注册（活动栏常驻入口）',
     );
-    await vscode.commands.executeCommand('dsh.openPanel');
+    await vscode.commands.executeCommand('codehelm.openPanel');
     const ready = await waitFor(
       () => (panel.getReadySurfaceCount() > 0 ? true : undefined),
       '侧边栏 webview 就绪',
