@@ -62,6 +62,7 @@ async function renderScenario(script) {
   globalThis.HTMLInputElement = window.HTMLInputElement;
   globalThis.HTMLTextAreaElement = window.HTMLTextAreaElement;
   globalThis.HTMLButtonElement = window.HTMLButtonElement;
+  globalThis.HTMLDetailsElement = window.HTMLDetailsElement;
   const posted = [];
   // 真实的 acquireVsCodeApi 有 postMessage / getState / setState 三个方法。
   // 预览只需要捕获 postMessage，但另外两个也得给上：少了它们类型对不上，
