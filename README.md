@@ -1,38 +1,33 @@
-# codehelm — 开箱可用的 VSCode 本地 Agent
+# CodeHelm — 轻量可控的 VS Code 本地 AI 编程助手
 
-**codehelm** 是一个**自带 Agent 内核、装上就能用**的 VSCode 编程助手。模型路由、工具沙箱、
-会话状态全部跑在一个独立的本地 **daemon 进程**里，编辑器侧只负责"上下文捕获 + 交互面板"，
-两者通过 **JSON-RPC 2.0 over WebSocket** 解耦通信。
+**CodeHelm** 是一个**极轻（~285 KB）、自带本地 Agent 内核、先审 Diff 再落盘、随时可回滚**的 VS Code 编程助手。
+支持 **DeepSeek / Ollama 本地自动发现（免 Key）/ 硅基流动 / 阿里云百炼 / OpenRouter / Claude** 等主流模型；
+模型路由、工具沙箱与会话状态运行在独立的本地 **daemon 进程**中，编辑器侧专注上下文捕获与原生 Diff 交互，
+两者通过开放的 **JSON-RPC 2.0 over WebSocket** 协议解耦通信。
 
-它同时存在于三个层次，从"直接用"到"自己接内核"：
+它同时覆盖三个层次，从“装上直接用”到“接入自研内核”：
 
 | 层次 | 是什么 | 谁需要 |
 | --- | --- | --- |
-| **1 · 开箱可用的本地 Agent** | 仓库内置**完整 Agent 内核**（`src/daemon/realAgent.ts`）：原生 function calling + fenced 兜底解析、工具沙箱、审批门控、原生 Diff 审查、上下文 token 预算、可中断请求 + 空闲超时、脏文档一致性。**配好模型 Key 即用**，不依赖任何外部组件 | 想直接拿来写代码 |
+| **1 · 开箱可用的本地 Agent** | 内置完整 Agent 内核（`src/daemon/realAgent.ts`）：一键服务商预设（含 Ollama 本机免 Key 自动发现）、`@` 上下文引用、报错行 Quick Fix、工具沙箱、审批门控、原生 Diff 审查、计划模式、脏文档一致与会话级回滚 | 想直接拿来高效、安心写代码 |
 | **2 · 开放协议 + 参考实现** | 协议契约（[PROTOCOL.md](PROTOCOL.md)）+ **两个可运行实现**：本仓库的 Node daemon，以及一个换语言的 [Python 参考 daemon](examples/python-daemon/codehelm_daemon.py)（仅标准库、手写 WebSocket）。第三方内核实现同一协议即可接入（`codehelm.daemon.mode=external` + `codehelm.daemon.command`） | 想换内核 / 接自研 Agent |
 | **3 · mock agent** | 关键字驱动的模拟循环，**仅用于测试与离线演示**：不接真实模型也能端到端跑通协议、审批、补丁、续跑全流程 | 读代码 / 跑测试 / 断网演示 |
 
-`auto`（缺省）决定走哪条：**配了模型 Key 就走层次 1 的真实内核**，否则回落到层次 3 的 mock。
-回落不是静默的——未配 Key 时面板顶部会出现醒目的**「演示模式」横幅**并给出配置入口，
-不会让你把模拟回复当成真实模型的回答。关键字语义见 [docs/mock-agent.md](docs/mock-agent.md)。
+`auto`（缺省）决定走哪条：**配好 API Key 或选择免 Key 的 Ollama 本地模型即走真实内核**，否则进入演示模式并在顶部给出醒目配置入口。关键字语义见 [docs/mock-agent.md](docs/mock-agent.md)。
 
-> 📚 相关文档：[协议规范](PROTOCOL.md) · [变更日志](CHANGELOG.md) · [贡献指南](CONTRIBUTING.md)
+> 📚 相关文档：[协议规范](PROTOCOL.md) · [变更日志](CHANGELOG.md) · [安全策略](SECURITY.md) · [贡献指南](CONTRIBUTING.md)
 
 ---
 
-## 界面
+## 界面预览
 
-侧边栏对话：结论、自检表、**工具审批卡**（`bash_execute` 待确认，带倒计时），底部状态行显示连接状态与当前模型。
-
-![侧边栏完整对话：结论 + 自检表 + 工具审批卡](docs/images/ui-sidebar.png)
-
-| ![计划模式：方案待批准](docs/images/ui-plan.png) | ![图片附件：粘贴报错截图](docs/images/ui-image.png) |
+| ![侧边栏完整对话：结论 + 自检表 + 工具审批卡](docs/images/ui-sidebar.png) | ![模型设置：一键服务商预设与 Ollama 自动发现](docs/images/ui-settings.png) |
 | --- | --- |
-| **计划模式**：调研只读，产出「目标 / 步骤 / 涉及文件 / 风险与待确认」，**批准后才动手** | **图片附件**：报错截图直接粘贴，缩略图与「待发送」暂存区分开显示 |
+| **侧边栏完整对话**：推理折叠、工具时间线、结论表格与带倒计时的审批卡 | **模型服务商预设**：DeepSeek / Ollama 免 Key 自动发现 / 百炼 / Claude 一键切换 |
+| ![计划模式：方案待批准](docs/images/ui-plan.png) | ![图片附件：粘贴报错截图](docs/images/ui-image.png) |
+| **计划模式**：调研阶段强制只读，产出结构化方案卡，**批准后才动手** | **图片附件**：报错截图直接 Ctrl+V 粘贴，缩略图与待发送暂存区清晰呈现 |
 
-> 截图为 `node scripts/uiPreview.mjs` 用**真实的** `media/webview.html` + `media/webview.js` 渲染后导出
-> （DOM 结构与线上一致，数据为示例）。没摆拍、也没后期拼接 —— 想看你自己机器上的样子，
-> 装上后按 `Ctrl+Alt+D` 即可。
+> 以上截图均由 `node scripts/uiPreview.mjs` 使用**真实的** `media/webview.html` + `media/webview.js` 渲染导出（DOM 结构与线上完全一致，数据为示例）。安装后按 `Ctrl+Alt+D` 即可打开面板。
 
 ## 它能带来什么
 

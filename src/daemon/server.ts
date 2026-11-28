@@ -1,5 +1,5 @@
 /**
- * dsh 参考 daemon：WebSocket/JSON-RPC 服务端。
+ * CodeHelm 参考 daemon：WebSocket/JSON-RPC 服务端。
  *
  * 安全设计（对应方案"工程化核心关注点"）：
  *  - 仅绑定 127.0.0.1（默认随机端口）
