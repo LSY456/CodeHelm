@@ -1133,6 +1133,22 @@ async function main() {
     '.codehelm/ 自守忽略已生成（.codehelm/.gitignore 含 *）',
   );
 
+  // v1.2 Spec 001：工作区存在源码文件时，真实 Agent 启动应自动构建 Repo Map 并落轨迹
+  const smokeSrc = path.join(tmpDir, 'index.ts');
+  fs.writeFileSync(smokeSrc, 'export function smokeEntry() { return 1; }\n', 'utf8');
+  rconn.rpc.resetEvents();
+  await rconn.rpc.request('session.send', {
+    sessionId: rsessionId,
+    prompt: '简短确认一下',
+  });
+  await rconn.rpc.waitFor((m) => m.method === 'session.ended', 'Repo Map 会话结束');
+  assert(
+    rconn.rpc.events.some(
+      (m) => m.method === 'trajectory.record' && String(m.params.detail).includes('代码库索引'),
+    ),
+    'Spec 001：真实 Agent 启动自动注入代码库索引并写入迹线',
+  );
+
   // v1.1：model.update 热切换（不重启 daemon，且空串返回 -32602）
   const switched = await rconn.rpc.request('model.update', { model: 'deepseek-reasoner' });
   assert(

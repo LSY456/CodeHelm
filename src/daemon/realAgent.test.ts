@@ -1238,7 +1238,13 @@ describe('realAgent：Plan 模式（P2-7）', () => {
     const planEvt = await waitEvent(ctx, EVENTS.PlanRequest);
     expect(String(planEvt.params.plan)).toContain('计划');
     // 承诺必须落在工具清单这一层：提示词说"别改文件"是不可靠的
-    expect(toolCallsOf(rec)[0]!.slice().sort()).toEqual(['glob', 'grep', 'list_dir', 'read_file']);
+    expect(toolCallsOf(rec)[0]!.slice().sort()).toEqual([
+      'glob',
+      'grep',
+      'list_dir',
+      'read_file',
+      'repo_map',
+    ]);
     // 还没批准 -> 不可能已经有补丁请求
     expect(ctx.events.some((e) => e.method === EVENTS.FilePatchPending)).toBe(false);
 
@@ -1264,7 +1270,13 @@ describe('realAgent：Plan 模式（P2-7）', () => {
     await run;
 
     const toolSets = toolCallsOf(rec);
-    expect(toolSets[0]!.slice().sort()).toEqual(['glob', 'grep', 'list_dir', 'read_file']);
+    expect(toolSets[0]!.slice().sort()).toEqual([
+      'glob',
+      'grep',
+      'list_dir',
+      'read_file',
+      'repo_map',
+    ]);
     expect(toolSets[1]).toContain('write_file');
     expect(fs.readFileSync(file, 'utf8')).toBe('NEW');
 
@@ -2302,5 +2314,129 @@ describe('realAgent：长期记忆', () => {
           e.method === EVENTS.Trajectory && String(e.params.detail).includes('开发模式自动放行'),
       ),
     ).toBe(true);
+  });
+
+  it('Spec 001：代码库索引自动注入系统提示词且记入迹线，支持 repo_map 只读查询', async () => {
+    const ctx = makeCtx();
+    ctx.getRepoMapSection = async () => ({
+      section: '## 代码库结构地图（共 2 个源码文件）\n- src/core.ts: fn boot',
+      totalIndexed: 2,
+      shownFiles: 2,
+      omittedFiles: 0,
+      cacheHits: 1,
+      reparsed: 1,
+      chars: 48,
+      truncated: false,
+      durationMs: 3,
+    });
+    ctx.queryRepoMap = async (subpath) => ({
+      section: `## 子目录代码结构地图：${subpath ?? '.'}\n- src/daemon/server.ts: fn start`,
+      totalIndexed: 1,
+      shownFiles: 1,
+      omittedFiles: 0,
+      cacheHits: 1,
+      reparsed: 0,
+      chars: 42,
+      truncated: false,
+      durationMs: 2,
+    });
+    const seen: SeenCall[] = [];
+    await runRealAgent(ctx, baseParams, {
+      model: recordingModel(
+        [
+          { toolcall: { tool: 'repo_map', input: { path: 'src/daemon' } } },
+          { content: '已查到入口' },
+        ],
+        seen,
+      ),
+    });
+
+    expect(seen[0].system).toContain('## 代码库结构地图');
+    expect(seen[0].system).toContain('src/core.ts: fn boot');
+    expect(seen[0].tools).toContain('repo_map');
+    expect(
+      ctx.events.some(
+        (e) => e.method === EVENTS.Trajectory && String(e.params.detail).includes('代码库索引'),
+      ),
+    ).toBe(true);
+    expect(
+      ctx.events.some(
+        (e) =>
+          e.method === EVENTS.ToolExecuted &&
+          e.params.tool === 'repo_map' &&
+          e.params.ok === true &&
+          String(e.params.output).includes('src/daemon/server.ts'),
+      ),
+    ).toBe(true);
+  });
+
+  it('Spec 001：长会话超预算时结构化压缩保留已读文件路径且不中断执行', async () => {
+    const ctx = makeCtx();
+    const bigFile = path.join(ctx.workspaceRoot, 'big-context.ts');
+    fs.writeFileSync(bigFile, 'export const BIG = "' + 'A'.repeat(2400) + '";\n', 'utf8');
+    const seen: SeenCall[] = [];
+    const model = recordingModel(
+      [
+        { toolcall: { tool: 'read_file', input: { path: bigFile } } },
+        { toolcall: { tool: 'read_file', input: { path: file } } },
+        { content: '已基于压缩摘要完成作答' },
+      ],
+      seen,
+    );
+
+    await runRealAgent(ctx, baseParams, {
+      model,
+      maxContextTokens: 900,
+      compactionMode: 'deterministic',
+    });
+
+    expect(seen.length).toBeGreaterThanOrEqual(3);
+    // 触发压缩后，后续请求的系统提示词中保留了结构化摘要及已读文件路径
+    expect(seen[seen.length - 1].system).toContain(CONTEXT_TRIM_NOTICE_PREFIX);
+    expect(seen[seen.length - 1].system).toContain('big-context.ts');
+    expect(
+      ctx.events.some(
+        (e) => e.method === EVENTS.Trajectory && String(e.params.detail).includes('上下文裁剪'),
+      ),
+    ).toBe(true);
+  });
+
+  it('Spec 001：计划阶段触发的压缩摘要跨 Plan→Execution 完整保留，关闭 repoMap 时不注入', async () => {
+    const ctx = makeCtx();
+    // 未提供 getRepoMapSection（等价 repoMapEnabled=false），验证系统提示词不含代码库地图
+    const bigPlanFile = path.join(ctx.workspaceRoot, 'plan-survey.ts');
+    fs.writeFileSync(bigPlanFile, 'export const SURVEY = "' + 'P'.repeat(3200) + '";\n', 'utf8');
+    const seen: SeenCall[] = [];
+    const model = recordingModel(
+      [
+        { toolcall: { tool: 'read_file', input: { path: bigPlanFile } } },
+        { toolcall: { tool: 'read_file', input: { path: file } } },
+        { content: '1. 修改目标文件\n2. 运行测试' },
+        { content: '执行阶段已按计划完成' },
+      ],
+      seen,
+    );
+
+    const task = runRealAgent(
+      ctx,
+      { ...baseParams, planMode: true },
+      {
+        model,
+        maxContextTokens: 1250,
+        compactionMode: 'deterministic',
+      },
+    );
+    await waitEvent(ctx, EVENTS.PlanRequest);
+    await waitWaiter(ctx);
+    ctx.waiters[0].resolve(true);
+    await task;
+
+    expect(seen.length).toBeGreaterThanOrEqual(4);
+    // 未注入代码库索引
+    expect(seen[0].system).not.toContain('## 代码库结构地图');
+    // 计划阶段压缩产生的摘要块（含 plan-survey.ts）必须完整带入执行阶段首轮系统提示词
+    const execSystem = seen[seen.length - 1].system;
+    expect(execSystem).toContain(CONTEXT_TRIM_NOTICE_PREFIX);
+    expect(execSystem).toContain('plan-survey.ts');
   });
 });

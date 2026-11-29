@@ -7,6 +7,17 @@
 
 ### 新增
 
+- **轻量代码库索引与符号地图（Repo Map）**（`src/daemon/repoMap.ts`、`repo_map` 工具）。真实 Agent 启动会话时
+  自动扫描工作区源码并提取多语言顶层符号（TS/JS/Python/Go/Rust/Java/C/C++/C#/Markdown），按规范路径护栏跳过
+  忽略目录与越界符号链接，以内存增量缓存（`mtimeMs` + `size`）加速二次命中；超预算时按当前提示词与附件相关性优先
+  筛选并受 4,000 字符上限约束；同时向常规与计划模式开放只读工具 `repo_map` 按需查看任意子目录结构。可通过
+  `codehelm.agent.repoMapEnabled` 开关控制。
+- **长会话上下文结构化自动压缩**（`src/daemon/contextCompaction.ts`）。升级原有纯丢弃式滑动窗口裁剪：将移出
+  窗口的较旧工具轮次提炼为结构化工作记忆（已检查文件、文件改动与补丁结果、命令执行结果与关键进展），经 `redactSecrets`
+  脱敏后幂等合入系统消息受限摘要块（≤ 2,400 字符），并跨计划→执行阶段保留。内置零延迟确定性压缩作为保底与 HTTP 413
+  紧急降级通路，在默认 `auto` 模式下于上下文高水位（80%）尝试带 10s 超时回退的模型语义压缩，可通过
+  `codehelm.agent.compactionMode`（`auto` / `deterministic` / `off`）切换。
+
 - **工作区项目规范自动加载（`AGENTS.md` / `.codehelm/rules.md`）**（`src/daemon/projectRules.ts`）。真实 Agent
   在每轮会话启动时自动读取主工作区根目录的 `AGENTS.md` 与 `.codehelm/rules.md`（若存在），经工作区路径越界校验与
   6,000 字符上限截断后注入系统提示词，并在执行迹线中留痕；项目代码规范、构建命令与团队约定无需在每次对话中重复说明。

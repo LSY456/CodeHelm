@@ -13,7 +13,13 @@
  * 依赖（SecretStore / ConfigSectionLike）以接口注入，便于用内存假体做
  * 确定性测试，不依赖 vscode 运行时。
  */
-import { DEFAULT_MAX_CONTEXT_TOKENS, DEFAULT_MAX_TOOL_ROUNDS } from '../shared/protocol';
+import {
+  CompactionMode,
+  DEFAULT_COMPACTION_MODE,
+  DEFAULT_MAX_CONTEXT_TOKENS,
+  DEFAULT_MAX_TOOL_ROUNDS,
+  DEFAULT_REPO_MAP_ENABLED,
+} from '../shared/protocol';
 
 /** 采样参数的可配置区间（写入侧收敛用；与 package.json 的 minimum/maximum 一致）。 */
 const TEMPERATURE_RANGE = { min: 0, max: 2 } as const;
@@ -77,9 +83,16 @@ export class ConfigAccessor {
     provider: string;
     maxToolRounds: number;
     maxContextTokens: number;
+    repoMapEnabled: boolean;
+    compactionMode: CompactionMode;
     temperature: number | null;
     maxTokens: number | null;
   } {
+    const rawCompaction = this.config.get<string>('agent.compactionMode', DEFAULT_COMPACTION_MODE);
+    const compactionMode: CompactionMode =
+      rawCompaction === 'auto' || rawCompaction === 'deterministic' || rawCompaction === 'off'
+        ? rawCompaction
+        : DEFAULT_COMPACTION_MODE;
     return {
       baseURL: this.config.get('model.baseURL', ''),
       model: this.config.get('model.model', ''),
@@ -89,6 +102,8 @@ export class ConfigAccessor {
       // 缺省值与协议共用，避免两侧各写一份而漂移。
       maxToolRounds: this.config.get('agent.maxToolRounds', DEFAULT_MAX_TOOL_ROUNDS),
       maxContextTokens: this.config.get('agent.maxContextTokens', DEFAULT_MAX_CONTEXT_TOKENS),
+      repoMapEnabled: this.config.get<boolean>('agent.repoMapEnabled', DEFAULT_REPO_MAP_ENABLED),
+      compactionMode,
       // 采样参数刻意**不给缺省值**：null 表示"用户没配" —— 面板留空、daemon 侧不下发，
       // 于是温度仍走模型层缺省（0.2）、上限仍不发送，与引入本项之前逐字节一致。
       // 若在这里回落成 0.2，Anthropic 链路会被顺带改成 0.2（此前它不发送温度），
@@ -106,6 +121,8 @@ export class ConfigAccessor {
     provider?: string;
     maxToolRounds?: number;
     maxContextTokens?: number;
+    repoMapEnabled?: boolean;
+    compactionMode?: CompactionMode;
     temperature?: number;
     maxTokens?: number;
   }): Promise<void> {
@@ -126,6 +143,16 @@ export class ConfigAccessor {
         'agent.maxContextTokens',
         clampInt(values.maxContextTokens, 4_000, 1_000_000, DEFAULT_MAX_CONTEXT_TOKENS),
       );
+    }
+    if (values.repoMapEnabled !== undefined) {
+      await this.config.update('agent.repoMapEnabled', Boolean(values.repoMapEnabled));
+    }
+    if (
+      values.compactionMode === 'auto' ||
+      values.compactionMode === 'deterministic' ||
+      values.compactionMode === 'off'
+    ) {
+      await this.config.update('agent.compactionMode', values.compactionMode);
     }
     // 采样参数：temperature 是小数，不能走 clampInt（会把 0.2 四舍五入成 0）；
     // 越界值钳制到区间，非数字则**丢弃本次写入** —— 用户没填 ≠ 他想改成缺省值。

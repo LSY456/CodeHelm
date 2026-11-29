@@ -111,6 +111,11 @@ export const EVENTS = {
  */
 export const DEFAULT_MAX_TOOL_ROUNDS = 8;
 export const DEFAULT_MAX_CONTEXT_TOKENS = 48 * 1024;
+/** 轻量代码库索引（Repo Map）默认开启；关闭后跳过扫描且不向系统提示词追加地图段落。 */
+export const DEFAULT_REPO_MAP_ENABLED = true;
+/** 长会话上下文自动压缩模式：auto（高水位语义+确定性兜底）/ deterministic（纯本地）/ off（基础裁剪）。 */
+export type CompactionMode = 'auto' | 'deterministic' | 'off';
+export const DEFAULT_COMPACTION_MODE: CompactionMode = 'auto';
 
 /**
  * 写入类工具「连续失败」的停机阈值（批次 11-2）。
@@ -216,6 +221,10 @@ export interface ModelConfig {
    * 决定上限）；Anthropic 必填，故回落 `DEFAULT_MAX_OUTPUT_TOKENS`。
    */
   maxTokens?: number;
+  /** 是否自动构建并注入轻量代码库索引（Repo Map）；缺省 `DEFAULT_REPO_MAP_ENABLED`（true）。 */
+  repoMapEnabled?: boolean;
+  /** 长会话上下文自动压缩策略；缺省 `DEFAULT_COMPACTION_MODE`（'auto'）。 */
+  compactionMode?: CompactionMode;
 }
 
 export interface InitializeParams {

@@ -211,7 +211,9 @@ npm run smoke:protocol      # 协议「第二实现」：用 Python 参考 daemo
 | `codehelm.model.temperature` | *（空）* | 采样温度 0–2；**留空 = 内置缺省 `0.2`**（留空时 daemon 根本不下发该值，行为与引入本项之前逐字节一致）。Anthropic 合法区间是 0–1，超出会被钳制 |
 | `codehelm.model.maxTokens` | *（空）* | 单次输出上限；留空 = **不发送该字段**，由服务端决定上限。Anthropic 把 `max_tokens` 列为必填，留空时回落 4096 |
 | `codehelm.agent.maxToolRounds` | `8` | 单轮会话最多工具调用轮次（1–50）；跑满后强制收束（`requestFinalAnswer`），不带工具再问一次给出正文 |
-| `codehelm.agent.maxContextTokens` | `49152` | 上下文预算 token 数（4000–1000000）；超出后按滑动窗口丢弃最旧的工具轮次（保留系统提示与用户原始消息） |
+| `codehelm.agent.maxContextTokens` | `49152` | 上下文预算 token 数（4000–1000000）；超出后触发结构化上下文自动压缩或基础滑动窗口裁剪（保留系统提示、初始请求与已批准计划） |
+| `codehelm.agent.repoMapEnabled` | `true` | 轻量代码库索引开关：开启后真实 Agent 首轮自动注入受预算约束的工作区源码与顶层符号地图，并提供 `repo_map` 只读子目录查询工具 |
+| `codehelm.agent.compactionMode` | `auto` | 长会话上下文自动压缩策略：`auto`（80% 高水位语义摘要 + 确定性兜底与 413 降级）/ `deterministic`（零额外模型调用的本地结构化压缩）/ `off`（仅基础滑动窗口裁剪） |
 | `codehelm.agent.maxWriteFailures` | `3` | 写入类工具**连续**失败几次就停止尝试（1–20）；只数 `write_file` / `apply_patch` 的系统侧失败，一次成功即清零 |
 | `codehelm.agent.maxToolCallsPerRound` | `8` | 单轮最多执行几个工具调用（1–50）；超出的不执行，但会告诉模型「这一批没执行」，让它下一轮挑重点 |
 | `codehelm.agent.maxSessionTokens` | `524288` | 一场会话累计消耗的 token 上限（0 = 不限制）；达到后不再调用工具，只让模型基于已有信息给结论。本地估算，用于止损，不是账单 |

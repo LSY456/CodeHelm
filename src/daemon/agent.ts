@@ -27,6 +27,7 @@ import {
 import { assertPathInside, assertPathInsideAny } from './paths';
 import type { RootSpec } from './paths';
 import { applyPatchDecision, describePatchOutcome, PatchApplyEnv } from './patchApply';
+import type { RepoMapSnapshot } from './repoMap';
 import { classifyCommandRisk, riskReason } from './tools';
 
 export interface AgentCapabilities {
@@ -109,6 +110,18 @@ export interface AgentContext {
    * 未提供或工作区无规则文件时返回 undefined，提示词一字不加。
    */
   getProjectRulesSection?(): { section: string; sources: string[]; chars: number } | undefined;
+  /**
+   * 构建当前工作区的轻量代码库索引地图（Spec 001 / US1）。
+   * 未提供、配置关闭或空工作区时返回 undefined，系统提示词一字不加。
+   */
+  getRepoMapSection?(
+    prompt: string,
+    attachmentPaths?: readonly string[],
+  ): Promise<RepoMapSnapshot | undefined>;
+  /**
+   * 按需查询指定子目录的符号地图（供只读工具 `repo_map` 调用）。
+   */
+  queryRepoMap?(subpath?: string, maxChars?: number): Promise<RepoMapSnapshot | undefined>;
   /**
    * 长期记忆：本连接可见的记忆段落（拼进系统提示词）。空串 = 当前没有记忆。
    *

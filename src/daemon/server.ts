@@ -23,6 +23,7 @@ import * as path from 'path';
 import { WebSocket, WebSocketServer, RawData } from 'ws';
 import { isLoopbackBaseUrl } from '../modelPresets';
 import {
+  CompactionMode,
   EVENTS,
   ERROR_CODES,
   isJsonRpcNotification,
@@ -52,6 +53,7 @@ import {
   withRetry,
 } from './model';
 import { RealAgentConfig, runRealAgent } from './realAgent';
+import { RepoMapIndex } from './repoMap';
 import { DEFAULT_APPROVAL_TTL_MS, Session, SessionManager } from './sessionManager';
 import {
   defaultCapabilities,
@@ -164,6 +166,10 @@ export interface RuntimeConfig {
    * 唯一差别是工具清单里多一个 `remember`，而它每次都要用户点「记住」。
    */
   memoryEnabled?: boolean;
+  /** 轻量代码库索引开关；`undefined` = 默认开启。 */
+  repoMapEnabled?: boolean;
+  /** 长会话上下文自动压缩策略；`undefined` = 默认 `'auto'`。 */
+  compactionMode?: CompactionMode;
 }
 
 /**
@@ -256,6 +262,8 @@ export async function startDaemonServer(opts: DaemonServerOptions): Promise<Daem
     // 还原时也要认全部根，否则第二个文件夹的文件会被判越界、在回滚报告里显示成 failed
     workspaceRoots: roots,
   });
+  // Spec 001：轻量代码库索引器（进程内增量缓存，多根共享）
+  const repoMapIndex = new RepoMapIndex(roots);
   // P3.5+ 命令沙箱：检测 OS 级后端（Linux bwrap），不可用则应用层兜底；降级原因经 warnings 披露
   const { sandbox, warnings } = detectSandbox(roots);
   if (warnings.length > 0) console.warn(`[codehelm-daemon] 命令沙箱：${warnings.join('；')}`);
@@ -448,6 +456,16 @@ export async function startDaemonServer(opts: DaemonServerOptions): Promise<Daem
           if (p.model?.maxToolRounds !== undefined) rt.maxToolRounds = p.model.maxToolRounds;
           if (p.model?.maxContextTokens !== undefined)
             rt.maxContextTokens = p.model.maxContextTokens;
+          if (typeof p.model?.repoMapEnabled === 'boolean') {
+            rt.repoMapEnabled = p.model.repoMapEnabled;
+          }
+          if (
+            p.model?.compactionMode === 'auto' ||
+            p.model?.compactionMode === 'deterministic' ||
+            p.model?.compactionMode === 'off'
+          ) {
+            rt.compactionMode = p.model.compactionMode;
+          }
           // 批次 11-2：写入类连续失败阈值。扩展侧写入时已钳制，这里再钳到 [1,20] ——
           // daemon 是安全边界，不采信"上游已经校验过"（协议允许任意客户端接入）。
           if (
@@ -609,6 +627,23 @@ export async function startDaemonServer(opts: DaemonServerOptions): Promise<Daem
             isTrusted: (command) => trustStore.matches(command),
             // v1.1 项目规范：按需读取工作区 AGENTS.md / .codehelm/rules.md（无文件返回 undefined）
             getProjectRulesSection: () => loadProjectRulesSection(opts.workspaceRoot),
+            // v1.2 Spec 001：轻量代码库索引与按需子目录地图
+            ...(conn.runtime.repoMapEnabled !== false
+              ? {
+                  getRepoMapSection: (promptText: string, attPaths?: readonly string[]) =>
+                    repoMapIndex.build({
+                      prompt: promptText,
+                      attachmentPaths: attPaths,
+                      allowedDirs: conn.capabilities.allowedDirs,
+                    }),
+                }
+              : {}),
+            queryRepoMap: (subpath?: string, maxChars?: number) =>
+              repoMapIndex.build({
+                subpath,
+                maxChars,
+                allowedDirs: conn.capabilities.allowedDirs,
+              }),
             // 长期记忆（跨会话偏好）：只有开启时才注入这两个口子。
             //
             // `realAgent` 是依据 `saveMemory` 是否存在来决定要不要把 `remember` 放进工具清单的，
@@ -666,6 +701,7 @@ export async function startDaemonServer(opts: DaemonServerOptions): Promise<Daem
               // 未配置时留 undefined，由 realAgent 用协议缺省兜底。
               maxToolRounds: conn.runtime.maxToolRounds,
               maxContextTokens: conn.runtime.maxContextTokens,
+              compactionMode: conn.runtime.compactionMode,
               maxWriteFailures: conn.runtime.maxWriteFailures,
               maxToolCallsPerRound: conn.runtime.maxToolCallsPerRound,
               maxSessionTokens: conn.runtime.maxSessionTokens,

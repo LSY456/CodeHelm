@@ -368,7 +368,27 @@
           "default": 49152,
           "minimum": 4000,
           "maximum": 1000000,
-          "description": "上下文 token 预算：发送前按此估算并裁剪历史，超出时整轮丢弃最旧的工具轮次。调小可省 token，调大能带上更长的上下文。"
+          "description": "上下文 token 预算：发送前按此估算并裁剪历史，超出时整轮压缩或丢弃最旧的工具轮次。调小可省 token，调大能带上更长的上下文。"
+        },
+        "codehelm.agent.repoMapEnabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "轻量代码库索引开关：开启后真实 Agent 首轮自动注入工作区核心文件与顶层符号地图（按提示词相关性筛选并受字符预算约束），减少盲目列目录轮次。"
+        },
+        "codehelm.agent.compactionMode": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "deterministic",
+            "off"
+          ],
+          "default": "auto",
+          "enumDescriptions": [
+            "auto：接近上下文预算高水位（80%）时尝试模型语义摘要，失败或 413 降级时自动回退到本地确定性结构化压缩",
+            "deterministic：零额外模型调用，仅在超预算时本地确定性地把旧轮次提炼为结构化工作摘要",
+            "off：关闭结构化摘要，仅保留基础滑动窗口裁剪"
+          ],
+          "description": "长会话上下文自动压缩策略。"
         },
         "codehelm.agent.maxWriteFailures": {
           "type": "number",

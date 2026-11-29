@@ -82,8 +82,11 @@ const MAX_FILES = 45;
  * 2026-11-27 由 280 KB 上调到 300 KB：新增服务商预设与 Ollama 自动发现、输入框 `@` 上下文引用、
  * 报错行 Quick Fix 与品牌更名 CodeHelm，清单仍保持 33 个文件（无禁入项），VSIX 实测 280.2 KB，
  * 留约 20 KB 余量继续用于捕获意外膨胀。
+ * 2026-11-29 由 300 KB 上调到 320 KB：v1.1（项目规范加载、开发模式、多文件变更清单、模型热切换、
+ * 终端报错排查）与 v1.2 Spec 001（轻量代码库索引 `repoMap.ts` 与结构化上下文自动压缩 `contextCompaction.ts`）
+ * 合计净增后清单仍保持 33 个文件（无禁入项、零新增运行时依赖），VSIX 实测 301.1 KB，留约 19 KB 余量。
  */
-const MAX_BYTES = 300 * 1024;
+const MAX_BYTES = 320 * 1024;
 
 /** 跑子进程并收集输出。刻意用异步 spawn：同步版在本机沙箱里一律 EBUSY。 */
 function run(args) {
