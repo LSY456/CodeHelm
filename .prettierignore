@@ -5,7 +5,12 @@ node_modules/
 out/
 dist/
 coverage/
+.codehelm/
 .dsh/
+.specify/
+.agents/
+.diffsonar/
+.cursor/
 .npm-cache/
 .vscode-test/
 

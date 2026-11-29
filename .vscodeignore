@@ -19,6 +19,11 @@ dist/**
 .codehelm/**
 .dsh/**
 .workbuddy/**
+.specify/**
+.agents/**
+specs/**
+.diffsonar/**
+.cursor/**
 .git/**
 node_modules/@types/**
 node_modules/esbuild/**

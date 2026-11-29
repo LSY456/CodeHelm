@@ -23,6 +23,11 @@ const VSCE = path.join(ROOT, 'node_modules', '@vscode', 'vsce', 'vsce');
 /** 绝不能出现在 VSIX 里的东西。以 `/` 结尾 = 前缀匹配，否则精确匹配。 */
 const FORBIDDEN = [
   ['.workbuddy/', '本地 AI 工作记录，不该对外'],
+  ['.specify/', 'Spec Kit 规格与模板目录，仅开发期使用'],
+  ['.agents/', '本地 Agent 技能配置，仅开发期使用'],
+  ['specs/', '开发期特性规格文档，不入发布包'],
+  ['.diffsonar/', '本地代码审查工具元数据'],
+  ['.cursor/', '本地编辑器辅助配置'],
   ['.codehelm/', '本地会话与轨迹'],
   ['.dsh/', '旧版遗留的本地会话与轨迹'],
   ['src/', 'TypeScript 源码（包里只需要 out/ 的构建产物）'],
