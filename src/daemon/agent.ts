@@ -105,6 +105,11 @@ export interface AgentContext {
   /** 按需读取文件（须在工作区内），失败返回 undefined */
   readFile(target: string, maxBytes?: number): Promise<string | undefined>;
   /**
+   * 读取工作区项目规则文件（`AGENTS.md` / `.codehelm/rules.md`）并格式化为提示词段落。
+   * 未提供或工作区无规则文件时返回 undefined，提示词一字不加。
+   */
+  getProjectRulesSection?(): { section: string; sources: string[]; chars: number } | undefined;
+  /**
    * 长期记忆：本连接可见的记忆段落（拼进系统提示词）。空串 = 当前没有记忆。
    *
    * 走 Context 而不是 `RealAgentConfig`：记忆的存储与开关都在 server 侧（连接级），

@@ -146,6 +146,9 @@ export function createEvents(ctx) {
         // 后台刷新回来的在线模型列表：只换选项，不动用户此刻的选择（见 applyModelOptions）
         api.applyModelOptions(params);
         break;
+      case 'models.quickList':
+        api.renderModelPopover(params);
+        break;
       case 'mention.results':
         api.renderMentionResults(params);
         break;

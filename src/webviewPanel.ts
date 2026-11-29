@@ -141,6 +141,8 @@ interface FromWebview {
     | 'settings.get'
     | 'settings.apply'
     | 'settings.probeModels'
+    | 'models.quickList'
+    | 'model.quickSwitch'
     | 'mention.query'
     | 'daemon.restart'
     | 'trust.list'
@@ -158,6 +160,8 @@ interface FromWebview {
   /** webview 侧诊断（事件渲染抛错 / 未知事件）：只落 OutputChannel，不改变产品行为 */
   diag?: { level: 'warn' | 'debug'; method?: string; message?: string };
   prompt?: string;
+  /** `model.quickSwitch`：快捷切换的目标模型名 */
+  model?: string;
   /** `@` 输入框引用的文件 / 诊断 / git diff 列表（需在扩展侧经过 sanitizeMentions 清洗） */
   mentions?: MentionItem[];
   /** `mention.query` 的检索词 */
@@ -185,6 +189,8 @@ interface FromWebview {
   note?: string;
   /** P2-7：输入框的「计划」开关 —— 本轮先出计划、批准后才执行 */
   planMode?: boolean;
+  /** v1.1：输入框的「开发」协作档位 —— 只读与验证命令免审批，文件写入仍走 Diff */
+  devMode?: boolean;
   patchId?: string;
   sessionId?: string;
   /** 长期记忆：要删除 / 改写的条目 id（来自 memory.list 的返回） */
@@ -984,7 +990,13 @@ export class WebviewPanelHost {
         this.postMultiRootNoticeIfNeeded();
         return;
       case 'send':
-        await this.doSend((msg.prompt ?? '').trim(), !!msg.planMode, msg.images, msg.mentions);
+        await this.doSend(
+          (msg.prompt ?? '').trim(),
+          !!msg.planMode,
+          msg.images,
+          msg.mentions,
+          !!msg.devMode,
+        );
         return;
       case 'session.new': {
         try {
@@ -1119,6 +1131,29 @@ export class WebviewPanelHost {
       }
       case 'settings.probeModels': {
         await this.probeModelCatalog(msg.probe ?? {});
+        return;
+      }
+      case 'models.quickList': {
+        const config = this.configAccessor.getPanelConfig();
+        const hasApiKey = await this.configAccessor.hasApiKey();
+        const preset = getModelPreset(detectModelPreset(config.baseURL, config.provider));
+        void webview.postMessage({
+          kind: 'event',
+          method: 'models.quickList',
+          params: {
+            current: config.model || this.daemon.getAgentInfo().model || '',
+            providerLabel: preset?.label || '自定义',
+            ...this.modelCatalogPayload(config.model, config.baseURL, hasApiKey, config.provider),
+          },
+        });
+        void this.refreshModelCatalog(config, hasApiKey);
+        return;
+      }
+      case 'model.quickSwitch': {
+        const targetModel = typeof msg.model === 'string' ? msg.model.trim() : '';
+        if (!targetModel) return;
+        await this.configAccessor.applyPanelConfig({ model: targetModel });
+        await this.daemon.switchModel(targetModel);
         return;
       }
       case 'mention.query': {
@@ -1481,6 +1516,7 @@ export class WebviewPanelHost {
     planMode = false,
     images?: ImageAttachmentInput[],
     rawMentions?: MentionItem[],
+    devMode = false,
   ): Promise<void> {
     // 图片先过校验。越限时**拒绝整条消息**而不是"丢掉那张继续发"：这类消息里的图片
     // 往往就是提问本身（"看这个报错截图"），少发一张会让模型对着一张根本不存在的图作答，
@@ -1554,6 +1590,7 @@ export class WebviewPanelHost {
         prompt,
         attachments,
         planMode,
+        ...(devMode ? { devMode: true } : {}),
       });
     } catch (err) {
       void vscode.window.showErrorMessage(

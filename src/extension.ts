@@ -20,7 +20,7 @@ import {
   FIX_DIAGNOSTIC_COMMAND,
   buildDiagnosticFixPrompt,
 } from './quickFixProvider';
-import { QuickFixDiagnostic } from './quickFix';
+import { QuickFixDiagnostic, buildTerminalTroubleshootPrompt } from './quickFix';
 import { daemonStateLabel } from './statusLabel';
 import { openTrustManagement } from './trustCommands';
 import { WebviewPanelHost } from './webviewPanel';
@@ -200,6 +200,42 @@ export function activate(context: vscode.ExtensionContext): CodeHelmApi {
         }
       },
     ),
+    // 终端选区一键排查：右键选中的终端报错，借剪贴板安全读取（结束后尽量还原原剪贴板）
+    vscode.commands.registerCommand('codehelm.sendTerminalSelection', async () => {
+      let prevClipboard: string;
+      try {
+        prevClipboard = await vscode.env.clipboard.readText();
+      } catch (err) {
+        // diffsonar-ignore DS-ERR-001 —— 读剪贴板失败只影响"事后还原"，记 debug 日志后继续主流程
+        logger.debug(
+          `读取原剪贴板失败（跳过事后还原）: ${err instanceof Error ? err.message : String(err)}`,
+        );
+        prevClipboard = '';
+      }
+      try {
+        await vscode.commands.executeCommand('workbench.action.terminal.copySelection');
+        const selected = await vscode.env.clipboard.readText();
+        const prompt = buildTerminalTroubleshootPrompt(selected);
+        if (!prompt) {
+          void vscode.window.showInformationMessage('请先在终端中选中报错或输出文本。');
+          return;
+        }
+        await panel.sendPrompt(prompt);
+      } catch (err) {
+        void vscode.window.showErrorMessage(
+          `读取终端选区失败: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      } finally {
+        if (prevClipboard) {
+          try {
+            await vscode.env.clipboard.writeText(prevClipboard);
+          } catch (err) {
+            // diffsonar-ignore DS-ERR-001 —— 还原剪贴板失败属尽力而为，记 debug 日志不打扰主流程
+            logger.debug(`还原原剪贴板失败: ${err instanceof Error ? err.message : String(err)}`);
+          }
+        }
+      }
+    }),
     vscode.languages.registerCodeActionsProvider(
       { scheme: 'file' },
       new CodeHelmQuickFixProvider(),

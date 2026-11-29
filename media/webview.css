@@ -1949,3 +1949,195 @@ button.icon-btn.has-badge {
   max-height: 96px;
   object-fit: cover;
 }
+
+/* =======================================================================
+ * v1.1：开发模式开关、多文件变更清单（Review Queue）与快捷模型切换浮层
+ * ===================================================================== */
+
+.mode-toggle.dev-on {
+  color: var(--codehelm-ok);
+  background: rgba(63, 185, 80, 0.14);
+  border-color: var(--codehelm-ok);
+}
+
+.patch-queue {
+  flex: 0 0 auto;
+  margin: 0 var(--codehelm-sp-3) var(--codehelm-sp-1);
+  border: 1px solid var(--codehelm-line);
+  border-radius: var(--codehelm-r);
+  background: var(--codehelm-bg-raised);
+  overflow: hidden;
+}
+.patch-queue-head {
+  display: flex;
+  align-items: center;
+  gap: var(--codehelm-sp-2);
+  padding: 5px var(--codehelm-sp-2);
+  flex-wrap: wrap;
+}
+.patch-queue-toggle {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  padding: 0;
+  color: var(--codehelm-fg);
+  font-size: var(--codehelm-fs-sm);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  text-align: left;
+}
+.patch-queue-toggle:hover {
+  background: transparent;
+  color: var(--codehelm-fg);
+}
+.patch-queue-caret {
+  display: inline-block;
+  font-size: 11px;
+  color: var(--codehelm-fg-dim);
+  transition: transform 0.12s ease;
+}
+.patch-queue.collapsed .patch-queue-caret {
+  transform: rotate(-90deg);
+}
+.patch-queue-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.patch-queue-actions {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.patch-queue-list {
+  border-top: 1px solid var(--codehelm-line-soft);
+  max-height: 150px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+}
+.patch-queue-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px var(--codehelm-sp-2);
+  font-size: var(--codehelm-fs-sm);
+  border-bottom: 1px solid var(--codehelm-line-soft);
+}
+.patch-queue-row:last-child {
+  border-bottom: none;
+}
+.patch-queue-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-family: var(--codehelm-mono);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.patch-delta {
+  flex: 0 0 auto;
+  font-family: var(--codehelm-mono);
+  font-size: var(--codehelm-fs-xs);
+  white-space: nowrap;
+}
+.diff-add {
+  color: var(--codehelm-ok);
+}
+.diff-del {
+  color: var(--codehelm-err);
+}
+.patch-row-btn {
+  width: auto !important;
+  height: auto !important;
+  padding: 1px 5px !important;
+  font-size: var(--codehelm-fs-xs);
+}
+.patch-row-btn.ok {
+  color: var(--codehelm-ok);
+}
+
+/* 快捷模型切换浮层：贴在底部状态行上方右侧 */
+.model-popover {
+  position: absolute;
+  right: var(--codehelm-sp-3);
+  bottom: 30px;
+  z-index: 18;
+  width: min(280px, calc(100% - 24px));
+  border: 1px solid var(--codehelm-line);
+  border-radius: var(--codehelm-r);
+  background: var(--codehelm-bg-raised);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.36);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.model-popover-head {
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--codehelm-line-soft);
+  font-size: var(--codehelm-fs-xs);
+  font-weight: 600;
+  color: var(--codehelm-fg-dim);
+}
+.model-popover-list {
+  max-height: 220px;
+  overflow-y: auto;
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.model-popover-item {
+  width: 100%;
+  border: 1px solid transparent;
+  background: transparent;
+  border-radius: var(--codehelm-r-sm);
+  padding: 5px 8px;
+  font-size: var(--codehelm-fs-sm);
+  color: var(--codehelm-fg);
+  text-align: left;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.model-popover-item:hover {
+  background: var(--codehelm-hover);
+}
+.model-popover-item.active {
+  background: var(--codehelm-user-bubble);
+  border-color: var(--codehelm-user-bubble-line);
+  font-weight: 600;
+}
+.model-popover-check {
+  flex: 0 0 auto;
+  width: 12px;
+  color: var(--codehelm-accent);
+  font-size: 11px;
+}
+.model-popover-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.model-popover-foot {
+  width: 100%;
+  border: none;
+  border-top: 1px solid var(--codehelm-line-soft);
+  border-radius: 0;
+  background: transparent;
+  padding: 6px 10px;
+  font-size: var(--codehelm-fs-xs);
+  color: var(--codehelm-fg-dim);
+  justify-content: center;
+}
+.model-popover-foot:hover {
+  background: var(--codehelm-hover);
+  color: var(--codehelm-fg);
+}

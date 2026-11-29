@@ -99,6 +99,12 @@ export function createPanel() {
     pendingBar: $('pending-bar'),
     pendingLabel: $('pending-label'),
     pendingActions: $('pending-actions'),
+    patchQueue: $('patch-queue'),
+    patchQueueSummary: $('patch-queue-summary'),
+    patchQueueActions: $('patch-queue-actions'),
+    patchQueueList: $('patch-queue-list'),
+    btnPatchQueueToggle: $('btn-patch-queue-toggle'),
+    modelPopover: $('model-popover'),
     stateBanner: $('state-banner'),
     stateBannerTag: $('state-banner-tag'),
     stateBannerText: $('state-banner-text'),
@@ -108,6 +114,7 @@ export function createPanel() {
     btnTrajectoryClose: $('btn-trajectory-close'),
     trajBadge: $('traj-badge'),
     btnPlanMode: $('btn-plan-mode'),
+    btnDevMode: $('btn-dev-mode'),
   };
 
   // -------------------------------------------------------------------------
@@ -134,6 +141,8 @@ export function createPanel() {
      * 与模型设置那种要落盘的项目不同，不该因为切了个面板就丢掉。
      */
     planModeEnabled: false,
+    /** 输入框的「开发」协作档位（v1.1）：自动放行只读与测试/Lint/类型检查命令 */
+    devModeEnabled: false,
 
     // 当前回合的可变容器（新回合重置）
     answerEl: null,
@@ -170,6 +179,9 @@ export function createPanel() {
     toolRows: new Map(), // tool -> { row, body, dur, startedAt }
     approvals: new Map(), // approvalId -> entry
     patches: new Map(), // patchId -> entry
+    /** 本会话触及的全部补丁清单（用于多文件 Review Queue 汇总与一键批量应用） */
+    sessionPatches: new Map(),
+    patchQueueCollapsed: false,
     plans: new Map(), // planId -> entry（P2-7）
     approvalTimers: new Map(), // approvalId -> interval id
     patchTimers: new Map(), // patchId -> interval id

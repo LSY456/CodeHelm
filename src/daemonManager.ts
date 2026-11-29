@@ -26,6 +26,7 @@ import {
   ERROR_CODES,
   InitializeResult,
   METHODS,
+  ModelUpdateResult,
   SessionResumeResult,
 } from '../shared/protocol';
 import { VSD_CODEHELM_VERSION } from '../shared/version';
@@ -406,6 +407,47 @@ export class DaemonManager {
     this.disposed = false;
     this.reconnectAttempt = 0;
     await this.start();
+  }
+
+  /**
+   * 快捷热切换模型（无需重启 daemon 或中断现有会话）。
+   * 若连接未就绪或外部第三方 daemon 不支持 `model.update`（-32601），优雅回退为 restart。
+   */
+  async switchModel(model: string): Promise<boolean> {
+    const trimmed = model.trim();
+    if (!trimmed) return false;
+    if (this.client.isOpen) {
+      try {
+        const res = await this.client.request<ModelUpdateResult>(METHODS.ModelUpdate, {
+          model: trimmed,
+        });
+        this.agentInfo = {
+          ...this.agentInfo,
+          model: res.model || trimmed,
+          agent: res.agent ?? this.agentInfo.agent,
+          agentReason: res.agentReason,
+        };
+        for (const l of this.agentInfoListeners) {
+          try {
+            l(this.agentInfo);
+          } catch (err) {
+            logger.warn(
+              `agentInfo 监听器抛错: ${err instanceof Error ? err.message : String(err)}`,
+            );
+          }
+        }
+        return true;
+      } catch (err) {
+        const code = (err as { code?: number } | null)?.code;
+        if (code !== ERROR_CODES.MethodNotFound) {
+          logger.warn(
+            `快捷切换模型失败，将回退重启 daemon: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
+      }
+    }
+    await this.restart();
+    return true;
   }
 
   async ping(): Promise<boolean> {

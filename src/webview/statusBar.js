@@ -9,11 +9,12 @@ import { formatTokens } from '../usageSummary.ts';
 import { SUGGESTION_POOL, SUGGEST_ICONS, pickSuggestions, demoSuggestions } from './suggestions.js';
 
 export function createStatusBar(ctx) {
-  const { el, dom, state } = ctx;
+  const { el, vscode, dom, state, api } = ctx;
   const {
     statusEl,
     connDot,
     agentModeEl,
+    modelPopover,
     balanceEl,
     usageEl,
     metaBar,
@@ -221,7 +222,79 @@ export function createStatusBar(ctx) {
       ? 'Esc 停止当前回答'
       : state.planModeEnabled
         ? '计划模式：先出方案，批准后执行'
-        : 'Enter 发送 · @ 引用上下文 · 粘贴截图';
+        : state.devModeEnabled
+          ? '开发模式：只读与测试命令自动放行，写盘仍走 Diff'
+          : 'Enter 发送 · @ 引用上下文 · 粘贴截图';
+  }
+
+  // -------------------------------------------------------------------------
+  // 快捷模型切换浮层（v1.1：点击底部模型 chip 弹出）
+  // -------------------------------------------------------------------------
+
+  function closeModelPopover() {
+    if (modelPopover) {
+      modelPopover.hidden = true;
+      modelPopover.textContent = '';
+    }
+  }
+
+  function toggleModelPopover() {
+    if (!modelPopover) {
+      api.openSheet('settings');
+      return;
+    }
+    if (!modelPopover.hidden) {
+      closeModelPopover();
+      return;
+    }
+    if (state.currentAgent === 'mock') {
+      api.openSheet('settings');
+      return;
+    }
+    vscode.postMessage({ kind: 'models.quickList' });
+  }
+
+  function renderModelPopover(params) {
+    if (!modelPopover) return;
+    const p = params || {};
+    const models = Array.isArray(p.models) ? p.models : [];
+    const current = String(p.current || '');
+    modelPopover.textContent = '';
+
+    const head = el('div', 'model-popover-head');
+    head.appendChild(
+      el('span', 'model-popover-title', `切换模型 · ${p.providerLabel || '当前服务商'}`),
+    );
+    modelPopover.appendChild(head);
+
+    const list = el('div', 'model-popover-list');
+    for (const m of models) {
+      if (!m || !m.id) continue;
+      const active = m.id === current;
+      const btn = el('button', 'model-popover-item' + (active ? ' active' : ''));
+      btn.type = 'button';
+      btn.setAttribute('role', 'menuitemradio');
+      btn.setAttribute('aria-checked', active ? 'true' : 'false');
+      btn.appendChild(el('span', 'model-popover-check', active ? '✓' : ''));
+      btn.appendChild(el('span', 'model-popover-label', m.label || m.id));
+      btn.addEventListener('click', () => {
+        closeModelPopover();
+        if (m.id !== current) {
+          vscode.postMessage({ kind: 'model.quickSwitch', model: m.id });
+        }
+      });
+      list.appendChild(btn);
+    }
+    modelPopover.appendChild(list);
+
+    const foot = el('button', 'model-popover-foot', '打开完整模型设置…');
+    foot.type = 'button';
+    foot.addEventListener('click', () => {
+      closeModelPopover();
+      api.openSheet('settings');
+    });
+    modelPopover.appendChild(foot);
+    modelPopover.hidden = false;
   }
 
   // -------------------------------------------------------------------------
@@ -273,5 +346,8 @@ export function createStatusBar(ctx) {
     setRunning,
     setTrustGate,
     renderSuggestions,
+    toggleModelPopover,
+    closeModelPopover,
+    renderModelPopover,
   };
 }

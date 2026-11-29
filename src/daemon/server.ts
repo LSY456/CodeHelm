@@ -71,6 +71,7 @@ import { readBuildId } from '../../shared/buildId';
 import { TrustStore } from './trust';
 import { MemoryStore } from './memoryStore';
 import { detectSandbox } from './sandbox';
+import { loadProjectRulesSection } from './projectRules';
 // 只借「按上限读前缀」这一个工具：file.read 的旧实现是整份 readFileSync 再截断，
 // 工作区里出现几百 MB 的文件时会把 daemon 打到 OOM（见 tools.ts#readTextCapped）
 import { MAX_RANGE_FILE_BYTES, readTextCapped } from './tools';
@@ -606,6 +607,8 @@ export async function startDaemonServer(opts: DaemonServerOptions): Promise<Daem
             // 而不是等下一个 onChunk 才察觉（模型静默时 onChunk 永不触发）。
             onCancel: (fn) => session.onCancel(fn),
             isTrusted: (command) => trustStore.matches(command),
+            // v1.1 项目规范：按需读取工作区 AGENTS.md / .codehelm/rules.md（无文件返回 undefined）
+            getProjectRulesSection: () => loadProjectRulesSection(opts.workspaceRoot),
             // 长期记忆（跨会话偏好）：只有开启时才注入这两个口子。
             //
             // `realAgent` 是依据 `saveMemory` 是否存在来决定要不要把 `remember` 放进工具清单的，
@@ -848,6 +851,22 @@ export async function startDaemonServer(opts: DaemonServerOptions): Promise<Daem
           const p = req.params as { sessionId?: string };
           const records = p?.sessionId ? trajectoryStore.read(p.sessionId) : [];
           sendResult(conn.ws, req.id, { records });
+          return;
+        }
+        case METHODS.ModelUpdate: {
+          const p = req.params as { model?: unknown } | undefined;
+          const model = typeof p?.model === 'string' ? p.model.trim() : '';
+          if (!model) {
+            sendError(conn.ws, req.id, ERROR_CODES.InvalidParams, 'model.update 需要非空 model');
+            return;
+          }
+          conn.runtime.model = model;
+          const decision = resolveAgentDecision(conn.runtime);
+          sendResult(conn.ws, req.id, {
+            model: conn.runtime.model,
+            agent: decision.mode,
+            agentReason: decision.reason,
+          });
           return;
         }
         case METHODS.FilePatchRespond: {

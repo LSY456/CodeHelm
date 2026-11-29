@@ -69,6 +69,7 @@
     "onCommand:codehelm.newSession",
     "onCommand:codehelm.rollbackSession",
     "onCommand:codehelm.sendSelection",
+    "onCommand:codehelm.sendTerminalSelection",
     "onCommand:codehelm.daemon.restart",
     "onCommand:codehelm.daemon.status",
     "onCommand:codehelm.debug.captureContext"
@@ -166,6 +167,11 @@
         "command": "codehelm.fixDiagnostic",
         "category": "CodeHelm",
         "title": "用 CodeHelm 修复此诊断问题"
+      },
+      {
+        "command": "codehelm.sendTerminalSelection",
+        "category": "CodeHelm",
+        "title": "将终端选中输出发送给 CodeHelm 排查"
       }
     ],
     "menus": {
@@ -173,6 +179,13 @@
         {
           "command": "codehelm.sendSelection",
           "when": "editorHasSelection",
+          "group": "navigation@100"
+        }
+      ],
+      "terminal/context": [
+        {
+          "command": "codehelm.sendTerminalSelection",
+          "when": "terminalTextSelected",
           "group": "navigation@100"
         }
       ],

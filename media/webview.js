@@ -73,6 +73,8 @@ import { createEvents } from '../src/webview/events.js';
     btnTrustClear,
     btnMemoryClear,
     btnPlanMode,
+    btnDevMode,
+    btnPatchQueueToggle,
     suggestEl,
   } = dom;
 
@@ -146,8 +148,20 @@ import { createEvents } from '../src/webview/events.js';
     btnMention.addEventListener('click', api.triggerMentionFromButton);
   }
   if (agentModeEl) {
-    agentModeEl.addEventListener('click', () => api.openSheet('settings'));
+    agentModeEl.addEventListener('click', (e) => {
+      e.stopPropagation();
+      api.toggleModelPopover();
+    });
   }
+  if (btnPatchQueueToggle) {
+    btnPatchQueueToggle.addEventListener('click', api.togglePatchQueue);
+  }
+  document.addEventListener('click', (e) => {
+    if (!dom.modelPopover || dom.modelPopover.hidden) return;
+    const target = /** @type {Node | null} */ (e.target);
+    if (target && (dom.modelPopover.contains(target) || agentModeEl.contains(target))) return;
+    api.closeModelPopover();
+  });
   if (btnRefreshModels) {
     btnRefreshModels.addEventListener('click', api.probeCurrentModels);
   }
@@ -230,12 +244,20 @@ import { createEvents } from '../src/webview/events.js';
     btnPlanMode.addEventListener('click', () => api.setPlanMode(!ctx.state.planModeEnabled));
     api.setPlanMode(false);
   }
+  if (btnDevMode) {
+    btnDevMode.addEventListener('click', () => api.setDevMode(!ctx.state.devModeEnabled));
+    api.setDevMode(false);
+  }
 
-  // Esc：优先关闭 @ 菜单 / 覆盖面板，其次停止正在进行的会话
+  // Esc：优先关闭浮层（@ 菜单 / 模型切换 / 覆盖面板），其次停止正在进行的会话
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
     if (dom.mentionMenu && !dom.mentionMenu.hidden) {
       api.closeMentionMenu();
+      return;
+    }
+    if (dom.modelPopover && !dom.modelPopover.hidden) {
+      api.closeModelPopover();
       return;
     }
     if (!historyPanel.hidden || !settingsPanel.hidden || !trajectoryBox.hidden) {

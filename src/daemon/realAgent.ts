@@ -50,6 +50,7 @@ import {
   globFiles,
   GrepResult,
   grepFiles,
+  isDevModeAutoApprovable,
   listDirectory,
   MAX_RANGE_FILE_BYTES,
   resolveTarget,
@@ -366,14 +367,17 @@ export async function runRealAgent(
   trajectory('system', `session 开始（real agent）：${prompt.slice(0, 80)}`);
 
   /**
-   * 长期记忆段落（没有记忆 / 功能关闭时为空串）。
+   * 项目规范（`AGENTS.md` / `.codehelm/rules.md`）与长期记忆段落。
    *
-   * 拼在**系统提示词尾部**而不是作为一条独立消息：`messages[0]` 是唯一永不被裁剪的位置
-   * （见 `dropOldestUnits`，它从索引 2 开始丢），而记忆恰恰必须在每一轮都在场；
-   * 另插一条 system 消息还会打破 Anthropic 侧的 `[2]=assistant` 结构守卫。
+   * 均拼在**系统提示词尾部**而不是作为独立消息：`messages[0]` 永不被裁剪，且不破坏
+   * Anthropic 侧的 `[2]=assistant` 结构守卫。两者均为空时 `baseSystem === SYSTEM_PROMPT`。
    */
+  const projectRules = ctx.getProjectRulesSection?.();
   const memorySection = ctx.getMemorySection?.() ?? '';
-  const baseSystem = memorySection ? `${SYSTEM_PROMPT}\n\n${memorySection}` : SYSTEM_PROMPT;
+  const systemParts = [SYSTEM_PROMPT];
+  if (projectRules?.section) systemParts.push(projectRules.section);
+  if (memorySection) systemParts.push(memorySection);
+  const baseSystem = systemParts.join('\n\n');
 
   const messages: ChatMessage[] = buildMessages(prompt, safeAttachments, baseSystem);
 
@@ -386,6 +390,12 @@ export async function runRealAgent(
   const toolDefinitions =
     typeof ctx.saveMemory === 'function' ? [...TOOL_DEFINITIONS, REMEMBER_TOOL] : TOOL_DEFINITIONS;
 
+  if (projectRules?.section) {
+    trajectory(
+      'system',
+      `项目规范：已自动加载 ${projectRules.sources.join('、')}（${projectRules.chars} 字）`,
+    );
+  }
   if (memorySection) {
     // 记忆会静默影响每一句回答，迹线是唯一能事后回答"它当时为什么这么写"的地方
     const count = memorySection.split('\n').filter((line) => line.startsWith('- ')).length;
@@ -921,9 +931,10 @@ export async function runRealAgent(
     // 不加这一层时，模型一轮塞几十个 read_file，宿主就串行执行几十次、回灌几十条结果，
     // 一次把上下文预算吃到只剩 system + user —— 那一轮它丢掉了全部调研成果。
     const executedCalls = calls.slice(0, maxToolCallsPerRound);
+    const devMode = !!params.devMode;
     for (const call of executedCalls) {
       if (ctx.isCanceled()) break;
-      const outcome = await dispatchTool(ctx, call, caps, config, trajectory);
+      const outcome = await dispatchTool(ctx, call, caps, config, trajectory, devMode);
       messages.push({
         role: 'tool',
         content: `tool=${call.tool}\n${outcome.text}`,
@@ -1066,6 +1077,7 @@ async function dispatchTool(
   caps: AgentCapabilities,
   config: RealAgentConfig,
   trajectory: (kind: string, detail: string, meta?: TrajectoryMeta) => void,
+  devMode = false,
 ): Promise<ToolOutcome> {
   const { tool, input } = call;
   const sessionId = ctx.sessionId;
@@ -1448,10 +1460,12 @@ async function dispatchTool(
       trustKind: buildRuleForCommand(command, Date.now()).kind,
       // expiresAt 由 daemon 按 approvalTtlMs 统一盖戳（见 server.ts notify）
     };
-    // B1 信任记忆：命中白名单 -> 免审批直接执行（不发起 approval.request）。
-    // 复合命令（&&、;、|、$(...)、重定向…）不会命中前缀规则 —— 那道判定在
-    // trust.ts#ruleMatches 里做（唯一闸口），这里不重复判定，避免两处口径漂移。
-    if (ctx.isTrusted?.(command)) {
+    // B1 信任记忆 / v1.1 开发模式：命中免审批条件时直接执行（不发起 approval.request）。
+    // 复合命令（&&、;、|、$(...)、重定向…）在 trust.ts#ruleMatches 与 isDevModeAutoApprovable
+    // 中均会被严格拒绝，不会借白名单或开发模式夹带其它命令。
+    const trustedHit = !!ctx.isTrusted?.(command);
+    const devAutoHit = !trustedHit && devMode && isDevModeAutoApprovable(command);
+    if (trustedHit || devAutoHit) {
       const run = await executeCommand(command, ctx.workspaceRoot, {
         timeoutMs: 30_000,
         runner: config.commandRunner,
@@ -1465,7 +1479,8 @@ async function dispatchTool(
         durationMs: run.durationMs,
         trusted: true,
       });
-      trajectory('tool', `bash_execute 命中信任规则，免审批（${run.ok ? 'ok' : '失败'}）`, {
+      const reasonTag = trustedHit ? '命中信任规则，免审批' : '开发模式自动放行（只读/验证命令）';
+      trajectory('tool', `bash_execute ${reasonTag}（${run.ok ? 'ok' : '失败'}）`, {
         tool: 'bash_execute',
         ok: run.ok,
         durationMs: run.durationMs,

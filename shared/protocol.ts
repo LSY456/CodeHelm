@@ -60,6 +60,7 @@ export const METHODS = {
   MemoryDelete: 'memory.delete',
   MemoryClear: 'memory.clear',
   TrajectoryList: 'trajectory.list',
+  ModelUpdate: 'model.update',
   Ping: 'ping',
   Shutdown: 'shutdown',
 } as const;
@@ -413,6 +414,22 @@ export interface SessionSendParams {
    * 新增可选项绝不改变缺省行为。
    */
   planMode?: boolean;
+  /**
+   * v1.1 开发协作模式：开启后，非复合的只读命令与本机验证命令（测试 / Lint / 类型检查）
+   * 免审批直接执行，文件修改仍一律经原生 Diff 审查。缺省 false = 审慎模式。
+   */
+  devMode?: boolean;
+}
+
+/** 快捷切换当前连接使用的模型名（无需重启 daemon 或中断现有会话）。 */
+export interface ModelUpdateParams {
+  model: string;
+}
+
+export interface ModelUpdateResult {
+  model: string;
+  agent: 'mock' | 'real';
+  agentReason?: 'no-api-key' | 'forced-mock';
 }
 
 // ---------------------------------------------------------------------------

@@ -2247,4 +2247,60 @@ describe('realAgent：长期记忆', () => {
     expect(seen[0].system).toContain('缩进用 2 空格');
     expect(seen[0].system).toContain(PLAN_MODE_MARKER);
   });
+
+  it('项目规范（AGENTS.md）自动注入系统提示词且记入迹线', async () => {
+    const ctx = makeCtx();
+    ctx.getProjectRulesSection = () => ({
+      section: '## 项目规范（来自 AGENTS.md）\n- 接口统一返回 Result',
+      sources: ['AGENTS.md'],
+      chars: 18,
+    });
+    const seen: SeenCall[] = [];
+    await runRealAgent(ctx, baseParams, { model: recordingModel([{ content: '明白' }], seen) });
+
+    expect(seen[0].system).toContain('## 项目规范（来自 AGENTS.md）');
+    expect(seen[0].system).toContain('接口统一返回 Result');
+    expect(
+      ctx.events.some(
+        (e) => e.method === EVENTS.Trajectory && String(e.params.detail).includes('AGENTS.md'),
+      ),
+    ).toBe(true);
+  });
+
+  it('开发模式自动放行只读与验证命令，高危/复合命令仍必须走审批', async () => {
+    const ctx = makeCtx();
+    const executed: string[] = [];
+    const runner = async (spec: { args: string[] }) => {
+      executed.push(spec.args.join(' '));
+      return { exitCode: 0, stdout: 'OK', stderr: '' };
+    };
+    const model = recordingModel(
+      [
+        { toolcall: { tool: 'bash_execute', input: { command: 'npm test' } } },
+        { toolcall: { tool: 'bash_execute', input: { command: 'npm test && echo hi' } } },
+        { content: '验证完成' },
+      ],
+      [],
+    );
+
+    const task = runRealAgent(
+      ctx,
+      { ...baseParams, devMode: true },
+      { model, commandRunner: runner },
+    );
+    // 第一条 `npm test` 免审批自动执行，第二条复合命令必须停在审批门禁
+    const req = await waitEvent(ctx, EVENTS.ApprovalRequest);
+    expect(req.params.input).toEqual({ command: 'npm test && echo hi' });
+    expect(executed).toHaveLength(1);
+    await waitWaiter(ctx);
+    ctx.waiters[0].resolve(false);
+    await task;
+
+    expect(
+      ctx.events.some(
+        (e) =>
+          e.method === EVENTS.Trajectory && String(e.params.detail).includes('开发模式自动放行'),
+      ),
+    ).toBe(true);
+  });
 });

@@ -1133,6 +1133,20 @@ async function main() {
     '.codehelm/ 自守忽略已生成（.codehelm/.gitignore 含 *）',
   );
 
+  // v1.1：model.update 热切换（不重启 daemon，且空串返回 -32602）
+  const switched = await rconn.rpc.request('model.update', { model: 'deepseek-reasoner' });
+  assert(
+    switched && switched.model === 'deepseek-reasoner' && switched.agent === 'real',
+    'model.update 热切换当前连接模型（不重启 daemon）',
+  );
+  let emptyModelCode = 0;
+  try {
+    await rconn.rpc.request('model.update', { model: '   ' });
+  } catch (err) {
+    emptyModelCode = err.code;
+  }
+  assert(emptyModelCode === -32602, `model.update 空白模型名被拒（实际 ${emptyModelCode}）`);
+
   await rconn.rpc.request('shutdown', {});
   rconn.ws.close();
 

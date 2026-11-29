@@ -165,6 +165,23 @@
       <button id="btn-jump" class="jump-btn" type="button" hidden>↓ 回到最新内容</button>
     </main>
 
+    <!-- 多文件变更清单（v1.1）：本会话触及 2 个及以上文件时显示，支持逐个看 Diff 与一键全部应用 -->
+    <section id="patch-queue" class="patch-queue" aria-label="本次会话变更清单" hidden>
+      <div class="patch-queue-head">
+        <button
+          id="btn-patch-queue-toggle"
+          class="patch-queue-toggle"
+          type="button"
+          aria-expanded="true"
+        >
+          <span class="patch-queue-caret" aria-hidden="true">▾</span>
+          <span id="patch-queue-summary" class="patch-queue-summary"></span>
+        </button>
+        <div id="patch-queue-actions" class="patch-queue-actions"></div>
+      </div>
+      <div id="patch-queue-list" class="patch-queue-list"></div>
+    </section>
+
     <div id="pending-bar" class="pending-bar" role="group" aria-label="待处理请求" hidden>
       <div id="pending-label" class="pending-label"></div>
       <div id="pending-actions" class="pending-actions"></div>
@@ -221,6 +238,25 @@
               />
             </svg>
             <span>计划</span>
+          </button>
+          <!-- 开发模式开关（v1.1）：只读与测试/Lint/类型检查命令自动放行，文件写入仍走原生 Diff -->
+          <button
+            id="btn-dev-mode"
+            class="mode-toggle"
+            type="button"
+            aria-pressed="false"
+            title="开发模式：只读与测试/Lint/类型检查命令自动放行，文件修改仍走原生 Diff 审查"
+          >
+            <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" focusable="false">
+              <path
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.35"
+                stroke-linejoin="round"
+                d="M8.8 1.8L4 8.8h3.4l-.8 5.4L12 7.2H8.4z"
+              />
+            </svg>
+            <span>开发</span>
           </button>
           <button
             id="btn-mention"
@@ -283,6 +319,15 @@
         <div id="composer-notice" class="composer-notice" role="status" hidden></div>
       </div>
     </footer>
+
+    <!-- 快捷模型切换浮层（v1.1）：点击底部状态行模型 chip 弹出，支持 1 秒热切模型 -->
+    <div
+      id="model-popover"
+      class="model-popover"
+      role="menu"
+      aria-label="快捷切换模型"
+      hidden
+    ></div>
 
     <!-- 状态行：贴在输入区下方（IDE 状态栏心智），字号最弱，不与内容争视线 -->
     <div id="meta-bar">

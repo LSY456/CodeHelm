@@ -35,7 +35,7 @@ const PREVIEW_LONG_EDGE = 240;
 
 export function createComposer(ctx) {
   const { el, $, vscode, dom, state, api } = ctx;
-  const { inputEl, btnPlanMode, composerHint, mentionMenu, mentionStaging } = dom;
+  const { inputEl, btnPlanMode, btnDevMode, composerHint, mentionMenu, mentionStaging } = dom;
 
   // -------------------------------------------------------------------------
   // 图片附件（P2-4）
@@ -507,9 +507,21 @@ export function createComposer(ctx) {
       kind: 'send',
       prompt: text,
       planMode: state.planModeEnabled,
+      ...(state.devModeEnabled ? { devMode: true } : {}),
       images,
       ...(mentions.length ? { mentions } : {}),
     });
+  }
+
+  function syncIdleHint() {
+    if (state.running || !composerHint) return;
+    if (state.planModeEnabled) {
+      composerHint.textContent = '计划模式：先出方案，批准后执行';
+    } else if (state.devModeEnabled) {
+      composerHint.textContent = '开发模式：只读与测试命令自动放行，写盘仍走 Diff';
+    } else {
+      composerHint.textContent = 'Enter 发送 · @ 引用上下文 · 粘贴截图';
+    }
   }
 
   /** 计划开关：只切换本地状态 + 视觉，真正的语义由 send() 带在消息里。 */
@@ -521,11 +533,19 @@ export function createComposer(ctx) {
     btnPlanMode.title = state.planModeEnabled
       ? '计划模式已开启：本轮先给出方案，你批准后再执行（点击关闭）'
       : '计划模式：先只读调研并给出方案，批准后再修改代码';
-    if (!state.running && composerHint) {
-      composerHint.textContent = state.planModeEnabled
-        ? '计划模式：先出方案，批准后执行'
-        : 'Enter 发送 · @ 引用上下文 · 粘贴截图';
-    }
+    syncIdleHint();
+  }
+
+  /** 开发模式开关（v1.1）：自动放行只读与验证类命令，文件修改仍走原生 Diff 审查。 */
+  function setDevMode(on) {
+    state.devModeEnabled = !!on;
+    if (!btnDevMode) return;
+    btnDevMode.classList.toggle('dev-on', state.devModeEnabled);
+    btnDevMode.setAttribute('aria-pressed', state.devModeEnabled ? 'true' : 'false');
+    btnDevMode.title = state.devModeEnabled
+      ? '开发模式已开启：只读与测试/Lint/类型检查命令自动放行，写盘仍走 Diff（点击切回审慎模式）'
+      : '开发模式：只读与测试/Lint/类型检查命令自动放行，文件修改仍走原生 Diff 审查';
+    syncIdleHint();
   }
 
   function cancel() {
@@ -572,6 +592,7 @@ export function createComposer(ctx) {
     send,
     cancel,
     setPlanMode,
+    setDevMode,
     autosizeInput,
   };
 }

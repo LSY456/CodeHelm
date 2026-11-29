@@ -165,6 +165,13 @@ vi.mock('vscode', () => ({
       h.commands.set(id, cb);
       return { dispose() {} };
     },
+    executeCommand: async () => undefined,
+  },
+  env: {
+    clipboard: {
+      readText: async () => '',
+      writeText: async () => undefined,
+    },
   },
   languages: {
     registerCodeActionsProvider: () => ({ dispose() {} }),

@@ -2227,3 +2227,91 @@ describe('@ 上下文引用（@file / @problems / @git）', () => {
     emitEvent('session.ended', { reason: 'completed' });
   });
 });
+
+describe('v1.1 协作档位、多文件变更清单与快捷模型切换', () => {
+  it('开启「开发」模式后，发送消息携带 devMode: true', () => {
+    emitRaw({ kind: 'session.reset', sessionId: 'sess_devmode', reason: 'new' });
+    const btnDev = document.getElementById('btn-dev-mode');
+    expect(btnDev).not.toBeNull();
+    expect(btnDev.getAttribute('aria-pressed')).toBe('false');
+
+    btnDev.click();
+    expect(btnDev.getAttribute('aria-pressed')).toBe('true');
+    expect(btnDev.classList.contains('dev-on')).toBe(true);
+
+    const input = document.getElementById('input');
+    input.value = '跑一下测试';
+    document.getElementById('btn-send').click();
+    const sent = lastMessageOfKind('send');
+    expect(sent.devMode).toBe(true);
+
+    // 关闭开发模式后不再携带 devMode
+    emitEvent('session.ended', { reason: 'completed' });
+    btnDev.click();
+    expect(btnDev.getAttribute('aria-pressed')).toBe('false');
+  });
+
+  it('多文件补丁触发变更清单，支持一键「全部应用」', () => {
+    emitRaw({ kind: 'session.reset', sessionId: 'sess_queue', reason: 'new' });
+    const queue = document.getElementById('patch-queue');
+    expect(queue.hidden).toBe(true);
+
+    emitEvent('file.patch.pending', {
+      sessionId: 'sess_queue',
+      patchId: 'pq_1',
+      path: '/ws/src/a.ts',
+      oldContent: 'const a = 1;\n',
+      newContent: 'const a = 2;\nconst b = 3;\n',
+    });
+    // 单个补丁不额外弹出清单（已有待办条）
+    expect(queue.hidden).toBe(true);
+
+    emitEvent('file.patch.pending', {
+      sessionId: 'sess_queue',
+      patchId: 'pq_2',
+      path: '/ws/src/b.ts',
+      oldContent: 'old\n',
+      newContent: 'new\n',
+    });
+    expect(queue.hidden).toBe(false);
+    expect(document.getElementById('patch-queue-summary').textContent).toContain('2 个文件');
+
+    const beforeCount = posted.filter((m) => m.kind === 'patch.accept').length;
+    const batchBtn = [...document.querySelectorAll('#patch-queue-actions button')].find((b) =>
+      b.textContent.includes('全部应用'),
+    );
+    expect(batchBtn).toBeTruthy();
+    batchBtn.click();
+
+    const acceptedIds = posted
+      .filter((m) => m.kind === 'patch.accept')
+      .slice(beforeCount)
+      .map((m) => m.patchId);
+    expect(acceptedIds).toEqual(['pq_1', 'pq_2']);
+  });
+
+  it('点击底部模型 chip 弹出快捷切换浮层，点选模型回传 model.quickSwitch', () => {
+    emitEvent('agent.info', { agent: 'real', model: 'deepseek-flash' });
+    const chip = document.getElementById('agent-mode');
+    chip.click();
+    expect(lastMessageOfKind('models.quickList')).toBeTruthy();
+
+    emitEvent('models.quickList', {
+      current: 'deepseek-flash',
+      providerLabel: 'DeepSeek',
+      models: [
+        { id: 'deepseek-flash', label: 'deepseek-flash（快速 · 1M）' },
+        { id: 'deepseek-v4-pro', label: 'deepseek-v4-pro（强推理）' },
+      ],
+    });
+    const popover = document.getElementById('model-popover');
+    expect(popover.hidden).toBe(false);
+    const items = [...popover.querySelectorAll('.model-popover-item')];
+    expect(items).toHaveLength(2);
+
+    items[1].click();
+    expect(popover.hidden).toBe(true);
+    const sw = lastMessageOfKind('model.quickSwitch');
+    expect(sw.model).toBe('deepseek-v4-pro');
+  });
+});
