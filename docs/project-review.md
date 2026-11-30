@@ -237,12 +237,14 @@ npm test           → 18 个测试文件 / 244 个用例 全部通过，耗时 
 
 **仍未实现 —— 本表唯一可信的待办**：
 
-- **内置高危拒绝规则对「程序名 + 扩展名」写法不生效**（2026-11-24 新发现，尚未修）：`DEFAULT_DENY_PATTERNS`
-  与 `HIGH_RISK_PATTERNS` 都是正则，且要求程序名之后紧跟空白（`\brm\s+-rf`）。实测 `rm -rf /`、
-  `/bin/rm -rf /`、`./rm -rf /` 命中；`rm.exe -rf /`、`RM.EXE -RF /`、`rm.com -rf /` **全部不命中**
-  （`del` / `format` 同理）。信任分级这一侧已按 `programOf` 的规范化收严（2026-11-24），但「硬拒绝」
-  这一层仍可被扩展名绕开。修法方向：把拒绝/分级判定从「对整串跑正则」改成「先按片段取规范化程序名，
-  再匹配程序名 + 参数形态」，需连带处理 `evaluateCommandPolicy` 的 reason 文案与既有 30 余条规则。
+- **内置高危拒绝规则对「程序名 + 扩展名」写法不生效**（2026-11-24 发现，2026-11-30 已修复）：`tools.ts` 新增
+  `normalizeCommandPrograms()`，比对前把每个片段的程序名规范化（取路径末段、剥 `.exe/.com/.cmd/.bat`、
+  去成对引号、跳过 `sudo` / `env FOO=1` 等不改被审对象的启动器），原文与规范化文本双份比对；
+  `evaluateCommandPolicy` 命中规范化文本时 reason 会附上规范化结果，`classifyCommandRisk` 的 high/medium
+  两档同步收紧（low 档刻意只看原文，避免把带扩展名的写法顺手降级）。实测 `rm.exe -rf /`、`RM.EXE -RF /`、
+  `rm.com -rf /`、`rm "-rf" /`、`format.com C:`、`sudo rm.exe -rf /` 全部硬拒绝；`rm.exe -rf /` 旧行为是
+  **放行**。规范化只用于匹配，`allowPrefixes` 仍按原始文本比对。残余（已写进 `SECURITY.md`）：变量 / 命令
+  替换展开后才出现程序名的写法（`R=rm; $R -rf /`）策略层看不到。
 - 其余：无。真·多根工作区于 2026-11-23 收尾（S1 底座 → S2 daemon 装配与读写通路 → S3 扩展侧、
   协议字段与文案）。有意不做的三项：**每根一份 `.dsh/`**（一次会话只有一份记录，按根拆就要在
   回滚时跨目录合并）、**每根一个 daemon**（端口文件 / 单 token / 单 trust store 都以「一个进程」
