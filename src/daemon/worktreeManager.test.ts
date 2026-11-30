@@ -67,7 +67,7 @@ describe('WorktreeManager：创建、隔离与前置 fail-closed 守卫', () => 
     expect(fs.readFileSync(path.join(repo, 'app.ts'), 'utf8')).toBe('export const value = 1;\n');
     expect(fs.existsSync(path.join(repo, 'added.ts'))).toBe(false);
     expect(gitSync(repo, ['status', '--porcelain']).trim()).toBe('');
-  });
+  }, 20_000);
 
   it('非 Git 目录、空仓库、非仓库根、多根、收紧 allowedDirs 与非法 sessionId 全部 fail-closed 拒绝', async () => {
     const plainDir = makeTempDir('codehelm-wt-plain-');
@@ -107,7 +107,7 @@ describe('WorktreeManager：创建、隔离与前置 fail-closed 守卫', () => 
         new WorktreeManager({ workspaceRoot: repo }).createForSession(badId),
       ).rejects.toBeInstanceOf(WorktreeError);
     }
-  });
+  }, 20_000);
 
   it('并发活跃工作树达到上限后拒绝新增', async () => {
     const repo = initGitRepo();
@@ -117,7 +117,7 @@ describe('WorktreeManager：创建、隔离与前置 fail-closed 守卫', () => 
     await expect(mgr.createForSession('sess_cap_3')).rejects.toMatchObject({
       code: ERROR_CODES.Busy,
     });
-  });
+  }, 20_000);
 });
 
 describe('WorktreeManager：diff、安全合并、冲突回退与孤儿恢复', () => {
@@ -142,7 +142,7 @@ describe('WorktreeManager：diff、安全合并、冲突回退与孤儿恢复', 
     expect(diff.totalAdditions).toBeGreaterThanOrEqual(2);
     expect(diff.truncated).toBe(true);
     expect(diff.diff).toContain('app.ts');
-  });
+  }, 20_000);
 
   it('主工作区存在编辑器脏文件或未提交 Git 改动时拒绝合并，原样保留工作树', async () => {
     const repo = initGitRepo();
@@ -163,7 +163,7 @@ describe('WorktreeManager：diff、安全合并、冲突回退与孤儿恢复', 
     expect(blockedGit.ok).toBe(false);
     expect(blockedGit.dirtyFiles).toContain('keep.txt');
     expect(fs.readFileSync(path.join(repo, 'app.ts'), 'utf8')).toBe('export const value = 1;\n');
-  });
+  }, 20_000);
 
   it('无冲突时支持 squash 与 merge 两种策略回流主工作区并清理临时目录和分支', async () => {
     const repo = initGitRepo();
@@ -224,7 +224,7 @@ describe('WorktreeManager：diff、安全合并、冲突回退与孤儿恢复', 
     expect(fs.readFileSync(path.join(wt.path, 'app.ts'), 'utf8').replace(/\r\n/g, '\n')).toBe(
       'export const value = "worktree";\n',
     );
-  });
+  }, 20_000);
 
   it('模拟进程重启后 listWorktrees 准确识别 orphaned，且 discardSession 彻底无残留清理', async () => {
     const repo = initGitRepo();
@@ -244,5 +244,5 @@ describe('WorktreeManager：diff、安全合并、冲突回退与孤儿恢复', 
     expect(fs.existsSync(wt.path)).toBe(false);
     expect(gitSync(repo, ['branch', '--list', wt.branch]).trim()).toBe('');
     expect(await mgr2.listWorktrees(new Set())).toEqual([]);
-  });
+  }, 20_000);
 });

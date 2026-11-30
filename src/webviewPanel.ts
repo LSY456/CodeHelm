@@ -131,6 +131,7 @@ interface ToWebview {
     worktreeSupported?: boolean;
     worktreeDefault?: boolean;
     worktree?: WorktreeInfo | null;
+    locale?: string;
   };
 }
 
@@ -308,6 +309,7 @@ export class WebviewPanelHost {
       this.post({ kind: 'event', method: 'agent.info', params: info });
       // 握手成功说明凭据是通的 → 顺手把余额补上（无 Key / 非官方端点会在内部被挡掉）
       void this.refreshBalance();
+      void this.refreshWorktreeOrphans();
     });
   }
 
@@ -1026,6 +1028,7 @@ export class WebviewPanelHost {
         void this.refreshBalance();
         // 同上：init 只推一次，多根提示得单独走一条 notice（内部有一次性闸门）
         this.postMultiRootNoticeIfNeeded();
+        if (this.daemon.client.isOpen) void this.refreshWorktreeOrphans();
         return;
       case 'send':
         await this.doSend(
@@ -1352,14 +1355,39 @@ export class WebviewPanelHost {
     }
   }
 
+  private async refreshWorktreeOrphans(): Promise<void> {
+    if (!this.daemon.client.isOpen || !this.daemon.getAgentInfo().worktreeSupported) return;
+    try {
+      const res = await this.daemon.client.request<WorktreeListResult>(METHODS.WorktreeList, {});
+      const curSid = this.daemon.getSessionId();
+      const unattached = (res?.worktrees ?? []).filter(
+        (wt) => wt.sessionId !== curSid || wt.status === 'orphaned',
+      );
+      this.post({
+        kind: 'event',
+        method: 'worktree.list',
+        params: { worktrees: unattached },
+      });
+    } catch (err) {
+      logger.warn(
+        `[worktree] 孤儿工作树扫描失败: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
+
   private async handleWorktreeMerge(
     explicitSessionId?: string,
     strategy?: WorktreeMergeStrategy,
   ): Promise<void> {
     const sessionId = explicitSessionId || this.daemon.getSessionId();
     if (!this.daemon.client.isOpen || !sessionId) return;
+    const chosenStrategy: WorktreeMergeStrategy = strategy === 'merge' ? 'merge' : 'squash';
+    const strategyDesc =
+      chosenStrategy === 'merge'
+        ? '创建合并提交（merge --no-ff）'
+        : '压缩合入主工作区（squash，待审阅提交）';
     const pick = await vscode.window.showWarningMessage(
-      '将把当前隔离工作树中的改动合入主工作区并清理临时分支。\n请确认主工作区没有未保存的编辑器改动。',
+      `将按「${strategyDesc}」把隔离工作树中的改动合入主工作区并清理临时分支。\n请确认主工作区没有未保存的编辑器改动。`,
       { modal: true },
       '合并回主分支',
     );
@@ -1368,20 +1396,23 @@ export class WebviewPanelHost {
       await this.dirty?.syncNow();
       const res = await this.daemon.client.request<WorktreeMergeResult>(METHODS.WorktreeMerge, {
         sessionId,
-        strategy: strategy ?? 'squash',
+        strategy: chosenStrategy,
         cleanup: true,
       });
+      const isCurrentSession = sessionId === this.daemon.getSessionId();
       if (res.ok) {
-        if (res.cleanedUp) this.currentWorktree = null;
-        this.post({
-          kind: 'event',
-          method: 'worktree.info',
-          params: { worktree: this.currentWorktree },
-        });
+        if (res.cleanedUp && isCurrentSession) {
+          this.currentWorktree = null;
+          this.post({
+            kind: 'event',
+            method: 'worktree.info',
+            params: { worktree: null },
+          });
+        }
         this.post({ kind: 'event', method: 'notice', params: { text: res.message } });
         void vscode.window.showInformationMessage(res.message);
       } else {
-        if (res.conflictFiles.length > 0 && this.currentWorktree) {
+        if (res.conflictFiles.length > 0 && isCurrentSession && this.currentWorktree) {
           this.currentWorktree = { ...this.currentWorktree, status: 'conflict' };
           this.post({
             kind: 'event',
@@ -1394,8 +1425,36 @@ export class WebviewPanelHost {
             ? `${res.message}\n受阻文件：\n${res.dirtyFiles.map((f) => `- ${f}`).join('\n')}`
             : res.message;
         this.post({ kind: 'event', method: 'notice', params: { text: detail } });
-        void vscode.window.showWarningMessage(res.message);
+        if (res.conflictFiles.length > 0) {
+          const choice = await vscode.window.showWarningMessage(
+            res.message,
+            '打开冲突文件',
+            '丢弃隔离',
+          );
+          if (choice === '打开冲突文件') {
+            let wtPath =
+              this.currentWorktree && this.currentWorktree.sessionId === sessionId
+                ? this.currentWorktree.path
+                : '';
+            if (!wtPath) {
+              const list = await this.daemon.client
+                .request<WorktreeListResult>(METHODS.WorktreeList, {})
+                .catch(() => ({ worktrees: [] }));
+              wtPath = list.worktrees.find((w) => w.sessionId === sessionId)?.path ?? '';
+            }
+            if (wtPath) {
+              const conflictAbs = path.join(wtPath, res.conflictFiles[0]);
+              const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(conflictAbs));
+              await vscode.window.showTextDocument(doc, { preview: true });
+            }
+          } else if (choice === '丢弃隔离') {
+            await this.handleWorktreeDiscard(sessionId);
+          }
+        } else {
+          void vscode.window.showWarningMessage(res.message);
+        }
       }
+      void this.refreshWorktreeOrphans();
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       void vscode.window.showWarningMessage(`合并工作树失败：${msg}`);
@@ -1406,7 +1465,7 @@ export class WebviewPanelHost {
     const sessionId = explicitSessionId || this.daemon.getSessionId();
     if (!this.daemon.client.isOpen || !sessionId) return;
     const pick = await vscode.window.showWarningMessage(
-      '将彻底删除当前隔离工作树目录与临时分支，该隔离分支内尚未合并的改动将被清空且不可恢复。',
+      '将彻底删除该隔离工作树目录与临时分支，该隔离分支内尚未合并的改动将被清空且不可恢复。',
       { modal: true },
       '确认丢弃',
     );
@@ -1415,10 +1474,13 @@ export class WebviewPanelHost {
       const res = await this.daemon.client.request<WorktreeDiscardResult>(METHODS.WorktreeDiscard, {
         sessionId,
       });
-      this.currentWorktree = null;
-      this.post({ kind: 'event', method: 'worktree.info', params: { worktree: null } });
+      if (sessionId === this.daemon.getSessionId()) {
+        this.currentWorktree = null;
+        this.post({ kind: 'event', method: 'worktree.info', params: { worktree: null } });
+      }
       this.post({ kind: 'event', method: 'notice', params: { text: res.message } });
       void vscode.window.showInformationMessage(res.message);
+      void this.refreshWorktreeOrphans();
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       void vscode.window.showWarningMessage(`丢弃工作树失败：${msg}`);
@@ -1426,13 +1488,7 @@ export class WebviewPanelHost {
   }
 
   private async handleWorktreeList(): Promise<void> {
-    if (!this.daemon.client.isOpen) return;
-    try {
-      const res = await this.daemon.client.request<WorktreeListResult>(METHODS.WorktreeList, {});
-      this.post({ kind: 'event', method: 'worktree.list', params: res });
-    } catch (err) {
-      logger.warn(`[worktree] 列表获取失败: ${err instanceof Error ? err.message : String(err)}`);
-    }
+    await this.refreshWorktreeOrphans();
   }
 
   /**
@@ -1489,6 +1545,7 @@ export class WebviewPanelHost {
       worktreeSupported: !!this.daemon.getAgentInfo().worktreeSupported,
       worktreeDefault: this.configAccessor.getPanelConfig().worktreeDefault,
       worktree: this.currentWorktree,
+      locale: vscode.env.language,
     };
   }
 

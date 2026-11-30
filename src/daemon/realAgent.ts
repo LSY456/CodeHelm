@@ -480,6 +480,15 @@ export async function runRealAgent(
   let fenceFilter: ToolCallFenceFilter | null = null;
 
   /**
+   * 推理轨迹字符上限：只往轨迹抽屉落盘一轮一条浓缩摘要，避免每个 SSE delta 块
+   * 都写一条轨迹把抽屉刷成数百行滚动条。
+   */
+  const MAX_REASONING_TRAJ_CHARS = 240;
+
+  /** 本次模型请求累计的推理原文（请求结束时统一 flush 为一条 reasoning 轨迹）。 */
+  let reasoningBuf = '';
+
+  /**
    * 本次模型请求是否已经向面板推送过增量（每次发请求前清零）。
    *
    * 只为一件事服务：被上游以 413 拒绝时能不能降级重发。**已经推出去的正文收不回来** ——
@@ -504,7 +513,7 @@ export async function runRealAgent(
     }
     if (c.type === 'reasoning') {
       ctx.notify(EVENTS.ReasoningDelta, { sessionId: ctx.sessionId, delta: c.text });
-      trajectory('reasoning', c.text);
+      reasoningBuf += c.text;
     } else {
       const visible = fenceFilter ? fenceFilter.push(c.text) : c.text;
       if (visible) ctx.notify(EVENTS.MessageDelta, { sessionId: ctx.sessionId, delta: visible });
@@ -521,6 +530,16 @@ export async function runRealAgent(
     if (!fenceFilter) return;
     const tail = fenceFilter.flush();
     if (tail) ctx.notify(EVENTS.MessageDelta, { sessionId: ctx.sessionId, delta: tail });
+  };
+
+  /** 把本轮累计的推理流浓缩成**一条**轨迹记录落盘（无 tool/ok 等结构化字段）。 */
+  const flushReasoningTrajectory = () => {
+    const raw = reasoningBuf.replace(/\s+/g, ' ').trim();
+    reasoningBuf = '';
+    if (!raw) return;
+    const summary =
+      raw.length > MAX_REASONING_TRAJ_CHARS ? raw.slice(0, MAX_REASONING_TRAJ_CHARS) + '…' : raw;
+    trajectory('reasoning', summary);
   };
 
   /** 轮次耗尽时追加的指令：明确"不要再调工具"，逼模型用已收集的信息给结论。 */
@@ -625,14 +644,19 @@ export async function runRealAgent(
       }
 
       try {
-        return await config.model.chat(messages, {
-          signal: abort.signal,
-          idleTimeoutMs: config.idleTimeoutMs,
-          temperature: config.temperature,
-          maxTokens: config.maxTokens,
-          tools,
-          onChunk: streamChunk,
-        });
+        reasoningBuf = '';
+        try {
+          return await config.model.chat(messages, {
+            signal: abort.signal,
+            idleTimeoutMs: config.idleTimeoutMs,
+            temperature: config.temperature,
+            maxTokens: config.maxTokens,
+            tools,
+            onChunk: streamChunk,
+          });
+        } finally {
+          flushReasoningTrajectory();
+        }
       } catch (err) {
         const status = (err as { httpStatus?: number } | null)?.httpStatus;
         // 只有"请求体过大"才降级。其余失败（429 / 5xx / 网络）的重试策略属于模型层
@@ -808,13 +832,19 @@ export async function runRealAgent(
         messages.push({ role: 'user', content: PLAN_COLLAPSE_INSTRUCTION });
         fenceFilter = null; // 不提供工具时，正文里的围栏是内容而非调用（与 requestFinalAnswer 同理）
         try {
-          const r = await config.model.chat(messages, {
-            signal: abort.signal,
-            idleTimeoutMs: config.idleTimeoutMs,
-            temperature: config.temperature,
-            maxTokens: config.maxTokens,
-            onChunk: streamChunk,
-          });
+          reasoningBuf = '';
+          let r: ChatCompletionResult;
+          try {
+            r = await config.model.chat(messages, {
+              signal: abort.signal,
+              idleTimeoutMs: config.idleTimeoutMs,
+              temperature: config.temperature,
+              maxTokens: config.maxTokens,
+              onChunk: streamChunk,
+            });
+          } finally {
+            flushReasoningTrajectory();
+          }
           if (ctx.isCanceled() || abort.signal.aborted) failure = { ok: false, reason: 'canceled' };
           else {
             recordModelUsage(messages, r); // P2-8：计划收束请求

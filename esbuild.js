@@ -46,22 +46,38 @@ const common = {
 async function copyMedia() {
   const srcDir = path.join(__dirname, 'media');
   const outDir = path.join(__dirname, 'out', 'media');
-  // 跳过两类：webview.js 由 esbuild 的 webview entry 打包产出；*.css 在下面单独压缩。
+  // 跳过三类：webview.js 由 esbuild 打包产出；*.css 与 *.html 在下方分别做压缩处理。
   fs.cpSync(srcDir, outDir, {
     recursive: true,
     force: true,
-    filter: (src) => !src.endsWith('webview.js') && !src.endsWith('.css'),
+    filter: (src) => !src.endsWith('webview.js') && !src.endsWith('.css') && !src.endsWith('.html'),
   });
   // 样式在运行期被**内联进 HTML**（`webviewPanel#getHtml` 读 out/media/webview.css），
   // 所以压缩收益直接算进面板体积，与外部样式表能不能缓存无关。
   // 源文件 `media/webview.css` 保持可读：`src/webview/panel.test.js` 读的就是那一份。
   for (const name of fs.readdirSync(srcDir)) {
-    if (!name.endsWith('.css')) continue;
-    const css = fs.readFileSync(path.join(srcDir, name), 'utf8');
-    const minified = await esbuild.transform(css, { loader: 'css', minify: true, charset: 'utf8' });
-    fs.writeFileSync(path.join(outDir, name), minified.code);
+    if (name.endsWith('.css')) {
+      const css = fs.readFileSync(path.join(srcDir, name), 'utf8');
+      const minified = await esbuild.transform(css, {
+        loader: 'css',
+        minify: true,
+        charset: 'utf8',
+      });
+      fs.writeFileSync(path.join(outDir, name), minified.code);
+    } else if (name.endsWith('.html')) {
+      // 安全压缩 HTML：剥离源码注释与标签间多余缩进/空行，保留 __NONCE__/__CSS__/__CSP_SOURCE__/__JS_URI__ 与属性空格
+      const html = fs.readFileSync(path.join(srcDir, name), 'utf8');
+      const compacted = html
+        .replace(/<!--[\s\S]*?-->/g, '')
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter(Boolean)
+        .join('\n')
+        .replace(/>\n</g, '><');
+      fs.writeFileSync(path.join(outDir, name), compacted, 'utf8');
+    }
   }
-  console.log('[esbuild] media -> out/media (webview.js excluded, css minified)');
+  console.log('[esbuild] media -> out/media (webview.js excluded, css & html minified)');
 }
 
 async function main() {

@@ -113,12 +113,17 @@ export function createPanel() {
     btnTrajectory: $('btn-trajectory'),
     btnTrajectoryClose: $('btn-trajectory-close'),
     trajBadge: $('traj-badge'),
-    btnPlanMode: $('btn-plan-mode'),
-    btnDevMode: $('btn-dev-mode'),
+    btnModeMenu: $('btn-mode-menu'),
+    modeLabelEl: $('mode-label'),
+    modePopover: $('mode-popover'),
     btnWorktreeMode: $('btn-worktree-mode'),
     worktreeBar: $('worktree-bar'),
     worktreeBranchEl: $('worktree-branch'),
     worktreeStatusEl: $('worktree-status'),
+    worktreeStrategyEl: $('worktree-strategy', HTMLSelectElement),
+    worktreeOrphans: $('worktree-orphans'),
+    worktreeOrphansSummary: $('worktree-orphans-summary'),
+    worktreeOrphansList: $('worktree-orphans-list'),
     btnWorktreeDiff: $('btn-worktree-diff'),
     btnWorktreeMerge: $('btn-worktree-merge'),
     btnWorktreeDiscard: $('btn-worktree-discard'),
@@ -130,7 +135,9 @@ export function createPanel() {
   const state = {
     running: false,
     pinned: true,
+    locale: 'zh',
     trajCount: 0,
+    lastTrajReasoning: null,
     /**
      * 本场会话收到的**全部**迹线记录，只用于结束时聚合用量/质量（P2 成本面板）。
      *
@@ -147,6 +154,7 @@ export function createPanel() {
      * 状态留在 webview 本地而不是扩展侧：它是"下一条消息怎么发"的输入态，
      * 与模型设置那种要落盘的项目不同，不该因为切了个面板就丢掉。
      */
+    composerMode: 'cautious',
     planModeEnabled: false,
     /** 输入框的「开发」协作档位（v1.1）：自动放行只读与测试/Lint/类型检查命令 */
     devModeEnabled: false,
@@ -172,23 +180,27 @@ export function createPanel() {
     answerRenderTimer: null,
     /** 上一次流式渲染的时刻，用于按体量节流 */
     answerRenderedAt: 0,
-    reasoningEl: null,
-    reasoningBody: null,
-    reasoningLabel: null,
+    reasoningStepEl: null,
+    reasoningStepPreview: null,
+    reasoningStepBody: null,
+    reasoningStepDur: null,
+    reasoningRaw: '',
     reasoningStartedAt: 0,
     reasoningTimer: null,
     reasoningBatcher: null,
     activityEl: null,
     activityList: null,
+    activityTitle: null,
     activityMeta: null,
     activityStartedAt: 0,
     activitySteps: 0,
+    activityThinking: false,
     /** 失败步数：折叠时也要让用户看见"有失败"，否则会误以为过程一切正常 */
     activityFailures: 0,
     /** 过程计时器：折叠状态下靠它让「N 步 · 12.3s」持续走动，给出"还在干活"的反馈 */
     activityTimer: null,
 
-    toolRows: new Map(), // tool -> { row, body, dur, startedAt }
+    toolRows: new Map(), // tool -> Array<{ row, line, body, dur, startedAt }>
     approvals: new Map(), // approvalId -> entry
     patches: new Map(), // patchId -> entry
     /** 本会话触及的全部补丁清单（用于多文件 Review Queue 汇总与一键批量应用） */

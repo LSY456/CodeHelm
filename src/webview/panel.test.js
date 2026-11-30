@@ -422,13 +422,35 @@ describe('回答流与键盘', () => {
     expect(clipboardWrites[0]).toContain('|---|');
   });
 
-  it('推理流默认折叠，结束显示耗时', () => {
-    emitEvent('reasoning.delta', { delta: '先看选区，再读文件…' });
-    const details = document.querySelector('details.reasoning');
-    expect(details.open).toBe(false);
-    expect(details.textContent).toContain('思考中');
+  it('思考与过程收进单一可折叠容器，不堆叠多轮卡片且答复后自动收起', () => {
+    emitEvent('user.message', { text: '排查推理与过程折叠' });
+    const countBefore = document.querySelectorAll('.activity').length;
+
+    emitEvent('reasoning.delta', { delta: '第一轮：先读取目标文件' });
+    const activities = [...document.querySelectorAll('.activity')];
+    const activity = activities[activities.length - 1];
+    expect(activities.length).toBe(countBefore + 1);
+    expect(document.querySelectorAll('details.reasoning').length).toBe(0);
+    expect(activity.className).toContain('collapsed');
+    expect(activity.textContent).toContain('思考中');
+
+    // 允许用户主动展开过程容器观察步骤
+    activity.querySelector('.activity-head').click();
+    expect(activity.className).not.toContain('collapsed');
+
+    emitEvent('tool.started', { tool: 'read_file', input: { path: 'src/webview/messages.js' } });
+    emitEvent('tool.executed', { tool: 'read_file', ok: true, output: 'ok', durationMs: 8 });
+    emitEvent('reasoning.delta', { delta: '第二轮：定位完成准备作答' });
+    emitEvent('message.delta', { delta: '结论已输出。' });
     emitEvent('message.done', {});
-    expect(details.textContent).toContain('已思考');
+
+    // 同一轮只保留 1 个过程容器，思考步与工具步都在其中，输出结论后自动折叠
+    expect(document.querySelectorAll('.activity').length).toBe(countBefore + 1);
+    expect(activity.className).toContain('collapsed');
+    expect(activity.textContent).toContain('已思考');
+    expect(activity.textContent).toContain('读取');
+    expect(activity.textContent).toContain('src/webview/messages.js');
+    expect(activity.querySelectorAll('.step-thought').length).toBe(2);
   });
 
   it('Esc 优先关闭覆盖面板', () => {
@@ -1461,7 +1483,9 @@ describe('Plan 模式：计划卡', () => {
   it('样式表声明了计划卡的主色边与正文高度上限', () => {
     expect(css).toMatch(/\.card\.plan\s*\{[^}]*border-left-color:\s*var\(--codehelm-accent\)/);
     expect(css).toMatch(/\.card-md\s*\{[^}]*max-height/);
-    expect(css).toMatch(/\.mode-toggle\.on\s*\{[^}]*background:\s*var\(--codehelm-accent\)/);
+    expect(css).toMatch(
+      /\.mode-select-btn\.mode-plan\s*\{[^}]*background:\s*var\(--codehelm-user-bubble\)/,
+    );
   });
 
   it('批准时带上补充意见，且决策后输入框被收起', () => {
@@ -1511,10 +1535,11 @@ describe('Plan 模式：计划卡', () => {
 
   it('计划模式的开关随 send 一起提交（它是"这条怎么发"，不是全局设置）', () => {
     emitRaw({ kind: 'session.reset', sessionId: 'sess_plan_toggle', reason: 'new' });
-    const toggle = document.getElementById('btn-plan-mode');
-    expect(toggle.getAttribute('aria-pressed')).toBe('false');
+    const modeBtn = document.getElementById('btn-mode-menu');
+    const modeLabel = document.getElementById('mode-label');
+    expect(modeLabel.textContent).toBe('审慎');
 
-    // 关着的时候不能带上 planMode（缺省行为必须逐字节不变）
+    // 审慎模式下不能带上 planMode（缺省行为必须逐字节不变）
     document.getElementById('input').value = '看一下 a.ts';
     document.getElementById('btn-send').click();
     expect(lastMessageOfKind('send').planMode).toBe(false);
@@ -1522,12 +1547,21 @@ describe('Plan 模式：计划卡', () => {
     // send() 会把输入区置为 running 并挡住重复提交，先结束这一轮才能再发一条
     emitEvent('session.ended', { reason: 'completed' });
 
-    toggle.click();
-    expect(toggle.getAttribute('aria-pressed')).toBe('true');
+    modeBtn.click();
+    expect(document.getElementById('mode-popover').hidden).toBe(false);
+    document.getElementById('mode-opt-plan').click();
+    expect(document.getElementById('mode-popover').hidden).toBe(true);
+    expect(modeLabel.textContent).toBe('计划');
+    expect(modeBtn.className).toContain('mode-plan');
+
     document.getElementById('input').value = '再改一下 a.ts';
     document.getElementById('btn-send').click();
     expect(lastMessageOfKind('send').planMode).toBe(true);
-    expect(toggle.className).toContain('on');
+
+    emitEvent('session.ended', { reason: 'completed' });
+    modeBtn.click();
+    document.getElementById('mode-opt-cautious').click();
+    expect(modeLabel.textContent).toBe('审慎');
   });
 
   it('用户气泡带「计划模式」chip（事后回看要能看出这条为什么先出计划）', () => {
@@ -2231,13 +2265,17 @@ describe('@ 上下文引用（@file / @problems / @git）', () => {
 describe('v1.1 协作档位、多文件变更清单与快捷模型切换', () => {
   it('开启「开发」模式后，发送消息携带 devMode: true', () => {
     emitRaw({ kind: 'session.reset', sessionId: 'sess_devmode', reason: 'new' });
-    const btnDev = document.getElementById('btn-dev-mode');
-    expect(btnDev).not.toBeNull();
-    expect(btnDev.getAttribute('aria-pressed')).toBe('false');
+    const modeBtn = document.getElementById('btn-mode-menu');
+    const modeLabel = document.getElementById('mode-label');
+    const devOpt = document.getElementById('mode-opt-dev');
+    expect(modeBtn).not.toBeNull();
+    expect(devOpt.getAttribute('aria-checked')).toBe('false');
 
-    btnDev.click();
-    expect(btnDev.getAttribute('aria-pressed')).toBe('true');
-    expect(btnDev.classList.contains('dev-on')).toBe(true);
+    modeBtn.click();
+    devOpt.click();
+    expect(devOpt.getAttribute('aria-checked')).toBe('true');
+    expect(modeLabel.textContent).toBe('开发');
+    expect(modeBtn.classList.contains('mode-dev')).toBe(true);
 
     const input = document.getElementById('input');
     input.value = '跑一下测试';
@@ -2245,10 +2283,12 @@ describe('v1.1 协作档位、多文件变更清单与快捷模型切换', () =>
     const sent = lastMessageOfKind('send');
     expect(sent.devMode).toBe(true);
 
-    // 关闭开发模式后不再携带 devMode
+    // 切回审慎模式后不再携带 devMode
     emitEvent('session.ended', { reason: 'completed' });
-    btnDev.click();
-    expect(btnDev.getAttribute('aria-pressed')).toBe('false');
+    modeBtn.click();
+    document.getElementById('mode-opt-cautious').click();
+    expect(devOpt.getAttribute('aria-checked')).toBe('false');
+    expect(modeLabel.textContent).toBe('审慎');
   });
 
   it('多文件补丁触发变更清单，支持一键「全部应用」', () => {
@@ -2374,5 +2414,148 @@ describe('Spec 002：Git Worktree 隔离开关与操作条', () => {
 
     emitEvent('worktree.info', { worktree: null });
     expect(bar.hidden).toBe(true);
+  });
+
+  it('切换合并策略为 merge 时，合并指令携带 strategy=merge', () => {
+    emitEvent('worktree.info', {
+      worktree: {
+        sessionId: 'sess_wt_strat',
+        path: '/repo/.codehelm/worktrees/sess_wt_strat',
+        branch: 'codehelm/wt-sess_wt_strat',
+        baseBranch: 'main',
+        baseCommit: '1234567890abcdef',
+        status: 'active',
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    });
+    const sel = document.getElementById('worktree-strategy');
+    expect(sel).not.toBeNull();
+    sel.value = 'merge';
+    document.getElementById('btn-worktree-merge').click();
+    expect(lastMessageOfKind('worktree.merge').strategy).toBe('merge');
+    sel.value = 'squash';
+    emitEvent('worktree.info', { worktree: null });
+  });
+
+  it('收到 worktree.list 展示孤儿与冲突工作树恢复条，支持查看改动/合并/丢弃并随空列表隐藏', () => {
+    emitEvent('worktree.list', {
+      worktrees: [
+        {
+          sessionId: 'sess_orphan_1',
+          branch: 'codehelm/wt-orphan_1',
+          status: 'orphaned',
+        },
+        {
+          sessionId: 'sess_conflict_2',
+          branch: 'codehelm/wt-conflict_2',
+          status: 'conflict',
+        },
+      ],
+    });
+    const orphansBox = document.getElementById('worktree-orphans');
+    expect(orphansBox.hidden).toBe(false);
+    expect(document.getElementById('worktree-orphans-summary').textContent).toContain('2 个');
+    const rows = document.querySelectorAll('#worktree-orphans-list .worktree-orphan-row');
+    expect(rows).toHaveLength(2);
+
+    const firstButtons = rows[0].querySelectorAll('button');
+    firstButtons[0].click();
+    expect(lastMessageOfKind('worktree.diff')).toEqual({
+      kind: 'worktree.diff',
+      sessionId: 'sess_orphan_1',
+    });
+    firstButtons[1].click();
+    expect(lastMessageOfKind('worktree.merge')).toEqual({
+      kind: 'worktree.merge',
+      sessionId: 'sess_orphan_1',
+      strategy: 'squash',
+    });
+    firstButtons[2].click();
+    expect(lastMessageOfKind('worktree.discard')).toEqual({
+      kind: 'worktree.discard',
+      sessionId: 'sess_orphan_1',
+    });
+
+    emitEvent('worktree.list', { worktrees: [] });
+    expect(orphansBox.hidden).toBe(true);
+  });
+});
+
+describe('实机 UI 体验与主题适配', () => {
+  const css = readFileSync(path.join(repoRoot, 'media', 'webview.css'), 'utf8');
+
+  it('输入框根据 VS Code 语言环境适配中英文精简占位文案', () => {
+    const input = document.getElementById('input');
+    emitRaw({ kind: 'init', state: { sessionId: 'sess_en', connected: true, locale: 'en' } });
+    expect(input.placeholder).toBe('Ask anything, @ to mention');
+
+    emitRaw({
+      kind: 'init',
+      state: { sessionId: 'sess_zh', connected: true, locale: 'zh-cn' },
+    });
+    expect(input.placeholder).toBe('尽管提问，@ 引用上下文');
+  });
+
+  it('对齐 Copilot 布局：顶部上下文栏在输入框上方，底部左下模式与右下发送固定单行且保持 SVG 图标', () => {
+    const box = document.getElementById('composer-box');
+    const children = [...box.children];
+    const ctxBar = box.querySelector('.composer-context-bar');
+    const input = document.getElementById('input');
+    const row = box.querySelector('.composer-row');
+    expect(children.indexOf(ctxBar)).toBeLessThan(children.indexOf(input));
+    expect(children.indexOf(input)).toBeLessThan(children.indexOf(row));
+    expect(ctxBar.contains(document.getElementById('btn-mention'))).toBe(true);
+    expect(ctxBar.contains(document.getElementById('btn-attach'))).toBe(true);
+    expect(ctxBar.contains(document.getElementById('mention-staging'))).toBe(true);
+    expect(ctxBar.contains(document.getElementById('image-staging'))).toBe(true);
+
+    const modeBtn = document.getElementById('btn-mode-menu');
+    const modePopover = document.getElementById('mode-popover');
+    modeBtn.click();
+    expect(modePopover.hidden).toBe(false);
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(modePopover.hidden).toBe(true);
+
+    const btnSend = document.getElementById('btn-send');
+    const btnCancel = document.getElementById('btn-cancel');
+    expect(btnSend.querySelector('svg')).not.toBeNull();
+    emitEvent('session.started', { sessionId: 'sess_run_btn', title: '测试按钮' });
+    expect(btnSend.hidden).toBe(true);
+    expect(btnCancel.hidden).toBe(false);
+
+    emitEvent('session.ended', { reason: 'completed' });
+    expect(btnSend.hidden).toBe(false);
+    expect(btnCancel.hidden).toBe(true);
+    expect(btnSend.querySelector('svg')).not.toBeNull();
+
+    expect(css).toMatch(/\.composer-row[ \t]*\{[^}]*flex-wrap:[ \t]*nowrap/);
+    expect(css).toMatch(/\.composer-row[ \t]*\{[^}]*justify-content:[ \t]*space-between/);
+    expect(css).toMatch(/button[ \t]*\{[^}]*white-space:[ \t]*nowrap/);
+  });
+
+  it('连续无元信息 reasoning 迹线在前端自动合并为单行，不再刷爆滚动条', () => {
+    emitRaw({ kind: 'session.reset', sessionId: 'sess_traj_merge', reason: 'new' });
+    emitEvent('trajectory.record', { step: 1, kind: 'system', detail: 'start' });
+    for (let i = 0; i < 12; i += 1) {
+      emitEvent('trajectory.record', {
+        step: i + 2,
+        kind: 'reasoning',
+        detail: i % 2 === 0 ? 'token' + i : 'chunk' + i,
+      });
+    }
+    emitEvent('trajectory.record', { step: 14, kind: 'tool', detail: 'read_file' });
+
+    const rows = document.querySelectorAll('#trajectory .traj-line');
+    expect(rows.length).toBe(3);
+    expect(document.getElementById('traj-badge').textContent).toBe('3');
+    expect(rows[1].textContent).toContain('token0');
+    expect(rows[1].textContent).toContain('chunk11');
+  });
+
+  it('样式表声明浅色 / 深色 / 高对比度 VS Code 主题变量适配', () => {
+    expect(css).toContain('body.vscode-dark');
+    expect(css).toContain('body.vscode-light');
+    expect(css).toContain('body.vscode-high-contrast');
   });
 });

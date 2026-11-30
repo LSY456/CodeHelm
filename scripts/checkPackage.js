@@ -34,6 +34,7 @@ const FORBIDDEN = [
   ['shared/', '同上'],
   ['media/', '源样式与源脚本（包里只需要 out/media/）'],
   ['scripts/', '开发脚本'],
+  ['examples/', '开发与协议验证示例，不入发布包'],
   ['.github/', 'CI 配置'],
   ['.vscode/', '编辑器调试配置'],
   ['out/test/', '集成测试产物'],

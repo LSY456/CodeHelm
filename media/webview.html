@@ -110,7 +110,7 @@
               cx="6.2"
               cy="5"
               r="1.7"
-              fill="var(--vscode-editor-background, #1f1f1f)"
+              fill="var(--codehelm-bg)"
               stroke="currentColor"
               stroke-width="1.3"
             />
@@ -118,7 +118,7 @@
               cx="10"
               cy="11"
               r="1.7"
-              fill="var(--vscode-editor-background, #1f1f1f)"
+              fill="var(--codehelm-bg)"
               stroke="currentColor"
               stroke-width="1.3"
             />
@@ -182,6 +182,12 @@
       <div id="patch-queue-list" class="patch-queue-list"></div>
     </section>
 
+    <!-- Git Worktree 孤儿工作树恢复条（Spec 002）：重启遗留或存在未清理工作树时显示 -->
+    <section id="worktree-orphans" class="worktree-orphans" aria-label="未清理的隔离工作树" hidden>
+      <div id="worktree-orphans-summary" class="worktree-orphans-summary"></div>
+      <div id="worktree-orphans-list" class="worktree-orphans-list"></div>
+    </section>
+
     <!-- Git Worktree 隔离状态条（Spec 002）：绑定独立工作树时展示分支与操作入口 -->
     <section id="worktree-bar" class="worktree-bar" aria-label="Git Worktree 隔离工作树" hidden>
       <div class="worktree-bar-info">
@@ -190,6 +196,15 @@
         <span id="worktree-status" class="worktree-status muted"></span>
       </div>
       <div class="worktree-bar-actions">
+        <select
+          id="worktree-strategy"
+          class="worktree-strategy"
+          aria-label="合并策略"
+          title="选择合并回主分支的策略"
+        >
+          <option value="squash" selected>压缩合入</option>
+          <option value="merge">合并提交</option>
+        </select>
         <button id="btn-worktree-diff" class="btn-sm" type="button">查看改动</button>
         <button id="btn-worktree-merge" class="btn-sm primary" type="button">合并回主分支</button>
         <button id="btn-worktree-discard" class="btn-sm danger" type="button">丢弃</button>
@@ -210,137 +225,80 @@
         aria-label="引用上下文"
         hidden
       ></div>
+      <!-- 对话模式浮层：固定挂在输入框左下角模式按钮上方 -->
+      <div id="mode-popover" class="mode-popover" role="menu" aria-label="选择对话模式" hidden>
+        <button
+          id="mode-opt-cautious"
+          class="mode-popover-item active"
+          type="button"
+          data-mode="cautious"
+          role="menuitemradio"
+          aria-checked="true"
+        >
+          <span class="mode-popover-check" aria-hidden="true">✓</span>
+          <span class="mode-popover-copy">
+            <span class="mode-popover-name">审慎</span>
+            <span class="mode-popover-desc">命令与写盘均需审批（默认）</span>
+          </span>
+        </button>
+        <button
+          id="mode-opt-dev"
+          class="mode-popover-item"
+          type="button"
+          data-mode="dev"
+          role="menuitemradio"
+          aria-checked="false"
+        >
+          <span class="mode-popover-check" aria-hidden="true"></span>
+          <span class="mode-popover-copy">
+            <span class="mode-popover-name">开发</span>
+            <span class="mode-popover-desc">只读与测试自动放行，写盘仍走 Diff</span>
+          </span>
+        </button>
+        <button
+          id="mode-opt-plan"
+          class="mode-popover-item"
+          type="button"
+          data-mode="plan"
+          role="menuitemradio"
+          aria-checked="false"
+        >
+          <span class="mode-popover-check" aria-hidden="true"></span>
+          <span class="mode-popover-copy">
+            <span class="mode-popover-name">计划</span>
+            <span class="mode-popover-desc">先只读调研给出方案，批准后再修改</span>
+          </span>
+        </button>
+      </div>
       <div id="composer-box" class="composer-box">
-        <div
-          id="mention-staging"
-          class="mention-staging"
-          role="group"
-          aria-label="已引用的上下文"
-          hidden
-        ></div>
-        <div
-          id="image-staging"
-          class="image-staging"
-          role="group"
-          aria-label="待发送的图片"
-          hidden
-        ></div>
-        <textarea
-          id="input"
-          rows="1"
-          placeholder="描述你的需求，输入 @ 引用文件或报错，Ctrl+V 粘贴截图…"
-          aria-label="输入 Prompt"
-          title="支持输入 @ 引用工作区文件/报错/Git 改动，也可直接粘贴截图（Ctrl+V）或拖入图片"
-        ></textarea>
-        <div class="composer-row">
-          <!-- 计划模式开关（P2-7）：开=先给方案、你批准后才动手。放在输入框左下角，
-             因为它是"这条消息怎么发"的属性，不是全局设置。 -->
-          <button
-            id="btn-plan-mode"
-            class="mode-toggle"
-            type="button"
-            aria-pressed="false"
-            title="计划模式：先只读调研并给出方案，批准后再修改代码"
-          >
-            <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" focusable="false">
-              <path
-                fill="none"
-                stroke="currentColor"
-                stroke-width="1.4"
-                stroke-linecap="round"
-                d="M3 4.2h10M3 8h7.5M3 11.8h5"
-              />
-            </svg>
-            <span>计划</span>
-          </button>
-          <!-- 开发模式开关（v1.1）：只读与测试/Lint/类型检查命令自动放行，文件写入仍走原生 Diff -->
-          <button
-            id="btn-dev-mode"
-            class="mode-toggle"
-            type="button"
-            aria-pressed="false"
-            title="开发模式：只读与测试/Lint/类型检查命令自动放行，文件修改仍走原生 Diff 审查"
-          >
-            <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" focusable="false">
-              <path
-                fill="none"
-                stroke="currentColor"
-                stroke-width="1.35"
-                stroke-linejoin="round"
-                d="M8.8 1.8L4 8.8h3.4l-.8 5.4L12 7.2H8.4z"
-              />
-            </svg>
-            <span>开发</span>
-          </button>
-          <!-- Git Worktree 隔离模式开关（Spec 002）：在独立 worktree 与临时分支执行高风险修改 -->
-          <button
-            id="btn-worktree-mode"
-            class="mode-toggle"
-            type="button"
-            aria-pressed="false"
-            title="隔离模式：在独立 Git Worktree 工作树与临时分支执行改动，审阅后再合并回主工作区"
-          >
-            <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" focusable="false">
-              <circle
-                cx="4.5"
-                cy="3.5"
-                r="1.5"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="1.3"
-              />
-              <circle
-                cx="4.5"
-                cy="12.5"
-                r="1.5"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="1.3"
-              />
-              <circle
-                cx="11.5"
-                cy="6.5"
-                r="1.5"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="1.3"
-              />
-              <path
-                fill="none"
-                stroke="currentColor"
-                stroke-width="1.3"
-                stroke-linecap="round"
-                d="M4.5 5v6M4.5 9c0-2.5 5.5-1 5.5-2.5"
-              />
-            </svg>
-            <span>隔离</span>
-          </button>
+        <!-- 顶部上下文与附件栏（对齐 Copilot：附加入口与已选文件/截图留在输入框上方） -->
+        <div class="composer-context-bar">
           <button
             id="btn-mention"
-            class="icon-btn"
+            class="ctx-icon-btn"
             type="button"
             title="引用上下文（@文件 / @problems 报错 / @git 改动）"
             aria-label="引用上下文"
           >
-            <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" focusable="false">
-              <circle cx="8" cy="8" r="2.3" fill="none" stroke="currentColor" stroke-width="1.3" />
+            <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false">
               <path
                 fill="none"
                 stroke="currentColor"
                 stroke-width="1.3"
                 stroke-linecap="round"
-                d="M10.3 8v1a1.7 1.7 0 0 0 3.4 0V8a5.7 5.7 0 1 0-2.2 4.5"
+                stroke-linejoin="round"
+                d="M11.6 5.2L6.3 10.5a2 2 0 1 1-2.8-2.8l5.8-5.8a3.2 3.2 0 0 1 4.5 4.5L7.6 12.6a4.4 4.4 0 0 1-6.2-6.2l4.8-4.8"
               />
             </svg>
           </button>
           <button
             id="btn-attach"
-            class="icon-btn"
+            class="ctx-icon-btn"
             type="button"
             title="附加图片（也可直接粘贴截图或拖入输入框）"
             aria-label="附加图片"
           >
-            <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" focusable="false">
+            <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false">
               <rect
                 x="2.2"
                 y="3"
@@ -369,9 +327,135 @@
             multiple
             hidden
           />
-          <span id="composer-hint" class="hint">Enter 发送 · @ 引用上下文 · 粘贴截图</span>
-          <button id="btn-cancel" class="btn danger" type="button" hidden>停止</button>
-          <button id="btn-send" class="btn primary" type="button">发送</button>
+          <div
+            id="mention-staging"
+            class="mention-staging"
+            role="group"
+            aria-label="已引用的上下文"
+            hidden
+          ></div>
+          <div
+            id="image-staging"
+            class="image-staging"
+            role="group"
+            aria-label="待发送的图片"
+            hidden
+          ></div>
+        </div>
+        <textarea
+          id="input"
+          rows="1"
+          placeholder="尽管提问，@ 引用上下文"
+          aria-label="输入 Prompt"
+          title="支持 @ 引用文件/报错/Git 改动，Ctrl+V 粘贴截图或拖入图片"
+        ></textarea>
+        <!-- 底部固定动作行：左下统一模式选择器，右下隔离开关 + 发送/停止图标，不随窗口宽度折行移位 -->
+        <div class="composer-row">
+          <div class="composer-left">
+            <button
+              id="btn-mode-menu"
+              class="mode-select-btn"
+              type="button"
+              aria-haspopup="menu"
+              aria-expanded="false"
+              data-mode="cautious"
+              title="对话模式：审慎（命令与写盘均需审批 · 点击切换）"
+            >
+              <span id="mode-label">审慎</span>
+              <svg viewBox="0 0 16 16" width="11" height="11" aria-hidden="true" focusable="false">
+                <path
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.5"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  d="M4.2 6.2L8 10l3.8-3.8"
+                />
+              </svg>
+            </button>
+          </div>
+          <span id="composer-hint" class="hint">Enter 发送 · @ 引用</span>
+          <div class="composer-actions">
+            <!-- Git Worktree 隔离模式开关（Spec 002）：在独立 worktree 与临时分支执行高风险修改 -->
+            <button
+              id="btn-worktree-mode"
+              class="composer-icon-toggle"
+              type="button"
+              aria-pressed="false"
+              aria-label="隔离模式"
+              title="隔离模式：在独立 Git Worktree 工作树与临时分支执行改动，审阅后再合并回主工作区"
+            >
+              <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true" focusable="false">
+                <circle
+                  cx="4.5"
+                  cy="3.5"
+                  r="1.5"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.3"
+                />
+                <circle
+                  cx="4.5"
+                  cy="12.5"
+                  r="1.5"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.3"
+                />
+                <circle
+                  cx="11.5"
+                  cy="6.5"
+                  r="1.5"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.3"
+                />
+                <path
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.3"
+                  stroke-linecap="round"
+                  d="M4.5 5v6M4.5 9c0-2.5 5.5-1 5.5-2.5"
+                />
+              </svg>
+            </button>
+            <button
+              id="btn-cancel"
+              class="send-icon-btn danger"
+              type="button"
+              hidden
+              aria-label="停止"
+              title="停止当前回答（Esc）"
+            >
+              <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true" focusable="false">
+                <rect x="4" y="4" width="8" height="8" rx="1.2" fill="currentColor" />
+              </svg>
+            </button>
+            <button
+              id="btn-send"
+              class="send-icon-btn primary"
+              type="button"
+              aria-label="发送"
+              title="发送（Enter）"
+            >
+              <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false">
+                <path
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.4"
+                  stroke-linejoin="round"
+                  d="M2.2 3.1L14 8 2.2 12.9l1.8-4.9-1.8-4.9z"
+                />
+                <path
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.3"
+                  stroke-linecap="round"
+                  d="M4 8h5.2"
+                />
+              </svg>
+            </button>
+          </div>
         </div>
         <div id="composer-notice" class="composer-notice" role="status" hidden></div>
       </div>

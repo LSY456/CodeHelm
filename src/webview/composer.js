@@ -37,8 +37,9 @@ export function createComposer(ctx) {
   const { el, $, vscode, dom, state, api } = ctx;
   const {
     inputEl,
-    btnPlanMode,
-    btnDevMode,
+    btnModeMenu,
+    modeLabelEl,
+    modePopover,
     btnWorktreeMode,
     composerHint,
     mentionMenu,
@@ -531,32 +532,74 @@ export function createComposer(ctx) {
     } else if (state.worktreeModeEnabled) {
       composerHint.textContent = '隔离模式：改动限定在独立 Git Worktree，审阅后再合并';
     } else {
-      composerHint.textContent = 'Enter 发送 · @ 引用上下文 · 粘贴截图';
+      composerHint.textContent = 'Enter 发送 · @ 引用';
     }
   }
 
-  /** 计划开关：只切换本地状态 + 视觉，真正的语义由 send() 带在消息里。 */
-  function setPlanMode(on) {
-    state.planModeEnabled = !!on;
-    if (!btnPlanMode) return;
-    btnPlanMode.classList.toggle('on', state.planModeEnabled);
-    btnPlanMode.setAttribute('aria-pressed', state.planModeEnabled ? 'true' : 'false');
-    btnPlanMode.title = state.planModeEnabled
-      ? '计划模式已开启：本轮先给出方案，你批准后再执行（点击关闭）'
-      : '计划模式：先只读调研并给出方案，批准后再修改代码';
+  const MODE_META = {
+    cautious: {
+      label: '审慎',
+      title: '对话模式：审慎（命令与写盘均需审批 · 点击切换）',
+    },
+    dev: {
+      label: '开发',
+      title: '对话模式：开发（只读与测试自动放行，写盘仍走 Diff · 点击切换）',
+    },
+    plan: {
+      label: '计划',
+      title: '对话模式：计划（先只读调研给出方案，批准后再修改 · 点击切换）',
+    },
+  };
+
+  function closeModePopover() {
+    if (modePopover) modePopover.hidden = true;
+    if (btnModeMenu) btnModeMenu.setAttribute('aria-expanded', 'false');
+  }
+
+  function toggleModePopover() {
+    if (!modePopover) return;
+    const willOpen = modePopover.hidden;
+    api.closeMentionMenu();
+    if (api.closeModelPopover) api.closeModelPopover();
+    modePopover.hidden = !willOpen;
+    if (btnModeMenu) btnModeMenu.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+  }
+
+  /** 对话模式切换：将审慎 / 开发 / 计划统一收进左下角选择器。 */
+  function setComposerMode(mode) {
+    const next = mode === 'plan' || mode === 'dev' ? mode : 'cautious';
+    state.composerMode = next;
+    state.planModeEnabled = next === 'plan';
+    state.devModeEnabled = next === 'dev';
+    const meta = MODE_META[next];
+    if (modeLabelEl) modeLabelEl.textContent = meta.label;
+    if (btnModeMenu) {
+      btnModeMenu.dataset.mode = next;
+      btnModeMenu.title = meta.title;
+      btnModeMenu.classList.toggle('mode-plan', next === 'plan');
+      btnModeMenu.classList.toggle('mode-dev', next === 'dev');
+    }
+    if (modePopover) {
+      for (const opt of modePopover.querySelectorAll('.mode-popover-item[data-mode]')) {
+        const elOpt = /** @type {HTMLElement} */ (opt);
+        const active = elOpt.dataset.mode === next;
+        elOpt.classList.toggle('active', active);
+        elOpt.setAttribute('aria-checked', active ? 'true' : 'false');
+        const check = elOpt.querySelector('.mode-popover-check');
+        if (check) check.textContent = active ? '✓' : '';
+      }
+    }
     syncIdleHint();
   }
 
-  /** 开发模式开关（v1.1）：自动放行只读与验证类命令，文件修改仍走原生 Diff 审查。 */
+  /** 计划开关：保留原对外方法名，底层映射到统一下拉模式。 */
+  function setPlanMode(on) {
+    setComposerMode(on ? 'plan' : 'cautious');
+  }
+
+  /** 开发模式开关：保留原对外方法名，底层映射到统一下拉模式。 */
   function setDevMode(on) {
-    state.devModeEnabled = !!on;
-    if (!btnDevMode) return;
-    btnDevMode.classList.toggle('dev-on', state.devModeEnabled);
-    btnDevMode.setAttribute('aria-pressed', state.devModeEnabled ? 'true' : 'false');
-    btnDevMode.title = state.devModeEnabled
-      ? '开发模式已开启：只读与测试/Lint/类型检查命令自动放行，写盘仍走 Diff（点击切回审慎模式）'
-      : '开发模式：只读与测试/Lint/类型检查命令自动放行，文件修改仍走原生 Diff 审查';
-    syncIdleHint();
+    setComposerMode(on ? 'dev' : 'cautious');
   }
 
   /** Git Worktree 隔离开关（Spec 002）：在独立工作树与临时分支执行改动。 */
@@ -614,6 +657,9 @@ export function createComposer(ctx) {
     closeMentionMenu,
     send,
     cancel,
+    setComposerMode,
+    toggleModePopover,
+    closeModePopover,
     setPlanMode,
     setDevMode,
     setWorktreeMode,

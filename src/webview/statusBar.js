@@ -19,6 +19,7 @@ export function createStatusBar(ctx) {
     usageEl,
     metaBar,
     sessionTitleEl,
+    inputEl,
     btnSend,
     btnCancel,
     composerHint,
@@ -30,6 +31,10 @@ export function createStatusBar(ctx) {
     worktreeBar,
     worktreeBranchEl,
     worktreeStatusEl,
+    worktreeStrategyEl,
+    worktreeOrphans,
+    worktreeOrphansSummary,
+    worktreeOrphansList,
   } = dom;
 
   // -------------------------------------------------------------------------
@@ -239,6 +244,64 @@ export function createStatusBar(ctx) {
     }
   }
 
+  function currentWorktreeStrategy() {
+    const v = worktreeStrategyEl ? worktreeStrategyEl.value : 'squash';
+    return v === 'merge' ? 'merge' : 'squash';
+  }
+
+  /** 渲染未清理的孤儿/历史隔离工作树列表（空则隐藏）。 */
+  function renderWorktreeOrphans(list) {
+    if (!worktreeOrphans || !worktreeOrphansList) return;
+    const items = Array.isArray(list) ? list : [];
+    worktreeOrphansList.textContent = '';
+    if (items.length === 0) {
+      worktreeOrphans.hidden = true;
+      if (worktreeOrphansSummary) worktreeOrphansSummary.textContent = '';
+      return;
+    }
+    worktreeOrphans.hidden = false;
+    if (worktreeOrphansSummary) {
+      worktreeOrphansSummary.textContent = `发现 ${items.length} 个未清理的隔离工作树`;
+    }
+    for (const wt of items) {
+      if (!wt || !wt.sessionId) continue;
+      const row = el('div', 'worktree-orphan-row');
+      const meta = el('div', 'worktree-orphan-meta');
+      meta.appendChild(el('span', 'worktree-branch mono', wt.branch || wt.sessionId));
+      const tagText =
+        wt.status === 'orphaned' ? '重启遗留' : wt.status === 'conflict' ? '存在冲突' : '未清理';
+      meta.appendChild(el('span', 'muted', tagText));
+
+      const actions = el('div', 'worktree-orphan-actions');
+      const diffBtn = el('button', 'btn-sm', '查看改动');
+      diffBtn.type = 'button';
+      diffBtn.addEventListener('click', () =>
+        vscode.postMessage({ kind: 'worktree.diff', sessionId: wt.sessionId }),
+      );
+      const mergeBtn = el('button', 'btn-sm primary', '合并');
+      mergeBtn.type = 'button';
+      mergeBtn.addEventListener('click', () =>
+        vscode.postMessage({
+          kind: 'worktree.merge',
+          sessionId: wt.sessionId,
+          strategy: currentWorktreeStrategy(),
+        }),
+      );
+      const discardBtn = el('button', 'btn-sm danger', '丢弃');
+      discardBtn.type = 'button';
+      discardBtn.addEventListener('click', () =>
+        vscode.postMessage({ kind: 'worktree.discard', sessionId: wt.sessionId }),
+      );
+
+      actions.appendChild(diffBtn);
+      actions.appendChild(mergeBtn);
+      actions.appendChild(discardBtn);
+      row.appendChild(meta);
+      row.appendChild(actions);
+      worktreeOrphansList.appendChild(row);
+    }
+  }
+
   /** 会话标题：有就显示在顶栏标识右侧，没有则整块收起（不留空白占位） */
   function setSessionTitle(title) {
     const text = String(title || '').trim();
@@ -247,18 +310,31 @@ export function createStatusBar(ctx) {
     sessionTitleEl.title = text;
   }
 
+  /** 根据 VS Code 界面语言自适应输入框占位文案（默认中文，英文环境切英文）。 */
+  function setLocale(locale) {
+    const raw = String(locale || '').trim();
+    state.locale = raw || 'zh';
+    if (!inputEl) return;
+    const isZh = !raw || raw.toLowerCase().startsWith('zh');
+    inputEl.placeholder = isZh ? '尽管提问，@ 引用上下文' : 'Ask anything, @ to mention';
+  }
+
   function setRunning(r) {
     state.running = r;
     btnSend.disabled = r;
+    btnSend.hidden = r;
     btnCancel.hidden = !r;
-    btnSend.textContent = r ? '处理中…' : '发送';
+    btnSend.title = r ? '处理中…' : '发送（Enter）';
+    btnSend.setAttribute('aria-label', r ? '处理中…' : '发送');
     composerHint.textContent = r
       ? 'Esc 停止当前回答'
       : state.planModeEnabled
         ? '计划模式：先出方案，批准后执行'
         : state.devModeEnabled
           ? '开发模式：只读与测试命令自动放行，写盘仍走 Diff'
-          : 'Enter 发送 · @ 引用上下文 · 粘贴截图';
+          : state.worktreeModeEnabled
+            ? '隔离模式：改动限定在独立 Git Worktree，审阅后再合并'
+            : 'Enter 发送 · @ 引用';
   }
 
   // -------------------------------------------------------------------------
@@ -378,6 +454,8 @@ export function createStatusBar(ctx) {
     setSession,
     setSessionTitle,
     setWorktreeInfo,
+    renderWorktreeOrphans,
+    setLocale,
     setRunning,
     setTrustGate,
     renderSuggestions,

@@ -2439,4 +2439,30 @@ describe('realAgent：长期记忆', () => {
     expect(execSystem).toContain(CONTEXT_TRIM_NOTICE_PREFIX);
     expect(execSystem).toContain('plan-survey.ts');
   });
+
+  it('流式 reasoning 分片合并为每轮 1 条轨迹摘要，不再逐 chunk 落盘', async () => {
+    const ctx = makeCtx();
+    const longReasoning = '首先检查目录结构，然后核对命令接线与构建输出是否符合预期。';
+    // chunkSize = 4 会拆出 8+ 个 reasoning chunk
+    const model = scripted([{ reasoning: longReasoning, content: '已核对完成。' }], 4);
+    await runRealAgent(ctx, baseParams, { model });
+
+    const reasonings = ctx.events
+      .filter((e) => e.method === EVENTS.Trajectory && e.params?.kind === 'reasoning')
+      .map(
+        (e) =>
+          e.params as {
+            kind: string;
+            detail: string;
+            tool?: unknown;
+            ok?: unknown;
+            durationMs?: unknown;
+          },
+      );
+    expect(reasonings).toHaveLength(1);
+    expect(reasonings[0].detail).toBe(longReasoning);
+    expect(reasonings[0].tool).toBeUndefined();
+    expect(reasonings[0].ok).toBeUndefined();
+    expect(reasonings[0].durationMs).toBeUndefined();
+  });
 });

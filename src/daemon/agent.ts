@@ -227,12 +227,15 @@ export async function runFakeAgent(
     '开始分析：定位目标文件、评估改动影响、规划工具调用序列。\n',
     attachments[0]?.path ? `目标文件：${attachments[0].path}\n` : '',
   ].join('');
+  let streamedReasoning = '';
   for (const ch of chunk(reasoning, 6)) {
     if (ctx.isCanceled()) break;
     ctx.notify(EVENTS.ReasoningDelta, { sessionId: ctx.sessionId, delta: ch });
-    trajectory(ctx, 'reasoning', ch.trim());
+    streamedReasoning += ch;
     await sleep(delay.reasoning);
   }
+  const reasoningSummary = streamedReasoning.replace(/\s+/g, ' ').trim();
+  if (reasoningSummary) trajectory(ctx, 'reasoning', truncated(reasoningSummary, 200));
 
   // ---- 2. P2-7 计划模式：先出计划、等用户批准（拒绝则本次不改任何东西）
   if (params.planMode) {
