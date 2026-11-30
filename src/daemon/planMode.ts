@@ -23,12 +23,12 @@ export const PLAN_MODE_MARKER = '【计划模式】';
  * 靠提示词说"别改文件"是不可靠的，承诺必须落在工具清单这一层：
  * 模型看不到 write_file，就发不出写入调用。
  */
-export const READONLY_TOOL_NAMES = ['read_file', 'list_dir', 'grep', 'glob'];
+export const READONLY_TOOL_NAMES = ['read_file', 'list_dir', 'grep', 'glob', 'repo_map'];
 
 /** 计划阶段的 system 附加指令。 */
 export const PLAN_SYSTEM_APPENDIX = [
   PLAN_MODE_MARKER,
-  '本轮你只做**调研与写计划**，不要修改任何文件——可用工具只有 read_file / list_dir / grep / glob，',
+  '本轮你只做**调研与写计划**，不要修改任何文件——可用工具只有 read_file / list_dir / grep / glob / repo_map，',
   '写入类工具在本阶段**没有被提供**，调用它们一定失败。',
   '请先用尽可能少的只读调用把关键事实看清（相关文件、现有写法与约定、这次改动会波及的地方），',
   '然后直接输出一份给用户审阅的计划，包含四部分：',

@@ -72,7 +72,14 @@ import { createEvents } from '../src/webview/events.js';
     settingsMsg,
     btnTrustClear,
     btnMemoryClear,
-    btnPlanMode,
+    btnModeMenu,
+    modePopover,
+    btnWorktreeMode,
+    btnWorktreeDiff,
+    btnWorktreeMerge,
+    btnWorktreeDiscard,
+    worktreeStrategyEl,
+    btnPatchQueueToggle,
     suggestEl,
   } = dom;
 
@@ -117,7 +124,7 @@ import { createEvents } from '../src/webview/events.js';
     });
   }
   btnNew.addEventListener('click', () => {
-    vscode.postMessage({ kind: 'session.new' });
+    vscode.postMessage({ kind: 'session.new', worktree: !!ctx.state.worktreeModeEnabled });
   });
   btnHistory.addEventListener('click', () => {
     if (historyPanel.hidden) api.openSheet('history');
@@ -146,8 +153,34 @@ import { createEvents } from '../src/webview/events.js';
     btnMention.addEventListener('click', api.triggerMentionFromButton);
   }
   if (agentModeEl) {
-    agentModeEl.addEventListener('click', () => api.openSheet('settings'));
+    agentModeEl.addEventListener('click', (e) => {
+      e.stopPropagation();
+      api.toggleModelPopover();
+    });
   }
+  if (btnPatchQueueToggle) {
+    btnPatchQueueToggle.addEventListener('click', api.togglePatchQueue);
+  }
+  document.addEventListener('click', (e) => {
+    const target = /** @type {Node | null} */ (e.target);
+    if (
+      dom.modelPopover &&
+      !dom.modelPopover.hidden &&
+      !(
+        target &&
+        (dom.modelPopover.contains(target) || (agentModeEl && agentModeEl.contains(target)))
+      )
+    ) {
+      api.closeModelPopover();
+    }
+    if (
+      modePopover &&
+      !modePopover.hidden &&
+      !(target && (modePopover.contains(target) || (btnModeMenu && btnModeMenu.contains(target))))
+    ) {
+      api.closeModePopover();
+    }
+  });
   if (btnRefreshModels) {
     btnRefreshModels.addEventListener('click', api.probeCurrentModels);
   }
@@ -224,18 +257,62 @@ import { createEvents } from '../src/webview/events.js';
     setTimeout(api.closeMentionMenu, 120);
   });
 
-  // 计划开关（P2-7）：切换后保持到手动关掉 —— 它是"这一次会话想怎么干活"的模式，
-  // 而刷新/重连后从 input 里消失会让用户以为设置丢了，所以初始化时显式写一次文案。
-  if (btnPlanMode) {
-    btnPlanMode.addEventListener('click', () => api.setPlanMode(!ctx.state.planModeEnabled));
-    api.setPlanMode(false);
+  // 对话模式选择器（审慎 / 开发 / 计划）：固定左下角，点击向上展开
+  if (btnModeMenu) {
+    btnModeMenu.addEventListener('click', (e) => {
+      e.stopPropagation();
+      api.toggleModePopover();
+    });
+  }
+  if (modePopover) {
+    modePopover.addEventListener('click', (e) => {
+      const target = /** @type {HTMLElement | null} */ (e.target);
+      const item = target
+        ? /** @type {HTMLElement | null} */ (target.closest('.mode-popover-item[data-mode]'))
+        : null;
+      if (!item) return;
+      api.setComposerMode(item.dataset.mode);
+      api.closeModePopover();
+      inputEl.focus();
+    });
+  }
+  api.setComposerMode('cautious');
+  if (btnWorktreeMode) {
+    btnWorktreeMode.addEventListener('click', () =>
+      api.setWorktreeMode(!ctx.state.worktreeModeEnabled),
+    );
+    api.setWorktreeMode(false);
+  }
+  if (btnWorktreeDiff) {
+    btnWorktreeDiff.addEventListener('click', () => vscode.postMessage({ kind: 'worktree.diff' }));
+  }
+  if (btnWorktreeMerge) {
+    btnWorktreeMerge.addEventListener('click', () =>
+      vscode.postMessage({
+        kind: 'worktree.merge',
+        strategy: worktreeStrategyEl && worktreeStrategyEl.value === 'merge' ? 'merge' : 'squash',
+      }),
+    );
+  }
+  if (btnWorktreeDiscard) {
+    btnWorktreeDiscard.addEventListener('click', () =>
+      vscode.postMessage({ kind: 'worktree.discard' }),
+    );
   }
 
-  // Esc：优先关闭 @ 菜单 / 覆盖面板，其次停止正在进行的会话
+  // Esc：优先关闭浮层（@ 菜单 / 模型切换 / 覆盖面板），其次停止正在进行的会话
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
     if (dom.mentionMenu && !dom.mentionMenu.hidden) {
       api.closeMentionMenu();
+      return;
+    }
+    if (dom.modelPopover && !dom.modelPopover.hidden) {
+      api.closeModelPopover();
+      return;
+    }
+    if (modePopover && !modePopover.hidden) {
+      api.closeModePopover();
       return;
     }
     if (!historyPanel.hidden || !settingsPanel.hidden || !trajectoryBox.hidden) {

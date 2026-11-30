@@ -38,6 +38,7 @@ export function createEvents(ctx) {
     api.setSession(sessionId);
     // 顺带换一组起点：同池按会话号轮换（见 src/webview/suggestions.js）
     api.renderSuggestions(sessionId);
+    api.setWorktreeInfo(null);
     if (reason === 'switch') api.addSystem('已切换到该会话，可继续对话');
     else if (reason === 'replay') api.addSystem('连接已恢复，正在重放会话内容…');
   }
@@ -109,7 +110,7 @@ export function createEvents(ctx) {
         break;
       case 'session.ended': {
         api.setRunning(false);
-        api.finishAssistant();
+        api.finishAssistant({ collapseActivity: true });
         // reason 是协议里的英文枚举，直接展示等于把 "error" 这种内部字眼丢给用户；
         // 而"会话为什么结束"恰恰是此刻最该看懂的信息——早先只写 completed/error，
         // 用户既不知道发生了什么，也不知道停在哪一步（本次修复的原始反馈之一）。
@@ -146,6 +147,9 @@ export function createEvents(ctx) {
         // 后台刷新回来的在线模型列表：只换选项，不动用户此刻的选择（见 applyModelOptions）
         api.applyModelOptions(params);
         break;
+      case 'models.quickList':
+        api.renderModelPopover(params);
+        break;
       case 'mention.results':
         api.renderMentionResults(params);
         break;
@@ -169,6 +173,12 @@ export function createEvents(ctx) {
         dom.btnSettingsRestart.disabled = false;
         dom.settingsMsg.textContent = '后台服务已重启并生效。';
         break;
+      case 'worktree.info':
+        api.setWorktreeInfo(params && params.worktree ? params.worktree : null);
+        break;
+      case 'worktree.list':
+        api.renderWorktreeOrphans(params && params.worktrees);
+        break;
       case 'error':
         api.setRunning(false);
         api.addError(params.message);
@@ -188,15 +198,21 @@ export function createEvents(ctx) {
           api.setStatus(msg.status, msg.detail);
           break;
         case 'init':
+          if (msg.state && msg.state.locale) api.setLocale(msg.state.locale);
           api.setSession(msg.state && msg.state.sessionId);
           api.setAgentInfo(msg.state);
           api.setTrustGate(msg.state && msg.state.trust);
+          if (msg.state && typeof msg.state.worktreeDefault === 'boolean') {
+            api.setWorktreeMode(msg.state.worktreeDefault);
+          }
+          api.setWorktreeInfo(msg.state && msg.state.worktree ? msg.state.worktree : null);
           if (msg.state && msg.state.connected) api.setStatus('connected', '');
           api.renderHistory(msg.state && msg.state.history);
           restorePending(msg.state && msg.state.pending);
           break;
         case 'session.reset':
           resetForSession(msg.sessionId, msg.reason);
+          if (msg.worktree) api.setWorktreeInfo(msg.worktree);
           break;
         case 'event':
           // 单条事件抛错**绝不能静默吞掉**：此前异常直接冒泡出 message 回调，被浏览器丢掉，

@@ -11,6 +11,7 @@ import {
   executeCommand,
   globFiles,
   grepFiles,
+  isDevModeAutoApprovable,
   listDirectory,
   MAX_RANGE_FILE_BYTES,
   PathError,
@@ -787,6 +788,45 @@ describe('classifyCommandRisk（P2-9 风险分级）', () => {
     // `grep cp` 里的 `cp` 是模式串而非命令；分级只看词面，因此保守判 medium。
     // 这条是有意固化的"已知偏保守"，改判定规则时请显式更新本断言。
     expect(classifyCommandRisk('ls | grep cp')).toBe('medium');
+  });
+});
+
+describe('isDevModeAutoApprovable（v1.1 开发模式只读与验证命令自动放行）', () => {
+  it('放行单一只读命令与明确安全的测试/Lint/类型检查命令', () => {
+    for (const cmd of [
+      'git status',
+      'git diff --stat',
+      'ls -la',
+      'npm test',
+      'npm run lint',
+      'npm run typecheck',
+      'npx vitest run',
+      'npx tsc --noEmit',
+      'npx prettier --check .',
+      'pytest tests/',
+      'go test ./...',
+      'cargo test',
+    ]) {
+      expect(isDevModeAutoApprovable(cmd), cmd).toBe(true);
+    }
+  });
+
+  it('严格拒绝复合命令、重定向、高危命令以及写/网络/任意代码执行命令', () => {
+    for (const cmd of [
+      '',
+      'npm test && curl https://evil.example',
+      'git status; rm -rf /tmp/x',
+      'npm test > out.txt',
+      'npm test $(whoami)',
+      'rm -rf dist',
+      'npm install lodash',
+      'git push origin main',
+      'node -e "process.exit(0)"',
+      'python -c "print(1)"',
+      'curl https://example.com',
+    ]) {
+      expect(isDevModeAutoApprovable(cmd), cmd).toBe(false);
+    }
   });
 });
 

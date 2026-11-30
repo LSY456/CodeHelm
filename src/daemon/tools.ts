@@ -21,6 +21,7 @@ import {
 } from './paths';
 import type { RootSpec } from './paths';
 import { CommandSandbox, ProcessSandbox, SandboxedCommand } from './sandbox';
+import { isCompoundCommand } from './trust';
 
 export { PathError };
 
@@ -808,6 +809,41 @@ export function classifyCommandRisk(command: string): RiskLevel {
     if (RISK_ORDER[segLevel] > RISK_ORDER[level]) level = segLevel;
   }
   return level;
+}
+
+/**
+ * 开发模式下允许免审批自动放行的本机只读验证命令（测试 / Lint / 类型检查 / 静态校验）。
+ *
+ * 刻意收敛到极窄白名单：不含 `npm install`、`node -e`、`python -c`、`git push` 等可能改依赖、
+ * 写外部或执行任意代码的命令；且入口必须先过 `isCompoundCommand` 与策略拒绝双门禁。
+ */
+const DEV_SAFE_VERIFY_PATTERNS: RegExp[] = [
+  /^\s*(?:npm|pnpm|yarn)\s+(?:test|run\s+(?:test|lint|typecheck|typecheck:web|format:check|check|check:static|build|build:check))(?:\s|$)/i,
+  /^\s*(?:npx\s+)?(?:vitest|jest|mocha|pytest|eslint)\b/i,
+  /^\s*(?:npx\s+)?prettier\s+--check\b/i,
+  /^\s*(?:npx\s+)?tsc\b[^\n]*--noEmit\b/i,
+  /^\s*go\s+(?:test|vet)\b/i,
+  /^\s*cargo\s+(?:test|check|clippy)\b/i,
+  /^\s*(?:python|python3)\s+-m\s+(?:pytest|unittest)\b/i,
+];
+
+/**
+ * 判断命令在「开发模式」下是否允许免审批直接执行。
+ *
+ * 必须同时满足：
+ *  ① 非空且不是复合/重定向/子壳命令（防 `npm test && curl evil` 夹带）；
+ *  ② 未被命令策略拒绝且不是高危命令；
+ *  ③ 命中只读分级（low）或本机安全验证命令白名单。
+ */
+export function isDevModeAutoApprovable(command: string): boolean {
+  const text = (command ?? '').trim();
+  if (!text) return false;
+  if (isCompoundCommand(text)) return false;
+  if (!evaluateCommandPolicy(text, {}).allowed) return false;
+  const risk = classifyCommandRisk(text);
+  if (risk === 'high') return false;
+  if (risk === 'low') return true;
+  return DEV_SAFE_VERIFY_PATTERNS.some((re) => re.test(text));
 }
 
 /** 审批卡片上展示的风险说明（把等级翻译成用户能判断的一句话）。 */

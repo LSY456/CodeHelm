@@ -48,6 +48,12 @@ import {
   SessionCreateResult,
   SessionResumeResult,
   SessionRollbackResult,
+  WorktreeDiffResult,
+  WorktreeDiscardResult,
+  WorktreeInfo,
+  WorktreeListResult,
+  WorktreeMergeResult,
+  WorktreeMergeStrategy,
 } from '../shared/protocol';
 import { captureContext } from './contextCapture';
 import { sanitizeImageAttachments, type ImageAttachmentInput } from '../shared/imageAttachment';
@@ -122,6 +128,10 @@ interface ToWebview {
     pending?: { approvals: PendingApproval[]; patches: PendingPatch[]; plans: PendingPlan[] };
     /** 工作区信任状态快照：受限模式横幅据此显示（未声明 = 已信任） */
     trust?: TrustGate;
+    worktreeSupported?: boolean;
+    worktreeDefault?: boolean;
+    worktree?: WorktreeInfo | null;
+    locale?: string;
   };
 }
 
@@ -141,6 +151,8 @@ interface FromWebview {
     | 'settings.get'
     | 'settings.apply'
     | 'settings.probeModels'
+    | 'models.quickList'
+    | 'model.quickSwitch'
     | 'mention.query'
     | 'daemon.restart'
     | 'trust.list'
@@ -154,10 +166,19 @@ interface FromWebview {
     | 'balance.refresh'
     /** 批次 11-3：会话结束提示里的「回滚本次改动」按钮 */
     | 'rollback.session'
+    | 'worktree.diff'
+    | 'worktree.merge'
+    | 'worktree.discard'
+    | 'worktree.list'
     | 'ui.diag';
+  /** Worktree 隔离创建/合并策略参数 */
+  worktree?: boolean;
+  strategy?: WorktreeMergeStrategy;
   /** webview 侧诊断（事件渲染抛错 / 未知事件）：只落 OutputChannel，不改变产品行为 */
   diag?: { level: 'warn' | 'debug'; method?: string; message?: string };
   prompt?: string;
+  /** `model.quickSwitch`：快捷切换的目标模型名 */
+  model?: string;
   /** `@` 输入框引用的文件 / 诊断 / git diff 列表（需在扩展侧经过 sanitizeMentions 清洗） */
   mentions?: MentionItem[];
   /** `mention.query` 的检索词 */
@@ -185,6 +206,8 @@ interface FromWebview {
   note?: string;
   /** P2-7：输入框的「计划」开关 —— 本轮先出计划、批准后才执行 */
   planMode?: boolean;
+  /** v1.1：输入框的「开发」协作档位 —— 只读与验证命令免审批，文件写入仍走 Diff */
+  devMode?: boolean;
   patchId?: string;
   sessionId?: string;
   /** 长期记忆：要删除 / 改写的条目 id（来自 memory.list 的返回） */
@@ -222,6 +245,8 @@ export class WebviewPanelHost {
   private readonly pendingPlans = new Map<string, PendingPlan>();
   /** 正在重放的会话（断线重连 / 切换会话）：重放事件不回写历史，避免重复落库 */
   private replayingSessionId = '';
+  /** 当前会话绑定的 Git Worktree（若有） */
+  private currentWorktree: WorktreeInfo | null = null;
   /** 模型目录缓存（在线模型列表）：内存 + globalState 双写，避免每次打开设置面板都打网络 */
   private catalogCache: ModelCatalogCache | undefined;
   /** 进行中的目录刷新：多个 surface 同时打开设置时只打一次网络 */
@@ -284,6 +309,7 @@ export class WebviewPanelHost {
       this.post({ kind: 'event', method: 'agent.info', params: info });
       // 握手成功说明凭据是通的 → 顺手把余额补上（无 Key / 非官方端点会在内部被挡掉）
       void this.refreshBalance();
+      void this.refreshWorktreeOrphans();
     });
   }
 
@@ -821,14 +847,28 @@ export class WebviewPanelHost {
   }
 
   /** 新建会话：向 daemon 申请新 sessionId，并让所有 surface 清空视图。 */
-  async newSession(): Promise<string> {
+  async newSession(opts: { worktree?: boolean } = {}): Promise<string> {
     if (!this.daemon.client.isOpen) {
       throw new Error('daemon 未连接');
     }
-    const result = await this.daemon.client.request<SessionCreateResult>(METHODS.SessionCreate, {});
+    const result = await this.daemon.client.request<SessionCreateResult>(
+      METHODS.SessionCreate,
+      opts.worktree ? { worktree: true } : {},
+    );
     this.daemon.setSessionId(result.sessionId);
+    this.currentWorktree = result.worktree ?? null;
     this.clearPending();
-    this.post({ kind: 'session.reset', sessionId: result.sessionId, reason: 'new' });
+    this.post({
+      kind: 'session.reset',
+      sessionId: result.sessionId,
+      reason: 'new',
+      ...(this.currentWorktree ? { worktree: this.currentWorktree } : {}),
+    } as ToWebview);
+    this.post({
+      kind: 'event',
+      method: 'worktree.info',
+      params: { worktree: this.currentWorktree },
+    });
     return result.sessionId;
   }
 
@@ -929,6 +969,12 @@ export class WebviewPanelHost {
         sessionId,
       });
       this.daemon.setSessionId(resumed.sessionId);
+      this.currentWorktree = resumed.worktree ?? null;
+      this.post({
+        kind: 'event',
+        method: 'worktree.info',
+        params: { worktree: this.currentWorktree },
+      });
       return true;
     } catch (err) {
       const code = (err as { code?: number } | null)?.code;
@@ -982,13 +1028,25 @@ export class WebviewPanelHost {
         void this.refreshBalance();
         // 同上：init 只推一次，多根提示得单独走一条 notice（内部有一次性闸门）
         this.postMultiRootNoticeIfNeeded();
+        if (this.daemon.client.isOpen) void this.refreshWorktreeOrphans();
         return;
       case 'send':
-        await this.doSend((msg.prompt ?? '').trim(), !!msg.planMode, msg.images, msg.mentions);
+        await this.doSend(
+          (msg.prompt ?? '').trim(),
+          !!msg.planMode,
+          msg.images,
+          msg.mentions,
+          !!msg.devMode,
+          !!msg.worktree,
+        );
         return;
       case 'session.new': {
         try {
-          await this.newSession();
+          const wantWt =
+            typeof msg.worktree === 'boolean'
+              ? msg.worktree
+              : this.configAccessor.getPanelConfig().worktreeDefault;
+          await this.newSession({ worktree: wantWt });
         } catch (err) {
           void vscode.window.showErrorMessage(
             `新建会话失败: ${err instanceof Error ? err.message : String(err)}`,
@@ -1121,6 +1179,29 @@ export class WebviewPanelHost {
         await this.probeModelCatalog(msg.probe ?? {});
         return;
       }
+      case 'models.quickList': {
+        const config = this.configAccessor.getPanelConfig();
+        const hasApiKey = await this.configAccessor.hasApiKey();
+        const preset = getModelPreset(detectModelPreset(config.baseURL, config.provider));
+        void webview.postMessage({
+          kind: 'event',
+          method: 'models.quickList',
+          params: {
+            current: config.model || this.daemon.getAgentInfo().model || '',
+            providerLabel: preset?.label || '自定义',
+            ...this.modelCatalogPayload(config.model, config.baseURL, hasApiKey, config.provider),
+          },
+        });
+        void this.refreshModelCatalog(config, hasApiKey);
+        return;
+      }
+      case 'model.quickSwitch': {
+        const targetModel = typeof msg.model === 'string' ? msg.model.trim() : '';
+        if (!targetModel) return;
+        await this.configAccessor.applyPanelConfig({ model: targetModel });
+        await this.daemon.switchModel(targetModel);
+        return;
+      }
       case 'mention.query': {
         const query = typeof msg.query === 'string' ? msg.query : '';
         const items = await this.queryMentionItems(query);
@@ -1231,7 +1312,183 @@ export class WebviewPanelHost {
         }
         await this.postMemoryList();
         return;
+      case 'worktree.diff':
+        await this.handleWorktreeDiff(msg.sessionId);
+        return;
+      case 'worktree.merge':
+        await this.handleWorktreeMerge(msg.sessionId, msg.strategy);
+        return;
+      case 'worktree.discard':
+        await this.handleWorktreeDiscard(msg.sessionId);
+        return;
+      case 'worktree.list':
+        await this.handleWorktreeList();
+        return;
     }
+  }
+
+  private async handleWorktreeDiff(explicitSessionId?: string): Promise<void> {
+    const sessionId = explicitSessionId || this.daemon.getSessionId();
+    if (!this.daemon.client.isOpen || !sessionId) return;
+    try {
+      const res = await this.daemon.client.request<WorktreeDiffResult>(METHODS.WorktreeDiff, {
+        sessionId,
+      });
+      const summary =
+        res.files.length > 0
+          ? `隔离分支 ${res.branch} 相对 ${res.baseCommit.slice(0, 8)} 共有 ${res.files.length} 个改动文件（+${res.totalAdditions} / -${res.totalDeletions}）：\n` +
+            res.files
+              .map((f) => `- [${f.status}] ${f.path} (+${f.additions}/-${f.deletions})`)
+              .join('\n')
+          : `隔离分支 ${res.branch} 目前尚无相对基线的新增改动。`;
+      this.post({ kind: 'event', method: 'notice', params: { text: summary } });
+      if (res.diff) {
+        const doc = await vscode.workspace.openTextDocument({
+          content: res.diff,
+          language: 'diff',
+        });
+        await vscode.window.showTextDocument(doc, { preview: true });
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      void vscode.window.showWarningMessage(`查看工作树差异失败：${msg}`);
+    }
+  }
+
+  private async refreshWorktreeOrphans(): Promise<void> {
+    if (!this.daemon.client.isOpen || !this.daemon.getAgentInfo().worktreeSupported) return;
+    try {
+      const res = await this.daemon.client.request<WorktreeListResult>(METHODS.WorktreeList, {});
+      const curSid = this.daemon.getSessionId();
+      const unattached = (res?.worktrees ?? []).filter(
+        (wt) => wt.sessionId !== curSid || wt.status === 'orphaned',
+      );
+      this.post({
+        kind: 'event',
+        method: 'worktree.list',
+        params: { worktrees: unattached },
+      });
+    } catch (err) {
+      logger.warn(
+        `[worktree] 孤儿工作树扫描失败: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
+
+  private async handleWorktreeMerge(
+    explicitSessionId?: string,
+    strategy?: WorktreeMergeStrategy,
+  ): Promise<void> {
+    const sessionId = explicitSessionId || this.daemon.getSessionId();
+    if (!this.daemon.client.isOpen || !sessionId) return;
+    const chosenStrategy: WorktreeMergeStrategy = strategy === 'merge' ? 'merge' : 'squash';
+    const strategyDesc =
+      chosenStrategy === 'merge'
+        ? '创建合并提交（merge --no-ff）'
+        : '压缩合入主工作区（squash，待审阅提交）';
+    const pick = await vscode.window.showWarningMessage(
+      `将按「${strategyDesc}」把隔离工作树中的改动合入主工作区并清理临时分支。\n请确认主工作区没有未保存的编辑器改动。`,
+      { modal: true },
+      '合并回主分支',
+    );
+    if (pick !== '合并回主分支') return;
+    try {
+      await this.dirty?.syncNow();
+      const res = await this.daemon.client.request<WorktreeMergeResult>(METHODS.WorktreeMerge, {
+        sessionId,
+        strategy: chosenStrategy,
+        cleanup: true,
+      });
+      const isCurrentSession = sessionId === this.daemon.getSessionId();
+      if (res.ok) {
+        if (res.cleanedUp && isCurrentSession) {
+          this.currentWorktree = null;
+          this.post({
+            kind: 'event',
+            method: 'worktree.info',
+            params: { worktree: null },
+          });
+        }
+        this.post({ kind: 'event', method: 'notice', params: { text: res.message } });
+        void vscode.window.showInformationMessage(res.message);
+      } else {
+        if (res.conflictFiles.length > 0 && isCurrentSession && this.currentWorktree) {
+          this.currentWorktree = { ...this.currentWorktree, status: 'conflict' };
+          this.post({
+            kind: 'event',
+            method: 'worktree.info',
+            params: { worktree: this.currentWorktree },
+          });
+        }
+        const detail =
+          res.dirtyFiles.length > 0
+            ? `${res.message}\n受阻文件：\n${res.dirtyFiles.map((f) => `- ${f}`).join('\n')}`
+            : res.message;
+        this.post({ kind: 'event', method: 'notice', params: { text: detail } });
+        if (res.conflictFiles.length > 0) {
+          const choice = await vscode.window.showWarningMessage(
+            res.message,
+            '打开冲突文件',
+            '丢弃隔离',
+          );
+          if (choice === '打开冲突文件') {
+            let wtPath =
+              this.currentWorktree && this.currentWorktree.sessionId === sessionId
+                ? this.currentWorktree.path
+                : '';
+            if (!wtPath) {
+              const list = await this.daemon.client
+                .request<WorktreeListResult>(METHODS.WorktreeList, {})
+                .catch(() => ({ worktrees: [] }));
+              wtPath = list.worktrees.find((w) => w.sessionId === sessionId)?.path ?? '';
+            }
+            if (wtPath) {
+              const conflictAbs = path.join(wtPath, res.conflictFiles[0]);
+              const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(conflictAbs));
+              await vscode.window.showTextDocument(doc, { preview: true });
+            }
+          } else if (choice === '丢弃隔离') {
+            await this.handleWorktreeDiscard(sessionId);
+          }
+        } else {
+          void vscode.window.showWarningMessage(res.message);
+        }
+      }
+      void this.refreshWorktreeOrphans();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      void vscode.window.showWarningMessage(`合并工作树失败：${msg}`);
+    }
+  }
+
+  private async handleWorktreeDiscard(explicitSessionId?: string): Promise<void> {
+    const sessionId = explicitSessionId || this.daemon.getSessionId();
+    if (!this.daemon.client.isOpen || !sessionId) return;
+    const pick = await vscode.window.showWarningMessage(
+      '将彻底删除该隔离工作树目录与临时分支，该隔离分支内尚未合并的改动将被清空且不可恢复。',
+      { modal: true },
+      '确认丢弃',
+    );
+    if (pick !== '确认丢弃') return;
+    try {
+      const res = await this.daemon.client.request<WorktreeDiscardResult>(METHODS.WorktreeDiscard, {
+        sessionId,
+      });
+      if (sessionId === this.daemon.getSessionId()) {
+        this.currentWorktree = null;
+        this.post({ kind: 'event', method: 'worktree.info', params: { worktree: null } });
+      }
+      this.post({ kind: 'event', method: 'notice', params: { text: res.message } });
+      void vscode.window.showInformationMessage(res.message);
+      void this.refreshWorktreeOrphans();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      void vscode.window.showWarningMessage(`丢弃工作树失败：${msg}`);
+    }
+  }
+
+  private async handleWorktreeList(): Promise<void> {
+    await this.refreshWorktreeOrphans();
   }
 
   /**
@@ -1285,6 +1542,10 @@ export class WebviewPanelHost {
         plans: [...this.pendingPlans.values()],
       },
       trust: resolveTrustGate(vscode.workspace.isTrusted),
+      worktreeSupported: !!this.daemon.getAgentInfo().worktreeSupported,
+      worktreeDefault: this.configAccessor.getPanelConfig().worktreeDefault,
+      worktree: this.currentWorktree,
+      locale: vscode.env.language,
     };
   }
 
@@ -1481,6 +1742,8 @@ export class WebviewPanelHost {
     planMode = false,
     images?: ImageAttachmentInput[],
     rawMentions?: MentionItem[],
+    devMode = false,
+    worktree = false,
   ): Promise<void> {
     // 图片先过校验。越限时**拒绝整条消息**而不是"丢掉那张继续发"：这类消息里的图片
     // 往往就是提问本身（"看这个报错截图"），少发一张会让模型对着一张根本不存在的图作答，
@@ -1544,7 +1807,14 @@ export class WebviewPanelHost {
           planMode: planMode || undefined,
         },
       });
-      const sessionId = this.daemon.getSessionId();
+      let sessionId = this.daemon.getSessionId();
+      // 若用户点亮「隔离」开关且当前是尚未开始过对话、也未绑定 Worktree 的空会话，自动先创建隔离会话再发送
+      if (worktree && !this.currentWorktree) {
+        const curRec = sessionId ? this.history.get(sessionId) : undefined;
+        if (!curRec || curRec.messages.length === 0) {
+          sessionId = await this.newSession({ worktree: true });
+        }
+      }
       if (sessionId) this.history.appendUser(sessionId, prompt);
       // P0-1：把"此刻的未保存缓冲区"推给 daemon，再发消息——否则 Agent 读到的磁盘内容
       // 可能落后于用户刚刚敲下的改动（去抖窗口内尚未同步）。
@@ -1554,6 +1824,7 @@ export class WebviewPanelHost {
         prompt,
         attachments,
         planMode,
+        ...(devMode ? { devMode: true } : {}),
       });
     } catch (err) {
       void vscode.window.showErrorMessage(

@@ -35,12 +35,13 @@
 | --- | --- |
 | ⚡ **一键接主流模型 & Ollama 本地自动发现** | 内置 **DeepSeek（推荐）/ Ollama 本地（免 Key）/ 硅基流动 / 阿里云百炼 / OpenRouter / Claude / 自定义** 服务商预设；选 Ollama 自动探测本机 `11434` 已安装模型并直接进入真实模式，零配置、数据不出本机 |
 | 🎯 **主动 `@` 引用 & 自动现场捕获** | 自动打包当前活动文件、选区、诊断与 git status；输入框打 **`@`**（或点 `@` 按钮）可精准点名工作区任意文件、`@problems`（工作区报错）或 `@git`（当前 diff） |
-| 💡 **报错行一键 Quick Fix** | 光标停在任意编译 / Lint 报错波浪线上按 `Ctrl+.`（点灯泡），选择「用 CodeHelm 修复此问题」即可自动携带报错信息与上下代码直接发起修复 |
+| 💡 **报错行 Quick Fix & 终端报错一键排查** | 光标停在报错波浪线按 `Ctrl+.` 选择「用 CodeHelm 修复此问题」；在集成终端框选报错输出右键选择「将终端选中输出发送给 CodeHelm 排查」，即刻定位根因 |
 | 🖼️ **图片也能直接问** | 报错截图直接粘贴（Ctrl+V）/ 拖进输入框 / 点图片按钮选择，图片作为**独立内容块**发给模型（OpenAI 兼容 `image_url` / Anthropic `source.base64`），文本侧保留 `[图片 N]` 位置标记；超限整条拒绝不静默丢图 |
-| 🛡️ **改动可控 · 随时一键回滚** | 高危工具调用必须过**审批卡**（Human-in-the-Loop）；文件修改先看**原生 Diff 并排视图**再决定落盘，且保证与编辑器未保存内容一致；每次改动前留影子快照，支持**会话级一键回滚** |
-| 📋 **计划模式** | 开启输入框左侧**「计划」**开关后，调研阶段强制只读，给出「目标 / 步骤 / 涉及文件 / 风险」方案卡，**你批准后才开始改代码** |
+| 🛡️ **可控审批 · 开发模式 · Git Worktree 隔离 · 一键回滚** | 审慎模式默认按风险分级审批，开启**「开发」**档位后本机只读与验证命令自动放行；开启**「隔离」**开关可在独立 Git Worktree 与临时分支执行高风险重构，查看 Diff 后再合并回主工作区；多文件改动汇聚为**变更清单**，每次写盘留影子快照，随时**会话级一键回滚** |
+| 📋 **计划模式 & 项目规范自动加载** | 开启**「计划」**开关后调研阶段强制只读，产出结构化方案卡批准后再改代码；工作区根目录的 `AGENTS.md` / `.codehelm/rules.md` 自动注入系统提示词，团队规范开箱生效 |
+| 🔀 **底部模型快捷热切换** | 点击输入区下方状态行的当前模型 chip 即可弹出快捷模型菜单，单点切换当前服务商下的模型，无需重启 daemon 也不打断当前会话 |
 | 📌 **记得住你的偏好** | 经你确认保存的长期约定写入 `.codehelm/memory.json`，之后每场会话自动带上；设置面板中逐条可见、支持行内编辑与删除 |
-| 🧠 **极轻本地 Daemon + 开放协议** | 安装包仅 **~270 KB**、零遥测；独立 daemon 仅监听 `127.0.0.1` 随机端口 + 一次性 Bearer Token + Origin 校验，附 [PROTOCOL.md](PROTOCOL.md) 与 [Python 参考实现](examples/python-daemon/codehelm_daemon.py) |
+| 🧠 **极轻本地 Daemon + 开放协议** | 安装包仅 **~290 KB**、零遥测；独立 daemon 仅监听 `127.0.0.1` 随机端口 + 一次性 Bearer Token + Origin 校验，附 [PROTOCOL.md](PROTOCOL.md) 与 [Python 参考实现](examples/python-daemon/codehelm_daemon.py) |
 | 📜 **全程可追溯** | 内部轨迹以 `trajectory.record` 落盘（自动脱敏凭据）并投影到「执行迹线」面板，会话结束给出估算用量与工具质量汇总 |
 
 ## 它解决什么痛点
@@ -180,6 +181,7 @@ npm run smoke:protocol      # 协议「第二实现」：用 Python 参考 daemo
 | `CodeHelm: 新建会话` | 面板顶栏 / 命令面板 |
 | `CodeHelm: 回滚本次会话的文件改动` | 面板顶栏 / 命令面板（执行前有模态确认，结果按七类分列） |
 | `CodeHelm: 将选中代码发送给 Agent` | 编辑器右键菜单（有选区时）/ 命令面板 |
+| `CodeHelm: 将终端选中输出发送给 CodeHelm 排查` | 集成终端右键菜单（选中终端输出时）/ 命令面板 |
 | `CodeHelm: 重启 Daemon` | 命令面板 |
 | `CodeHelm: 查看 Daemon 状态` | 命令面板 |
 | `CodeHelm: 信任此工作区（启用 Agent）` | 受限模式下的状态栏 / 面板横幅 / 命令面板（已信任时命令**灰显不可用**，见 `enablement`） |
@@ -209,7 +211,9 @@ npm run smoke:protocol      # 协议「第二实现」：用 Python 参考 daemo
 | `codehelm.model.temperature` | *（空）* | 采样温度 0–2；**留空 = 内置缺省 `0.2`**（留空时 daemon 根本不下发该值，行为与引入本项之前逐字节一致）。Anthropic 合法区间是 0–1，超出会被钳制 |
 | `codehelm.model.maxTokens` | *（空）* | 单次输出上限；留空 = **不发送该字段**，由服务端决定上限。Anthropic 把 `max_tokens` 列为必填，留空时回落 4096 |
 | `codehelm.agent.maxToolRounds` | `8` | 单轮会话最多工具调用轮次（1–50）；跑满后强制收束（`requestFinalAnswer`），不带工具再问一次给出正文 |
-| `codehelm.agent.maxContextTokens` | `49152` | 上下文预算 token 数（4000–1000000）；超出后按滑动窗口丢弃最旧的工具轮次（保留系统提示与用户原始消息） |
+| `codehelm.agent.maxContextTokens` | `49152` | 上下文预算 token 数（4000–1000000）；超出后触发结构化上下文自动压缩或基础滑动窗口裁剪（保留系统提示、初始请求与已批准计划） |
+| `codehelm.agent.repoMapEnabled` | `true` | 轻量代码库索引开关：开启后真实 Agent 首轮自动注入受预算约束的工作区源码与顶层符号地图，并提供 `repo_map` 只读子目录查询工具 |
+| `codehelm.agent.compactionMode` | `auto` | 长会话上下文自动压缩策略：`auto`（80% 高水位语义摘要 + 确定性兜底与 413 降级）/ `deterministic`（零额外模型调用的本地结构化压缩）/ `off`（仅基础滑动窗口裁剪） |
 | `codehelm.agent.maxWriteFailures` | `3` | 写入类工具**连续**失败几次就停止尝试（1–20）；只数 `write_file` / `apply_patch` 的系统侧失败，一次成功即清零 |
 | `codehelm.agent.maxToolCallsPerRound` | `8` | 单轮最多执行几个工具调用（1–50）；超出的不执行，但会告诉模型「这一批没执行」，让它下一轮挑重点 |
 | `codehelm.agent.maxSessionTokens` | `524288` | 一场会话累计消耗的 token 上限（0 = 不限制）；达到后不再调用工具，只让模型基于已有信息给结论。本地估算，用于止损，不是账单 |

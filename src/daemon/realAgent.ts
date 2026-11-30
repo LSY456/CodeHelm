@@ -7,6 +7,8 @@
  */
 import {
   Attachment,
+  CompactionMode,
+  DEFAULT_COMPACTION_MODE,
   DEFAULT_MAX_CONTEXT_TOKENS,
   DEFAULT_MAX_SESSION_TOKENS,
   DEFAULT_MAX_TOOL_CALLS_PER_ROUND,
@@ -24,6 +26,16 @@ import {
 import { sanitizeImageAttachments } from '../../shared/imageAttachment';
 import * as path from 'path';
 import { AgentCapabilities, AgentContext } from './agent';
+import {
+  carryCompactionSummary,
+  compactMessagesDeterministic,
+  compactMessagesWithBudget,
+  CONTEXT_TRIM_NOTICE_PREFIX,
+  estimateMessageTokens,
+  estimateTokens,
+  IMAGE_TOKEN_ESTIMATE,
+} from './contextCompaction';
+import { RepoMapIndex } from './repoMap';
 import {
   ChatCompletionResult,
   ChatContentPart,
@@ -50,6 +62,7 @@ import {
   globFiles,
   GrepResult,
   grepFiles,
+  isDevModeAutoApprovable,
   listDirectory,
   MAX_RANGE_FILE_BYTES,
   resolveTarget,
@@ -96,6 +109,8 @@ export interface RealAgentConfig {
   maxReadBytes?: number;
   /** 上下文 token 预算（发送前裁剪历史，防止超出模型上下文窗口） */
   maxContextTokens?: number;
+  /** 长会话上下文自动压缩策略（auto / deterministic / off）；缺省 DEFAULT_COMPACTION_MODE */
+  compactionMode?: CompactionMode;
   /** 模型请求空闲超时（ms，P0-3）：距上一增量超过该时长即中断；<= 0 关闭。缺省 60s。 */
   idleTimeoutMs?: number;
   /** 采样温度（0–2）；undefined = 沿用模型层缺省，即不改动既有行为 */
@@ -118,8 +133,8 @@ const SYSTEM_PROMPT = [
   '你是 CodeHelm，运行在 VSCode 扩展中的编程智能体。你通过工具与工作区交互，并遵守以下规则：',
   '',
   '1. 需要读取文件时调用工具 read_file（配合 grep 定位的 文件:行号，用 startLine/endLine 精读片段）；',
-  '   列出目录调用 list_dir；按文件名定位文件调用 glob（如 `*.ts`）；跨文件搜索关键字调用 grep。',
-  '   以上三类只读工具均无需审批。',
+  '   列出目录调用 list_dir；按文件名定位文件调用 glob（如 `*.ts`）；跨文件搜索关键字调用 grep；',
+  '   需要快速查看某个子目录的源码结构与顶层导出符号时调用 repo_map。以上只读工具均无需审批。',
   '2. 需要修改/创建文件时，不要直接写盘，而是调用工具 write_file {path, content}（全量覆盖）',
   '   或 apply_patch {path, search, replace}（字符串替换）。修改会先提交给用户做 Diff 审查，',
   '   只有用户接受后才会真正写入。',
@@ -202,6 +217,21 @@ const TOOL_DEFINITIONS: ToolDefinition[] = [
         path: { type: 'string', description: '搜索目录：相对工作区或绝对路径；缺省为工作区根' },
       },
       required: ['pattern'],
+    },
+  },
+  {
+    name: 'repo_map',
+    description:
+      '查看工作区或指定子目录的轻量代码结构与顶层符号地图（只读无需审批，适合快速定位入口与模块导出）',
+    parameters: {
+      type: 'object',
+      properties: {
+        path: {
+          type: 'string',
+          description: '子目录或文件路径：相对工作区或绝对路径；缺省为整个工作区',
+        },
+        maxChars: { type: 'number', description: '可选字符上限（400–16000，缺省 4000）' },
+      },
     },
   },
   {
@@ -366,14 +396,30 @@ export async function runRealAgent(
   trajectory('system', `session 开始（real agent）：${prompt.slice(0, 80)}`);
 
   /**
-   * 长期记忆段落（没有记忆 / 功能关闭时为空串）。
+   * 项目规范（`AGENTS.md` / `.codehelm/rules.md`）与长期记忆段落。
    *
-   * 拼在**系统提示词尾部**而不是作为一条独立消息：`messages[0]` 是唯一永不被裁剪的位置
-   * （见 `dropOldestUnits`，它从索引 2 开始丢），而记忆恰恰必须在每一轮都在场；
-   * 另插一条 system 消息还会打破 Anthropic 侧的 `[2]=assistant` 结构守卫。
+   * 均拼在**系统提示词尾部**而不是作为独立消息：`messages[0]` 永不被裁剪，且不破坏
+   * Anthropic 侧的 `[2]=assistant` 结构守卫。两者均为空时 `baseSystem === SYSTEM_PROMPT`。
    */
+  const projectRules = ctx.getProjectRulesSection?.();
+  const attachmentPaths = safeAttachments
+    .map((a) => ('path' in a && typeof a.path === 'string' ? a.path : ''))
+    .filter(Boolean);
+  let repoMap;
+  try {
+    repoMap = await ctx.getRepoMapSection?.(prompt, attachmentPaths);
+  } catch (err) {
+    trajectory(
+      'system',
+      `代码库索引构建失败（已跳过）：${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
   const memorySection = ctx.getMemorySection?.() ?? '';
-  const baseSystem = memorySection ? `${SYSTEM_PROMPT}\n\n${memorySection}` : SYSTEM_PROMPT;
+  const systemParts = [SYSTEM_PROMPT];
+  if (projectRules?.section) systemParts.push(projectRules.section);
+  if (repoMap?.section) systemParts.push(repoMap.section);
+  if (memorySection) systemParts.push(memorySection);
+  const baseSystem = systemParts.join('\n\n');
 
   const messages: ChatMessage[] = buildMessages(prompt, safeAttachments, baseSystem);
 
@@ -386,12 +432,26 @@ export async function runRealAgent(
   const toolDefinitions =
     typeof ctx.saveMemory === 'function' ? [...TOOL_DEFINITIONS, REMEMBER_TOOL] : TOOL_DEFINITIONS;
 
+  if (projectRules?.section) {
+    trajectory(
+      'system',
+      `项目规范：已自动加载 ${projectRules.sources.join('、')}（${projectRules.chars} 字）`,
+    );
+  }
+  if (repoMap?.section) {
+    trajectory(
+      'system',
+      `代码库索引：已注入 ${repoMap.shownFiles}/${repoMap.totalIndexed} 个文件` +
+        `（${repoMap.chars} 字，缓存命中 ${repoMap.cacheHits}，重解析 ${repoMap.reparsed}，耗时 ${repoMap.durationMs}ms）`,
+    );
+  }
   if (memorySection) {
     // 记忆会静默影响每一句回答，迹线是唯一能事后回答"它当时为什么这么写"的地方
     const count = memorySection.split('\n').filter((line) => line.startsWith('- ')).length;
     trajectory('system', `长期记忆：已注入 ${count} 条（见系统提示词末尾）`);
   }
   const maxContextTokens = config.maxContextTokens ?? DEFAULT_MAX_CONTEXT_TOKENS;
+  const compactionMode: CompactionMode = config.compactionMode ?? DEFAULT_COMPACTION_MODE;
   // 批次 11-2：写入类工具连续失败阈值。钳到 >=1 —— 配成 0 或负数等于"第一次失败前就停"，
   // 那不是用户想要的语义（想要"一次都不许失败"应该配 1）。
   const maxWriteFailures = Math.max(1, config.maxWriteFailures ?? DEFAULT_MAX_WRITE_FAILURES);
@@ -420,6 +480,15 @@ export async function runRealAgent(
   let fenceFilter: ToolCallFenceFilter | null = null;
 
   /**
+   * 推理轨迹字符上限：只往轨迹抽屉落盘一轮一条浓缩摘要，避免每个 SSE delta 块
+   * 都写一条轨迹把抽屉刷成数百行滚动条。
+   */
+  const MAX_REASONING_TRAJ_CHARS = 240;
+
+  /** 本次模型请求累计的推理原文（请求结束时统一 flush 为一条 reasoning 轨迹）。 */
+  let reasoningBuf = '';
+
+  /**
    * 本次模型请求是否已经向面板推送过增量（每次发请求前清零）。
    *
    * 只为一件事服务：被上游以 413 拒绝时能不能降级重发。**已经推出去的正文收不回来** ——
@@ -444,7 +513,7 @@ export async function runRealAgent(
     }
     if (c.type === 'reasoning') {
       ctx.notify(EVENTS.ReasoningDelta, { sessionId: ctx.sessionId, delta: c.text });
-      trajectory('reasoning', c.text);
+      reasoningBuf += c.text;
     } else {
       const visible = fenceFilter ? fenceFilter.push(c.text) : c.text;
       if (visible) ctx.notify(EVENTS.MessageDelta, { sessionId: ctx.sessionId, delta: visible });
@@ -461,6 +530,16 @@ export async function runRealAgent(
     if (!fenceFilter) return;
     const tail = fenceFilter.flush();
     if (tail) ctx.notify(EVENTS.MessageDelta, { sessionId: ctx.sessionId, delta: tail });
+  };
+
+  /** 把本轮累计的推理流浓缩成**一条**轨迹记录落盘（无 tool/ok 等结构化字段）。 */
+  const flushReasoningTrajectory = () => {
+    const raw = reasoningBuf.replace(/\s+/g, ' ').trim();
+    reasoningBuf = '';
+    if (!raw) return;
+    const summary =
+      raw.length > MAX_REASONING_TRAJ_CHARS ? raw.slice(0, MAX_REASONING_TRAJ_CHARS) + '…' : raw;
+    trajectory('reasoning', summary);
   };
 
   /** 轮次耗尽时追加的指令：明确"不要再调工具"，逼模型用已收集的信息给结论。 */
@@ -530,26 +609,54 @@ export async function runRealAgent(
     for (let attempt = 0; ; attempt++) {
       pushedSinceRequest = false;
 
-      const trimmed = applyTokenBudget(messages, contextBudget);
-      if (trimmed.length < messages.length) {
+      const prevLen = messages.length;
+      const compacted = await compactMessagesWithBudget(messages, {
+        mode: compactionMode,
+        maxTokens: contextBudget,
+        model: attempt === 0 ? config.model : undefined,
+        signal: abort.signal,
+        // 413 紧急降级重试阶段绝不再发额外语义压缩请求，统一走零延迟确定性压缩
+        forceDeterministic: attempt > 0,
+      });
+      if (compacted.compactionUsage) {
+        sessionTokens += compacted.compactionUsage.total;
         trajectory(
           'system',
-          `上下文裁剪${stage}：${messages.length} → ${trimmed.length} 条消息（预算 ${contextBudget} token）`,
+          `语义压缩调用（约 ${compacted.compactionUsage.total} token，累计约 ${sessionTokens}）`,
+          { tokens: compacted.compactionUsage },
         );
-        // 就地收缩：丢弃已裁剪掉的最旧轮次，避免完整历史（含大 tool 输出）随轮次累积占用内存
+      }
+      if (compacted.compacted) {
+        const modeTag =
+          compacted.mode === 'semantic'
+            ? '语义摘要'
+            : compacted.fallback
+              ? '确定性回退'
+              : '确定性摘要';
+        trajectory(
+          'system',
+          `上下文裁剪${stage}（${modeTag}）：${prevLen} → ${compacted.messages.length} 条消息` +
+            `（压缩 ${compacted.evictedUnits} 轮，约 ${compacted.tokensBefore} → ${compacted.tokensAfter} token / 预算 ${contextBudget}）`,
+        );
+        // 就地收缩：丢弃已压缩掉的最旧轮次，避免完整历史（含大 tool 输出）随轮次累积占用内存
         messages.length = 0;
-        messages.push(...trimmed);
+        messages.push(...compacted.messages);
       }
 
       try {
-        return await config.model.chat(messages, {
-          signal: abort.signal,
-          idleTimeoutMs: config.idleTimeoutMs,
-          temperature: config.temperature,
-          maxTokens: config.maxTokens,
-          tools,
-          onChunk: streamChunk,
-        });
+        reasoningBuf = '';
+        try {
+          return await config.model.chat(messages, {
+            signal: abort.signal,
+            idleTimeoutMs: config.idleTimeoutMs,
+            temperature: config.temperature,
+            maxTokens: config.maxTokens,
+            tools,
+            onChunk: streamChunk,
+          });
+        } finally {
+          flushReasoningTrajectory();
+        }
       } catch (err) {
         const status = (err as { httpStatus?: number } | null)?.httpStatus;
         // 只有"请求体过大"才降级。其余失败（429 / 5xx / 网络）的重试策略属于模型层
@@ -563,7 +670,10 @@ export async function runRealAgent(
         if (nextBudget < MIN_CONTEXT_TOKENS) throw err;
         // 先试算：砍半后若一条都裁不掉（剩下的全是 pinned，或结构不满足裁剪前提），
         // 再发一次只会拿到同一个 413 —— 直接抛原错，不空转。
-        const wouldBe = estimateMessageTokens(applyTokenBudget(messages, nextBudget));
+        const wouldBe =
+          compactionMode === 'off'
+            ? estimateMessageTokens(applyTokenBudget(messages, nextBudget))
+            : compactMessagesDeterministic(messages, nextBudget).tokensAfter;
         if (wouldBe >= estimateMessageTokens(messages)) throw err;
 
         contextBudget = nextBudget;
@@ -722,13 +832,19 @@ export async function runRealAgent(
         messages.push({ role: 'user', content: PLAN_COLLAPSE_INSTRUCTION });
         fenceFilter = null; // 不提供工具时，正文里的围栏是内容而非调用（与 requestFinalAnswer 同理）
         try {
-          const r = await config.model.chat(messages, {
-            signal: abort.signal,
-            idleTimeoutMs: config.idleTimeoutMs,
-            temperature: config.temperature,
-            maxTokens: config.maxTokens,
-            onChunk: streamChunk,
-          });
+          reasoningBuf = '';
+          let r: ChatCompletionResult;
+          try {
+            r = await config.model.chat(messages, {
+              signal: abort.signal,
+              idleTimeoutMs: config.idleTimeoutMs,
+              temperature: config.temperature,
+              maxTokens: config.maxTokens,
+              onChunk: streamChunk,
+            });
+          } finally {
+            flushReasoningTrajectory();
+          }
           if (ctx.isCanceled() || abort.signal.aborted) failure = { ok: false, reason: 'canceled' };
           else {
             recordModelUsage(messages, r); // P2-8：计划收束请求
@@ -748,9 +864,8 @@ export async function runRealAgent(
       }
     } finally {
       // 换回完整系统提示词：执行阶段仍受全部规则约束（调研结果**保留**在上下文里）。
-      // 裁剪明示要一并带走：调研期间若裁过，这里直接覆盖 originalSystem 会让「上下文已被裁过」
-      // 静默消失 —— 而被裁掉的内容并不会因此回来，执行阶段的模型会以为自己看到的是全部。
-      if (originalSystem) messages[0] = carryTrimNotice(originalSystem, messages[0]);
+      // 压缩摘要/裁剪明示一并带走：调研期间若发生过压缩，不能在切回执行阶段时静默丢失。
+      if (originalSystem) messages[0] = carryCompactionSummary(originalSystem, messages[0]);
     }
 
     if (failure) return failure;
@@ -921,9 +1036,10 @@ export async function runRealAgent(
     // 不加这一层时，模型一轮塞几十个 read_file，宿主就串行执行几十次、回灌几十条结果，
     // 一次把上下文预算吃到只剩 system + user —— 那一轮它丢掉了全部调研成果。
     const executedCalls = calls.slice(0, maxToolCallsPerRound);
+    const devMode = !!params.devMode;
     for (const call of executedCalls) {
       if (ctx.isCanceled()) break;
-      const outcome = await dispatchTool(ctx, call, caps, config, trajectory);
+      const outcome = await dispatchTool(ctx, call, caps, config, trajectory, devMode);
       messages.push({
         role: 'tool',
         content: `tool=${call.tool}\n${outcome.text}`,
@@ -1066,14 +1182,21 @@ async function dispatchTool(
   caps: AgentCapabilities,
   config: RealAgentConfig,
   trajectory: (kind: string, detail: string, meta?: TrajectoryMeta) => void,
+  devMode = false,
 ): Promise<ToolOutcome> {
   const { tool, input } = call;
   const sessionId = ctx.sessionId;
   const allowedDirs = caps.allowedDirs ?? [];
   const start = Date.now();
 
-  // ---- 只读：read_file / list_dir / grep / glob
-  if (tool === 'read_file' || tool === 'list_dir' || tool === 'grep' || tool === 'glob') {
+  // ---- 只读：read_file / list_dir / grep / glob / repo_map
+  if (
+    tool === 'read_file' ||
+    tool === 'list_dir' ||
+    tool === 'grep' ||
+    tool === 'glob' ||
+    tool === 'repo_map'
+  ) {
     if (!toolAllowed(caps, tool)) {
       // P2-8：把"工具被禁用"作为**可分类的失败**记入轨迹，否则统计工具失败率时会漏掉这一类
       trajectory('tool', `${tool} 被禁用`, {
@@ -1112,6 +1235,15 @@ async function dispatchTool(
           : res.walkExhausted
             ? '(搜索未完成：目录遍历超出预算，无法断言"无匹配文件"，请缩小 path 或缩小通配范围)'
             : '(无匹配文件)';
+      } else if (tool === 'repo_map') {
+        const subpath =
+          typeof input.path === 'string' && input.path.trim() ? input.path.trim() : undefined;
+        const maxChars = typeof input.maxChars === 'number' ? input.maxChars : undefined;
+        const rootList = Array.isArray(roots) ? roots : [roots];
+        const snap = ctx.queryRepoMap
+          ? await ctx.queryRepoMap(subpath, maxChars)
+          : await new RepoMapIndex(rootList).build({ subpath, maxChars, allowedDirs });
+        output = snap?.section ?? '(该路径下未找到可索引的源码文件)';
       } else if (tool === 'read_file') {
         // P0-1：脏文档优先——命中编辑器未保存缓冲区就返回缓冲区内容，未命中回落磁盘。
         // 若这里读磁盘而模型上下文里是缓冲区，模型会基于"它以为的最新内容"推理、却拿到旧内容。
@@ -1131,7 +1263,7 @@ async function dispatchTool(
           : content;
         if (ctx.isDirty?.(target)) output += '\n\n（注：以上为该文件在编辑器中的未保存内容）';
       } else {
-        // 外层条件已限定为四种只读工具之一，正常不可达；保留以满足穷尽性检查。
+        // 外层条件已限定为五种只读工具之一，正常不可达；保留以满足穷尽性检查。
         throw new Error(`未知只读工具：${tool}`);
       }
       ctx.notify(EVENTS.ToolExecuted, {
@@ -1448,10 +1580,12 @@ async function dispatchTool(
       trustKind: buildRuleForCommand(command, Date.now()).kind,
       // expiresAt 由 daemon 按 approvalTtlMs 统一盖戳（见 server.ts notify）
     };
-    // B1 信任记忆：命中白名单 -> 免审批直接执行（不发起 approval.request）。
-    // 复合命令（&&、;、|、$(...)、重定向…）不会命中前缀规则 —— 那道判定在
-    // trust.ts#ruleMatches 里做（唯一闸口），这里不重复判定，避免两处口径漂移。
-    if (ctx.isTrusted?.(command)) {
+    // B1 信任记忆 / v1.1 开发模式：命中免审批条件时直接执行（不发起 approval.request）。
+    // 复合命令（&&、;、|、$(...)、重定向…）在 trust.ts#ruleMatches 与 isDevModeAutoApprovable
+    // 中均会被严格拒绝，不会借白名单或开发模式夹带其它命令。
+    const trustedHit = !!ctx.isTrusted?.(command);
+    const devAutoHit = !trustedHit && devMode && isDevModeAutoApprovable(command);
+    if (trustedHit || devAutoHit) {
       const run = await executeCommand(command, ctx.workspaceRoot, {
         timeoutMs: 30_000,
         runner: config.commandRunner,
@@ -1465,7 +1599,8 @@ async function dispatchTool(
         durationMs: run.durationMs,
         trusted: true,
       });
-      trajectory('tool', `bash_execute 命中信任规则，免审批（${run.ok ? 'ok' : '失败'}）`, {
+      const reasonTag = trustedHit ? '命中信任规则，免审批' : '开发模式自动放行（只读/验证命令）';
+      trajectory('tool', `bash_execute ${reasonTag}（${run.ok ? 'ok' : '失败'}）`, {
         tool: 'bash_execute',
         ok: run.ok,
         durationMs: run.durationMs,
@@ -1674,66 +1809,10 @@ export async function generateTitle(model: ChatModel, prompt: string): Promise<s
  */
 const MIN_CONTEXT_TOKENS = 4000;
 
-/** 宽字符（CJK 汉字、平/片假名、注音符号、CJK 标点与全角）范围，约 1 token/字。 */
-const CJK_RE =
-  /[\u3040-\u30ff\u3100-\u312f\u31a0-\u31bf\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\u3000-\u303f\uff00-\uffef]/g;
-
-/** 粗略估算 token（宽字符约 1 token，其余约 4 字符/token）；用于预算裁剪，非精确计数。 */
-export function estimateTokens(text: string): number {
-  const cjk = (text.match(CJK_RE) || []).length;
-  return Math.ceil(cjk + (text.length - cjk) / 4);
-}
-
-/**
- * 单张图片的 token 估算（保守常量）。
- *
- * 精确值要按像素算（Anthropic 约 `宽 × 高 / 750`），而 daemon 手里只有 base64 ——
- * 要拿尺寸就得解 PNG/JPEG 头，为一次估算引入半个图片解析器不划算。
- * 前端已把长边压到 1568px 以内（最坏约 3.3k），这里取 2048 作为典型截图
- * （约 1500×800 ≈ 1.6k）偏保守的估计。
- * 偏向保守是有理由的：**估松了**请求会被服务端以超长拒绝（用户看到的是"模型报错"），
- * **估紧了**只是多裁掉一轮旧工具结果 —— 后者的代价小得多，而且方向可预期。
- */
-export const IMAGE_TOKEN_ESTIMATE = 2048;
-
-function estimateMessageTokens(messages: ChatMessage[]): number {
-  let total = 0;
-  for (const m of messages) {
-    if (typeof m.content === 'string') {
-      total += estimateTokens(m.content);
-    } else {
-      for (const p of m.content) {
-        total += p.type === 'text' ? estimateTokens(p.text) : IMAGE_TOKEN_ESTIMATE;
-      }
-    }
-    if (m.toolCalls) total += estimateTokens(JSON.stringify(m.toolCalls));
-  }
-  return total;
-}
-
-/**
- * 裁剪明示（批次 11-1）：裁剪一旦真的发生，就把它**折进 `messages[0]` 的 system 内容**。
- *
- * 为什么不另插一条 system 消息：
- *  - `toAnthropicMessages`（`model.ts`）会把数组里**所有** system 消息上提到顶层 `system`
- *    字段并跳过 —— 插在中间等于丢掉位置信息；
- *  - 更要紧的是插在索引 2 会打破下面 `applyTokenBudget` 自己的结构不变量
- *    （`[0]=system,[1]=user,[2]=assistant`），下一次调用会直接静默不裁剪。
- *  追加一行则索引一个都不动，两家 provider 都天然生效。
- *
- * 前缀同时是**幂等标记**：写入前先按它剥掉上一次的明示，于是整场会话永远只有一条，
- * 不会随轮次越积越多。文案刻意不给条数 —— 累计值得额外状态，而"本轮条数"会被读成总量；
- * 精确数字仍走执行迹线。
- */
-export const CONTEXT_TRIM_NOTICE_PREFIX = '【上下文裁剪】';
+// 统一复用 contextCompaction.ts 的 token 估算与裁剪明示常量，对外保持原导出契约兼容。
+export { CONTEXT_TRIM_NOTICE_PREFIX, estimateTokens, IMAGE_TOKEN_ESTIMATE };
 
 const CONTEXT_TRIM_NOTICE = `${CONTEXT_TRIM_NOTICE_PREFIX}更早的对话已按上下文预算移除；如需早前细节，请重新读取文件或让用户补充。`;
-
-function hasTrimNotice(msg: ChatMessage): boolean {
-  return contentToText(msg.content)
-    .split('\n')
-    .some((line) => line.startsWith(CONTEXT_TRIM_NOTICE_PREFIX));
-}
 
 /** 把裁剪明示挂到 system 消息上（返回**新对象**，不污染调用方持有的那条）。 */
 function withTrimNotice(system: ChatMessage): ChatMessage {
@@ -1741,15 +1820,6 @@ function withTrimNotice(system: ChatMessage): ChatMessage {
     .split('\n')
     .filter((line) => !line.startsWith(CONTEXT_TRIM_NOTICE_PREFIX));
   return { ...system, content: [...kept, CONTEXT_TRIM_NOTICE].join('\n') };
-}
-
-/**
- * 把 `from` 上的裁剪明示搬到 `base` 上 —— 计划阶段结束时会把 `messages[0]` 换回完整提示词，
- * 若调研期间裁过，明示必须跟着走，否则"上下文被裁过"这件事会在执行阶段静默消失。
- * `from` 没有明示就原样返回 `base`（同一引用，零开销）。
- */
-function carryTrimNotice(base: ChatMessage, from: ChatMessage): ChatMessage {
-  return hasTrimNotice(from) ? withTrimNotice(base) : base;
 }
 
 /**

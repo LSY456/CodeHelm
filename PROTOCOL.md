@@ -40,11 +40,16 @@ VSCode 扩展与 CodeHelm Daemon 之间通过 **JSON-RPC 2.0 over WebSocket** �
 | method | params | result |
 | --- | --- | --- |
 | `initialize` | `{ workspaceRoot, workspaceRoots?, apiKey?, preset?, model?, capabilities?, memoryEnabled?, client: {name, version} }` | `{ daemonVersion, protocolVersion, capabilities, sessionId?, agent, agentReason?, buildId?, pid? }` |
-| `session.create` | `{ id?, title? }` | `{ sessionId, title? }` |
-| `session.send` | `{ sessionId?, prompt, attachments?, planMode? }` | `{ sessionId, accepted }` |
+| `session.create` | `{ id?, title?, worktree? }` | `{ sessionId, title?, worktree? }` |
+| `session.send` | `{ sessionId?, prompt, attachments?, planMode?, devMode? }` | `{ sessionId, accepted }` |
 | `session.cancel` | `{ sessionId }` | `{ canceled }` |
-| `session.resume` | `{ sessionId }` | `{ sessionId, state, pendingApproval?, pendingPatch?, pendingPlan? }` |
+| `session.resume` | `{ sessionId }` | `{ sessionId, state, pendingApproval?, pendingPatch?, pendingPlan?, worktree? }` |
 | `session.rollback` | `{ sessionId? }` | `{ total, restored, deleted, skippedDirty, changedAfter, unrestorable, failed, unrecorded }` |
+| `worktree.list` | `{}` | `{ worktrees: WorktreeInfo[] }`（列出活跃/冲突/重启孤儿工作树） |
+| `worktree.diff` | `{ sessionId? }` | `{ sessionId, branch, baseCommit, files, diff, truncated, totalAdditions, totalDeletions }` |
+| `worktree.merge` | `{ sessionId?, strategy?, cleanup? }` | `{ ok, strategy, mergedFiles, conflictFiles, dirtyFiles, cleanedUp, commitSha?, message }` |
+| `worktree.discard` | `{ sessionId? }` | `{ ok, removedPath, removedBranch, message }` |
+| `model.update` | `{ model }` | `{ model, agent, agentReason? }`（热切换当前连接运行期模型，不重启 daemon；空字符串回 `-32602`） |
 | `approval.respond` | `{ sessionId, approvalId, approved, note? }` | `{ ok }` |
 | `plan.respond` | `{ sessionId, planId, approved, note? }` | `{ ok }` |
 | `file.patch.respond` | `{ sessionId, patchId, accept, content?, applyInEditor? }` | `{ ok }` |
@@ -107,7 +112,7 @@ daemon 是独立进程，看不到编辑器的内存文档，读取只能落磁�
 `session.send` 带 `planMode: true` 时，本轮**先只调研、只出方案**，方案经用户批准后才进入执行阶段。
 它复用审批那套"挂起—恢复"基础设施，因此断线续跑、超时、取消的语义与审批完全一致。
 
-- **调研阶段只读**：可用工具在**工具清单这一层**收窄为 `read_file` / `list_dir` / `grep` / `glob`
+- **调研阶段只读**：可用工具在**工具清单这一层**收窄为 `read_file` / `list_dir` / `grep` / `glob` / `repo_map`
   —— 靠提示词说"别改文件"不可靠，模型看不到写入工具就发不出写入调用。
 - **调研轮次独立预算**（`DEFAULT_PLAN_MAX_ROUNDS` = 4）**不占用** `maxToolRounds`：共用一份的话，
   计划阶段读得越多、批准后可用轮次越少，用户看到的是"批准完直接没轮次了"。

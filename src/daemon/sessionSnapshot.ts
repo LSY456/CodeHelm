@@ -258,7 +258,11 @@ export class SessionSnapshotStore {
    * @param isDirty 判断目标文件此刻是否为「编辑器未保存」状态（由连接级覆盖层回答）。
    *                **为 true 一律跳过**：宁可回滚不全，也不覆盖用户正在编辑的内容。
    */
-  restore(sessionId: string, isDirty: (resolvedPath: string) => boolean): RestoreReport {
+  restore(
+    sessionId: string,
+    isDirty: (resolvedPath: string) => boolean,
+    workspaceRootOverride?: RootSpec,
+  ): RestoreReport {
     const index = this.readIndex(sessionId);
     const report: RestoreReport = {
       total: index.entries.length,
@@ -271,10 +275,10 @@ export class SessionSnapshotStore {
       unrecorded: index.dropped,
     };
     const dir = this.dirOf(sessionId);
-    // 边界放宽到全部根（未声明则单根）：复核、删除、写回共用同一份，避免三处各算一次
-    const roots: RootSpec = this.opts.workspaceRoots?.length
-      ? this.opts.workspaceRoots
-      : this.opts.workspaceRoot;
+    // 边界放宽到全部根（未声明则单根）；隔离工作树会话由 调用方注入 worktree 根目录覆盖
+    const roots: RootSpec =
+      workspaceRootOverride ??
+      (this.opts.workspaceRoots?.length ? this.opts.workspaceRoots : this.opts.workspaceRoot);
 
     for (const entry of index.entries) {
       // ④ 每条路径重新过护栏：index.json 被篡改时也不能写到工作区外

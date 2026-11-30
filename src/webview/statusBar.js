@@ -9,15 +9,17 @@ import { formatTokens } from '../usageSummary.ts';
 import { SUGGESTION_POOL, SUGGEST_ICONS, pickSuggestions, demoSuggestions } from './suggestions.js';
 
 export function createStatusBar(ctx) {
-  const { el, dom, state } = ctx;
+  const { el, vscode, dom, state, api } = ctx;
   const {
     statusEl,
     connDot,
     agentModeEl,
+    modelPopover,
     balanceEl,
     usageEl,
     metaBar,
     sessionTitleEl,
+    inputEl,
     btnSend,
     btnCancel,
     composerHint,
@@ -26,6 +28,13 @@ export function createStatusBar(ctx) {
     stateBannerText,
     btnStateAction,
     suggestEl,
+    worktreeBar,
+    worktreeBranchEl,
+    worktreeStatusEl,
+    worktreeStrategyEl,
+    worktreeOrphans,
+    worktreeOrphansSummary,
+    worktreeOrphansList,
   } = dom;
 
   // -------------------------------------------------------------------------
@@ -115,6 +124,12 @@ export function createStatusBar(ctx) {
     const agent = info && info.agent;
     const model = info && info.model;
     state.currentAgent = agent || '';
+    if (info && typeof info.worktreeSupported === 'boolean') {
+      state.worktreeSupported = info.worktreeSupported;
+      if (dom.btnWorktreeMode) {
+        dom.btnWorktreeMode.disabled = !info.worktreeSupported;
+      }
+    }
     const isMock = agent === 'mock';
 
     // mock 专属入口（关键字"咒语"演示）不混在真实模型的主路径里。
@@ -204,6 +219,89 @@ export function createStatusBar(ctx) {
     metaBar.title = text ? 'session ' + text : '';
   }
 
+  /** 更新 Git Worktree 隔离状态操作条（null = 隐藏）。 */
+  function setWorktreeInfo(wt) {
+    state.currentWorktree = wt || null;
+    if (!worktreeBar) return;
+    if (!wt) {
+      worktreeBar.hidden = true;
+      if (worktreeBranchEl) worktreeBranchEl.textContent = '';
+      if (worktreeStatusEl) worktreeStatusEl.textContent = '';
+      return;
+    }
+    worktreeBar.hidden = false;
+    if (worktreeBranchEl) worktreeBranchEl.textContent = wt.branch || '';
+    if (worktreeStatusEl) {
+      const statusText =
+        wt.status === 'conflict'
+          ? '存在合并冲突（已保留工作树）'
+          : wt.status === 'orphaned'
+            ? '历史隔离工作树'
+            : wt.baseCommit
+              ? `基线 ${String(wt.baseCommit).slice(0, 8)}`
+              : '运行中';
+      worktreeStatusEl.textContent = statusText;
+    }
+  }
+
+  function currentWorktreeStrategy() {
+    const v = worktreeStrategyEl ? worktreeStrategyEl.value : 'squash';
+    return v === 'merge' ? 'merge' : 'squash';
+  }
+
+  /** 渲染未清理的孤儿/历史隔离工作树列表（空则隐藏）。 */
+  function renderWorktreeOrphans(list) {
+    if (!worktreeOrphans || !worktreeOrphansList) return;
+    const items = Array.isArray(list) ? list : [];
+    worktreeOrphansList.textContent = '';
+    if (items.length === 0) {
+      worktreeOrphans.hidden = true;
+      if (worktreeOrphansSummary) worktreeOrphansSummary.textContent = '';
+      return;
+    }
+    worktreeOrphans.hidden = false;
+    if (worktreeOrphansSummary) {
+      worktreeOrphansSummary.textContent = `发现 ${items.length} 个未清理的隔离工作树`;
+    }
+    for (const wt of items) {
+      if (!wt || !wt.sessionId) continue;
+      const row = el('div', 'worktree-orphan-row');
+      const meta = el('div', 'worktree-orphan-meta');
+      meta.appendChild(el('span', 'worktree-branch mono', wt.branch || wt.sessionId));
+      const tagText =
+        wt.status === 'orphaned' ? '重启遗留' : wt.status === 'conflict' ? '存在冲突' : '未清理';
+      meta.appendChild(el('span', 'muted', tagText));
+
+      const actions = el('div', 'worktree-orphan-actions');
+      const diffBtn = el('button', 'btn-sm', '查看改动');
+      diffBtn.type = 'button';
+      diffBtn.addEventListener('click', () =>
+        vscode.postMessage({ kind: 'worktree.diff', sessionId: wt.sessionId }),
+      );
+      const mergeBtn = el('button', 'btn-sm primary', '合并');
+      mergeBtn.type = 'button';
+      mergeBtn.addEventListener('click', () =>
+        vscode.postMessage({
+          kind: 'worktree.merge',
+          sessionId: wt.sessionId,
+          strategy: currentWorktreeStrategy(),
+        }),
+      );
+      const discardBtn = el('button', 'btn-sm danger', '丢弃');
+      discardBtn.type = 'button';
+      discardBtn.addEventListener('click', () =>
+        vscode.postMessage({ kind: 'worktree.discard', sessionId: wt.sessionId }),
+      );
+
+      actions.appendChild(diffBtn);
+      actions.appendChild(mergeBtn);
+      actions.appendChild(discardBtn);
+      row.appendChild(meta);
+      row.appendChild(actions);
+      worktreeOrphansList.appendChild(row);
+    }
+  }
+
   /** 会话标题：有就显示在顶栏标识右侧，没有则整块收起（不留空白占位） */
   function setSessionTitle(title) {
     const text = String(title || '').trim();
@@ -212,16 +310,101 @@ export function createStatusBar(ctx) {
     sessionTitleEl.title = text;
   }
 
+  /** 根据 VS Code 界面语言自适应输入框占位文案（默认中文，英文环境切英文）。 */
+  function setLocale(locale) {
+    const raw = String(locale || '').trim();
+    state.locale = raw || 'zh';
+    if (!inputEl) return;
+    const isZh = !raw || raw.toLowerCase().startsWith('zh');
+    inputEl.placeholder = isZh ? '尽管提问，@ 引用上下文' : 'Ask anything, @ to mention';
+  }
+
   function setRunning(r) {
     state.running = r;
     btnSend.disabled = r;
+    btnSend.hidden = r;
     btnCancel.hidden = !r;
-    btnSend.textContent = r ? '处理中…' : '发送';
+    btnSend.title = r ? '处理中…' : '发送（Enter）';
+    btnSend.setAttribute('aria-label', r ? '处理中…' : '发送');
     composerHint.textContent = r
       ? 'Esc 停止当前回答'
       : state.planModeEnabled
         ? '计划模式：先出方案，批准后执行'
-        : 'Enter 发送 · @ 引用上下文 · 粘贴截图';
+        : state.devModeEnabled
+          ? '开发模式：只读与测试命令自动放行，写盘仍走 Diff'
+          : state.worktreeModeEnabled
+            ? '隔离模式：改动限定在独立 Git Worktree，审阅后再合并'
+            : 'Enter 发送 · @ 引用';
+  }
+
+  // -------------------------------------------------------------------------
+  // 快捷模型切换浮层（v1.1：点击底部模型 chip 弹出）
+  // -------------------------------------------------------------------------
+
+  function closeModelPopover() {
+    if (modelPopover) {
+      modelPopover.hidden = true;
+      modelPopover.textContent = '';
+    }
+  }
+
+  function toggleModelPopover() {
+    if (!modelPopover) {
+      api.openSheet('settings');
+      return;
+    }
+    if (!modelPopover.hidden) {
+      closeModelPopover();
+      return;
+    }
+    if (state.currentAgent === 'mock') {
+      api.openSheet('settings');
+      return;
+    }
+    vscode.postMessage({ kind: 'models.quickList' });
+  }
+
+  function renderModelPopover(params) {
+    if (!modelPopover) return;
+    const p = params || {};
+    const models = Array.isArray(p.models) ? p.models : [];
+    const current = String(p.current || '');
+    modelPopover.textContent = '';
+
+    const head = el('div', 'model-popover-head');
+    head.appendChild(
+      el('span', 'model-popover-title', `切换模型 · ${p.providerLabel || '当前服务商'}`),
+    );
+    modelPopover.appendChild(head);
+
+    const list = el('div', 'model-popover-list');
+    for (const m of models) {
+      if (!m || !m.id) continue;
+      const active = m.id === current;
+      const btn = el('button', 'model-popover-item' + (active ? ' active' : ''));
+      btn.type = 'button';
+      btn.setAttribute('role', 'menuitemradio');
+      btn.setAttribute('aria-checked', active ? 'true' : 'false');
+      btn.appendChild(el('span', 'model-popover-check', active ? '✓' : ''));
+      btn.appendChild(el('span', 'model-popover-label', m.label || m.id));
+      btn.addEventListener('click', () => {
+        closeModelPopover();
+        if (m.id !== current) {
+          vscode.postMessage({ kind: 'model.quickSwitch', model: m.id });
+        }
+      });
+      list.appendChild(btn);
+    }
+    modelPopover.appendChild(list);
+
+    const foot = el('button', 'model-popover-foot', '打开完整模型设置…');
+    foot.type = 'button';
+    foot.addEventListener('click', () => {
+      closeModelPopover();
+      api.openSheet('settings');
+    });
+    modelPopover.appendChild(foot);
+    modelPopover.hidden = false;
   }
 
   // -------------------------------------------------------------------------
@@ -270,8 +453,14 @@ export function createStatusBar(ctx) {
     setUsageChip,
     setSession,
     setSessionTitle,
+    setWorktreeInfo,
+    renderWorktreeOrphans,
+    setLocale,
     setRunning,
     setTrustGate,
     renderSuggestions,
+    toggleModelPopover,
+    closeModelPopover,
+    renderModelPopover,
   };
 }

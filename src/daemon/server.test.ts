@@ -1,9 +1,16 @@
-import { describe, expect, it } from 'vitest';
+import { execFileSync } from 'child_process';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { WebSocket } from 'ws';
+import { ERROR_CODES, EVENTS, METHODS } from '../../shared/protocol';
 import {
   createConnectionRuntime,
   resolveAgentDecision,
   resolveAgentMode,
   RuntimeConfig,
+  startDaemonServer,
   withChangedFiles,
 } from './server';
 import { DEFAULT_APPROVAL_TTL_MS } from './sessionManager';
@@ -220,4 +227,191 @@ describe('withChangedFiles（批次 11-3 回滚可发现性）', () => {
     withChangedFiles(b, () => -1);
     expect('changedFiles' in b).toBe(false);
   });
+});
+
+describe('Spec 002：server 协议级 Git Worktree 隔离、合并与清理', () => {
+  const cleanups: Array<() => Promise<void> | void> = [];
+
+  afterEach(async () => {
+    while (cleanups.length > 0) {
+      const fn = cleanups.pop()!;
+      try {
+        await fn();
+      } catch (err) {
+        // diffsonar-ignore: 清理测试服务器/临时目录失败不影响断言
+        void err;
+      }
+    }
+  });
+
+  function makeRpcClient(port: number, token: string) {
+    return new Promise<{
+      request: <T = unknown>(method: string, params?: unknown) => Promise<T>;
+      waitEvent: (pred: (method: string, params: Record<string, unknown>) => boolean) => Promise<{
+        method: string;
+        params: Record<string, unknown>;
+      }>;
+      close: () => void;
+    }>((resolve, reject) => {
+      const ws = new WebSocket(`ws://127.0.0.1:${port}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      let seq = 0;
+      const pending = new Map<
+        number,
+        { resolve: (v: unknown) => void; reject: (e: Error & { code?: number }) => void }
+      >();
+      const events: Array<{ method: string; params: Record<string, unknown> }> = [];
+      const waiters: Array<{
+        pred: (m: string, p: Record<string, unknown>) => boolean;
+        resolve: (e: { method: string; params: Record<string, unknown> }) => void;
+      }> = [];
+
+      ws.on('open', () => {
+        resolve({
+          request: <T = unknown>(method: string, params?: unknown) =>
+            new Promise<T>((res, rej) => {
+              const id = ++seq;
+              pending.set(id, {
+                resolve: (v) => res(v as T),
+                reject: rej,
+              });
+              ws.send(JSON.stringify({ jsonrpc: '2.0', id, method, params }));
+            }),
+          waitEvent: (pred) => {
+            const hit = events.find((e) => pred(e.method, e.params));
+            if (hit) return Promise.resolve(hit);
+            return new Promise((res) => waiters.push({ pred, resolve: res }));
+          },
+          close: () => ws.close(),
+        });
+      });
+      ws.on('message', (raw) => {
+        const msg = JSON.parse(raw.toString()) as {
+          id?: number;
+          method?: string;
+          params?: Record<string, unknown>;
+          result?: unknown;
+          error?: { code: number; message: string };
+        };
+        if (msg.id !== undefined) {
+          const h = pending.get(msg.id);
+          if (!h) return;
+          pending.delete(msg.id);
+          if (msg.error) {
+            const e = new Error(msg.error.message) as Error & { code?: number };
+            e.code = msg.error.code;
+            h.reject(e);
+          } else {
+            h.resolve(msg.result);
+          }
+          return;
+        }
+        if (msg.method) {
+          const ev = { method: msg.method, params: msg.params ?? {} };
+          events.push(ev);
+          for (let i = waiters.length - 1; i >= 0; i--) {
+            if (waiters[i].pred(ev.method, ev.params)) {
+              const w = waiters.splice(i, 1)[0];
+              w.resolve(ev);
+            }
+          }
+        }
+      });
+      ws.on('error', reject);
+    });
+  }
+
+  it('session.create({ worktree: true }) 在独立工作树完成补丁与 file.read，主工作区脏缓冲拦截合并且干净时成功合并', async () => {
+    const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'codehelm-srv-wt-'));
+    cleanups.push(() => fs.rmSync(repo, { recursive: true, force: true }));
+    const targetFile = path.join(repo, 'hello.txt');
+    fs.writeFileSync(targetFile, 'PRIMARY_BASE\n', 'utf8');
+    execFileSync('git', ['init'], { cwd: repo, windowsHide: true });
+    execFileSync('git', ['config', 'user.name', 'Test'], { cwd: repo, windowsHide: true });
+    execFileSync('git', ['config', 'user.email', 'test@local'], { cwd: repo, windowsHide: true });
+    execFileSync('git', ['add', '.'], { cwd: repo, windowsHide: true });
+    execFileSync('git', ['commit', '-m', 'init'], { cwd: repo, windowsHide: true });
+
+    const token = 'test-wt-token';
+    const srv = await startDaemonServer({ token, workspaceRoot: repo });
+    cleanups.push(() => srv.close());
+
+    const rpc = await makeRpcClient(srv.port, token);
+    cleanups.push(() => rpc.close());
+
+    const init = await rpc.request<{ capabilities: { worktree?: boolean } }>(METHODS.Initialize, {
+      workspaceRoot: repo,
+      client: { name: 'vitest', version: '1.0' },
+    });
+    expect(init.capabilities.worktree).toBe(true);
+
+    const created = await rpc.request<{
+      sessionId: string;
+      worktree?: { sessionId: string; path: string; branch: string };
+    }>(METHODS.SessionCreate, { worktree: true });
+    expect(created.worktree).toBeDefined();
+    const wt = created.worktree!;
+    expect(wt.path).toContain('.codehelm');
+
+    // 先把主工作区文件标为编辑器脏文档：验证隔离会话不受污染，但合并时会被拦截
+    await rpc.request(METHODS.WorkspaceSyncDirty, {
+      files: [{ path: targetFile, content: 'UNSAVED_IN_EDITOR\n' }],
+    });
+
+    const wtFile = path.join(wt.path, 'hello.txt');
+    await rpc.request(METHODS.SessionSend, {
+      sessionId: created.sessionId,
+      prompt: '请修改这个文件 write edit',
+      attachments: [{ kind: 'file', path: wtFile, name: 'hello.txt', content: 'PRIMARY_BASE\n' }],
+    });
+    const pendingPatch = await rpc.waitEvent((m) => m === EVENTS.FilePatchPending);
+    expect(String(pendingPatch.params.path).toLowerCase()).toBe(
+      fs.realpathSync(wtFile).toLowerCase(),
+    );
+
+    // 验证合并前主工作区脏文档会拦截 merge（哪怕 session 仍在 pending 态也要报 Busy）
+    await expect(
+      rpc.request(METHODS.WorktreeMerge, { sessionId: created.sessionId }),
+    ).rejects.toMatchObject({ code: ERROR_CODES.Busy });
+
+    await rpc.request(METHODS.FilePatchRespond, {
+      sessionId: created.sessionId,
+      patchId: String(pendingPatch.params.patchId),
+      accept: true,
+    });
+    await rpc.waitEvent((m) => m === EVENTS.SessionEnded);
+
+    // 主工作区仍然保持原样
+    expect(fs.readFileSync(targetFile, 'utf8')).toBe('PRIMARY_BASE\n');
+
+    // 通过 file.read 允许读取隔离工作树内的已改动文件
+    const readWt = await rpc.request<{ content: string }>(METHODS.FileRead, { path: wtFile });
+    expect(readWt.content).not.toBe('PRIMARY_BASE\n');
+
+    // 存在主工作区脏缓冲时，worktree.merge 必须拒绝合并并列出 dirtyFiles
+    const blocked = await rpc.request<{ ok: boolean; dirtyFiles: string[] }>(
+      METHODS.WorktreeMerge,
+      {
+        sessionId: created.sessionId,
+      },
+    );
+    expect(blocked.ok).toBe(false);
+    expect(blocked.dirtyFiles).toHaveLength(1);
+
+    // 清空脏文档覆盖层后再次合并 -> 成功落盘到主工作区并清理 worktree
+    await rpc.request(METHODS.WorkspaceSyncDirty, { files: [] });
+    const merged = await rpc.request<{
+      ok: boolean;
+      cleanedUp: boolean;
+      mergedFiles: string[];
+    }>(METHODS.WorktreeMerge, { sessionId: created.sessionId, strategy: 'squash' });
+    expect(merged.ok).toBe(true);
+    expect(merged.cleanedUp).toBe(true);
+    expect(merged.mergedFiles).toContain('hello.txt');
+    expect(fs.readFileSync(targetFile, 'utf8')).not.toBe('PRIMARY_BASE\n');
+    expect(await rpc.request<{ worktrees: unknown[] }>(METHODS.WorktreeList, {})).toEqual({
+      worktrees: [],
+    });
+  }, 20_000);
 });

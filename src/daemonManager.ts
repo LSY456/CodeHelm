@@ -17,15 +17,19 @@ import * as path from 'path';
 import * as vscode from 'vscode';
 import { isStaleDaemon, readBuildId } from '../shared/buildId';
 import {
+  CompactionMode,
+  DEFAULT_COMPACTION_MODE,
   DEFAULT_MAX_CONTEXT_TOKENS,
   DEFAULT_MAX_SESSION_TOKENS,
   DEFAULT_MAX_TOOL_CALLS_PER_ROUND,
   DEFAULT_MAX_TOOL_ROUNDS,
   DEFAULT_MAX_WRITE_FAILURES,
   DEFAULT_MEMORY_ENABLED,
+  DEFAULT_REPO_MAP_ENABLED,
   ERROR_CODES,
   InitializeResult,
   METHODS,
+  ModelUpdateResult,
   SessionResumeResult,
 } from '../shared/protocol';
 import { VSD_CODEHELM_VERSION } from '../shared/version';
@@ -82,6 +86,7 @@ export interface AgentInfo {
   agentReason?: 'no-api-key' | 'forced-mock';
   model?: string;
   daemonVersion?: string;
+  worktreeSupported?: boolean;
 }
 
 const PORT_FILE_REL = path.join('.codehelm', 'daemon.json');
@@ -408,6 +413,47 @@ export class DaemonManager {
     await this.start();
   }
 
+  /**
+   * 快捷热切换模型（无需重启 daemon 或中断现有会话）。
+   * 若连接未就绪或外部第三方 daemon 不支持 `model.update`（-32601），优雅回退为 restart。
+   */
+  async switchModel(model: string): Promise<boolean> {
+    const trimmed = model.trim();
+    if (!trimmed) return false;
+    if (this.client.isOpen) {
+      try {
+        const res = await this.client.request<ModelUpdateResult>(METHODS.ModelUpdate, {
+          model: trimmed,
+        });
+        this.agentInfo = {
+          ...this.agentInfo,
+          model: res.model || trimmed,
+          agent: res.agent ?? this.agentInfo.agent,
+          agentReason: res.agentReason,
+        };
+        for (const l of this.agentInfoListeners) {
+          try {
+            l(this.agentInfo);
+          } catch (err) {
+            logger.warn(
+              `agentInfo 监听器抛错: ${err instanceof Error ? err.message : String(err)}`,
+            );
+          }
+        }
+        return true;
+      } catch (err) {
+        const code = (err as { code?: number } | null)?.code;
+        if (code !== ERROR_CODES.MethodNotFound) {
+          logger.warn(
+            `快捷切换模型失败，将回退重启 daemon: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
+      }
+    }
+    await this.restart();
+    return true;
+  }
+
   async ping(): Promise<boolean> {
     try {
       await this.client.request(METHODS.Ping, undefined, 3000);
@@ -462,6 +508,8 @@ export class DaemonManager {
           // 于是"最多 8 轮工具 / 48K 上下文"用户永远改不动，而 CHANGELOG 却写着"可配"。
           maxToolRounds: cfg.get<number>('agent.maxToolRounds', DEFAULT_MAX_TOOL_ROUNDS),
           maxContextTokens: cfg.get<number>('agent.maxContextTokens', DEFAULT_MAX_CONTEXT_TOKENS),
+          repoMapEnabled: cfg.get<boolean>('agent.repoMapEnabled', DEFAULT_REPO_MAP_ENABLED),
+          compactionMode: cfg.get<CompactionMode>('agent.compactionMode', DEFAULT_COMPACTION_MODE),
           // 批次 11-2：写入类连续失败阈值。**不进面板** —— 沿用批次 10 撤下「上下文预算 /
           // 输出上限」两个数字项的同一理由：用户不知道这个数该填多少。只在原生设置里可配。
           maxWriteFailures: cfg.get<number>('agent.maxWriteFailures', DEFAULT_MAX_WRITE_FAILURES),
@@ -520,6 +568,7 @@ export class DaemonManager {
         agentReason: result.agentReason,
         model: cfg.get<string>('model.model', '') || undefined,
         daemonVersion: result.daemonVersion,
+        worktreeSupported: !!result.capabilities?.worktree,
       };
       for (const l of this.agentInfoListeners) {
         try {
