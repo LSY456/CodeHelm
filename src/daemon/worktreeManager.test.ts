@@ -49,6 +49,39 @@ afterEach(() => {
   }
 });
 
+describe('WorktreeManager：canonical 路径对 Windows 8.3 短名的容忍', () => {
+  it('workspaceRoot 传 8.3 短名时仍识别为仓库根（CI 的 RUNNER~1 形态）', async () => {
+    const repo = initGitRepo();
+    // GitHub windows-latest 的 os.tmpdir() 是 `C:\Users\RUNNER~1\AppData\Local\Temp`，
+    // 与 `git rev-parse --show-toplevel` 返回的长名不是同一个字符串。
+    let shortRoot = repo;
+    if (process.platform === 'win32') {
+      // 用 PowerShell 取短名：cmd 的 `for %~sI` 经 Node 参数转义后会被 cmd 自己重新分词，路径会被拆坏。
+      try {
+        const out = execFileSync(
+          'powershell',
+          [
+            '-NoProfile',
+            '-NonInteractive',
+            '-Command',
+            `(New-Object -ComObject Scripting.FileSystemObject).ShortPath('${repo}', 0)`,
+          ],
+          { encoding: 'utf8', windowsHide: true },
+        );
+        const candidate = out.trim();
+        if (candidate.length > 0) shortRoot = candidate;
+      } catch {
+        // 拿不到短名就退回长名：此时本用例退化为「长名也能通过」，不误报
+      }
+    }
+
+    const mgr = new WorktreeManager({ workspaceRoot: shortRoot });
+    const wt = await mgr.createForSession('sess_short_01');
+    expect(wt.status).toBe('active');
+    expect(fs.existsSync(path.join(wt.path, 'app.ts'))).toBe(true);
+  }, 20_000);
+});
+
 describe('WorktreeManager：创建、隔离与前置 fail-closed 守卫', () => {
   it('基于 HEAD 创建独立工作树与临时分支，修改工作树时主工作区零变化', async () => {
     const repo = initGitRepo();

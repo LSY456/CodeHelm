@@ -41,6 +41,18 @@ export const WORKTREE_BRANCH_PREFIX = 'codehelm/wt-';
 /** 会话段严格白名单：须以字母或数字开头，避免 `--` 选项注入与目录穿越。 */
 const SAFE_SESSION_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 
+/**
+ * canonical 路径（跨来源比对用）。
+ *
+ * 必须用 `realpathSync.native`：Node 的 `realpathSync` 在 Windows 上不展开 8.3 短名，
+ * 而 `git rev-parse --show-toplevel` / `worktree list` 返回长名。CI 的临时目录形如
+ * `C:\Users\RUNNER~1\AppData\Local\Temp`，直接比较会把同一目录判成两个
+ * （windows-latest 上 Worktree 用例因此全红）。native 走系统 API，才会把短名展开成长名。
+ */
+function canonPath(target: string): string {
+  return fs.realpathSync.native(target);
+}
+
 export class WorktreeError extends Error {
   constructor(
     readonly code: number,
@@ -164,7 +176,7 @@ function parsePorcelainWorktreePaths(stdout: string): Set<string> {
     const raw = line.slice('worktree '.length).trim();
     if (!raw) continue;
     try {
-      out.add(pathKey(fs.realpathSync(raw)));
+      out.add(pathKey(canonPath(raw)));
     } catch {
       out.add(pathKey(path.resolve(raw)));
     }
@@ -365,7 +377,7 @@ export class WorktreeManager {
 
     let rootCanon: string;
     try {
-      rootCanon = fs.realpathSync(this.workspaceRoot);
+      rootCanon = canonPath(this.workspaceRoot);
     } catch {
       throw new WorktreeError(ERROR_CODES.InvalidParams, `工作区目录不存在：${this.workspaceRoot}`);
     }
@@ -373,7 +385,7 @@ export class WorktreeManager {
     if (opts.allowedDirs && opts.allowedDirs.length > 0) {
       const coversRoot = opts.allowedDirs.some((dir) => {
         try {
-          return isPathInside(fs.realpathSync(dir), rootCanon);
+          return isPathInside(canonPath(dir), rootCanon);
         } catch {
           return false;
         }
@@ -393,7 +405,7 @@ export class WorktreeManager {
         '当前工作区不是有效的 Git 仓库，无法开启 Worktree 隔离模式',
       );
     }
-    const repoTopCanon = fs.realpathSync(topRes.stdout.trim());
+    const repoTopCanon = canonPath(topRes.stdout.trim());
     if (pathKey(repoTopCanon) !== pathKey(rootCanon)) {
       throw new WorktreeError(
         ERROR_CODES.InvalidParams,
@@ -442,7 +454,7 @@ export class WorktreeManager {
 
     try {
       await runGit(rootCanon, ['worktree', 'add', '-b', branch, '--', rawWtPath, baseCommit]);
-      const wtCanon = fs.realpathSync(rawWtPath);
+      const wtCanon = canonPath(rawWtPath);
       const now = Date.now();
       const info: WorktreeInfo = {
         sessionId: safeId,
@@ -840,7 +852,7 @@ export class WorktreeManager {
       if (existsOnDisk && liveGitPaths.size > 0) {
         let canon = entry.path;
         try {
-          canon = fs.realpathSync(entry.path);
+          canon = canonPath(entry.path);
         } catch {
           existsOnDisk = false;
         }
