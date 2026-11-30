@@ -27,6 +27,9 @@ export function createStatusBar(ctx) {
     stateBannerText,
     btnStateAction,
     suggestEl,
+    worktreeBar,
+    worktreeBranchEl,
+    worktreeStatusEl,
   } = dom;
 
   // -------------------------------------------------------------------------
@@ -116,6 +119,12 @@ export function createStatusBar(ctx) {
     const agent = info && info.agent;
     const model = info && info.model;
     state.currentAgent = agent || '';
+    if (info && typeof info.worktreeSupported === 'boolean') {
+      state.worktreeSupported = info.worktreeSupported;
+      if (dom.btnWorktreeMode) {
+        dom.btnWorktreeMode.disabled = !info.worktreeSupported;
+      }
+    }
     const isMock = agent === 'mock';
 
     // mock 专属入口（关键字"咒语"演示）不混在真实模型的主路径里。
@@ -203,6 +212,31 @@ export function createStatusBar(ctx) {
     const text = id ? String(id) : '';
     metaBar.dataset.session = text;
     metaBar.title = text ? 'session ' + text : '';
+  }
+
+  /** 更新 Git Worktree 隔离状态操作条（null = 隐藏）。 */
+  function setWorktreeInfo(wt) {
+    state.currentWorktree = wt || null;
+    if (!worktreeBar) return;
+    if (!wt) {
+      worktreeBar.hidden = true;
+      if (worktreeBranchEl) worktreeBranchEl.textContent = '';
+      if (worktreeStatusEl) worktreeStatusEl.textContent = '';
+      return;
+    }
+    worktreeBar.hidden = false;
+    if (worktreeBranchEl) worktreeBranchEl.textContent = wt.branch || '';
+    if (worktreeStatusEl) {
+      const statusText =
+        wt.status === 'conflict'
+          ? '存在合并冲突（已保留工作树）'
+          : wt.status === 'orphaned'
+            ? '历史隔离工作树'
+            : wt.baseCommit
+              ? `基线 ${String(wt.baseCommit).slice(0, 8)}`
+              : '运行中';
+      worktreeStatusEl.textContent = statusText;
+    }
   }
 
   /** 会话标题：有就显示在顶栏标识右侧，没有则整块收起（不留空白占位） */
@@ -343,6 +377,7 @@ export function createStatusBar(ctx) {
     setUsageChip,
     setSession,
     setSessionTitle,
+    setWorktreeInfo,
     setRunning,
     setTrustGate,
     renderSuggestions,

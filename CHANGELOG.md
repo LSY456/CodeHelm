@@ -7,6 +7,12 @@
 
 ### 新增
 
+- **Git Worktree 任务隔离与安全合并**（`src/daemon/worktreeManager.ts`、`worktree.*` RPC、面板「隔离」开关）。
+  支持在独立工作树（`.codehelm/worktrees/<sessionId>/`）与临时分支 `codehelm/wt-*` 中执行高风险跨文件修改与命令验证，
+  会话期间全部读写、代码库索引与命令行沙箱严格锁定于工作树且屏蔽主工作区未保存脏缓冲；任务完成后可通过 `worktree.diff`
+  查看有界差异并通过 `worktree.merge`（`squash` / `merge`）合回主工作区，合并前强制校验编辑器脏文档与主工作区清洁状态，
+  遇冲突立即原子回退并完整保留隔离改动，支持 `worktree.discard` 一键清理及重启孤儿对账恢复，新增配置项
+  `codehelm.agent.worktreeDefault`。
 - **轻量代码库索引与符号地图（Repo Map）**（`src/daemon/repoMap.ts`、`repo_map` 工具）。真实 Agent 启动会话时
   自动扫描工作区源码并提取多语言顶层符号（TS/JS/Python/Go/Rust/Java/C/C++/C#/Markdown），按规范路径护栏跳过
   忽略目录与越界符号链接，以内存增量缓存（`mtimeMs` + `size`）加速二次命中；超预算时按当前提示词与附件相关性优先

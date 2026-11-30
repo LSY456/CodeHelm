@@ -40,11 +40,15 @@ VSCode 扩展与 CodeHelm Daemon 之间通过 **JSON-RPC 2.0 over WebSocket** �
 | method | params | result |
 | --- | --- | --- |
 | `initialize` | `{ workspaceRoot, workspaceRoots?, apiKey?, preset?, model?, capabilities?, memoryEnabled?, client: {name, version} }` | `{ daemonVersion, protocolVersion, capabilities, sessionId?, agent, agentReason?, buildId?, pid? }` |
-| `session.create` | `{ id?, title? }` | `{ sessionId, title? }` |
+| `session.create` | `{ id?, title?, worktree? }` | `{ sessionId, title?, worktree? }` |
 | `session.send` | `{ sessionId?, prompt, attachments?, planMode?, devMode? }` | `{ sessionId, accepted }` |
 | `session.cancel` | `{ sessionId }` | `{ canceled }` |
-| `session.resume` | `{ sessionId }` | `{ sessionId, state, pendingApproval?, pendingPatch?, pendingPlan? }` |
+| `session.resume` | `{ sessionId }` | `{ sessionId, state, pendingApproval?, pendingPatch?, pendingPlan?, worktree? }` |
 | `session.rollback` | `{ sessionId? }` | `{ total, restored, deleted, skippedDirty, changedAfter, unrestorable, failed, unrecorded }` |
+| `worktree.list` | `{}` | `{ worktrees: WorktreeInfo[] }`（列出活跃/冲突/重启孤儿工作树） |
+| `worktree.diff` | `{ sessionId? }` | `{ sessionId, branch, baseCommit, files, diff, truncated, totalAdditions, totalDeletions }` |
+| `worktree.merge` | `{ sessionId?, strategy?, cleanup? }` | `{ ok, strategy, mergedFiles, conflictFiles, dirtyFiles, cleanedUp, commitSha?, message }` |
+| `worktree.discard` | `{ sessionId? }` | `{ ok, removedPath, removedBranch, message }` |
 | `model.update` | `{ model }` | `{ model, agent, agentReason? }`（热切换当前连接运行期模型，不重启 daemon；空字符串回 `-32602`） |
 | `approval.respond` | `{ sessionId, approvalId, approved, note? }` | `{ ok }` |
 | `plan.respond` | `{ sessionId, planId, approved, note? }` | `{ ok }` |

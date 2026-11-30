@@ -19,6 +19,7 @@ import {
   DEFAULT_MAX_CONTEXT_TOKENS,
   DEFAULT_MAX_TOOL_ROUNDS,
   DEFAULT_REPO_MAP_ENABLED,
+  DEFAULT_WORKTREE_ENABLED,
 } from '../shared/protocol';
 
 /** 采样参数的可配置区间（写入侧收敛用；与 package.json 的 minimum/maximum 一致）。 */
@@ -85,6 +86,7 @@ export class ConfigAccessor {
     maxContextTokens: number;
     repoMapEnabled: boolean;
     compactionMode: CompactionMode;
+    worktreeDefault: boolean;
     temperature: number | null;
     maxTokens: number | null;
   } {
@@ -104,6 +106,7 @@ export class ConfigAccessor {
       maxContextTokens: this.config.get('agent.maxContextTokens', DEFAULT_MAX_CONTEXT_TOKENS),
       repoMapEnabled: this.config.get<boolean>('agent.repoMapEnabled', DEFAULT_REPO_MAP_ENABLED),
       compactionMode,
+      worktreeDefault: this.config.get<boolean>('agent.worktreeDefault', DEFAULT_WORKTREE_ENABLED),
       // 采样参数刻意**不给缺省值**：null 表示"用户没配" —— 面板留空、daemon 侧不下发，
       // 于是温度仍走模型层缺省（0.2）、上限仍不发送，与引入本项之前逐字节一致。
       // 若在这里回落成 0.2，Anthropic 链路会被顺带改成 0.2（此前它不发送温度），
@@ -123,6 +126,7 @@ export class ConfigAccessor {
     maxContextTokens?: number;
     repoMapEnabled?: boolean;
     compactionMode?: CompactionMode;
+    worktreeDefault?: boolean;
     temperature?: number;
     maxTokens?: number;
   }): Promise<void> {
@@ -146,6 +150,9 @@ export class ConfigAccessor {
     }
     if (values.repoMapEnabled !== undefined) {
       await this.config.update('agent.repoMapEnabled', Boolean(values.repoMapEnabled));
+    }
+    if (values.worktreeDefault !== undefined) {
+      await this.config.update('agent.worktreeDefault', Boolean(values.worktreeDefault));
     }
     if (
       values.compactionMode === 'auto' ||

@@ -35,7 +35,15 @@ const PREVIEW_LONG_EDGE = 240;
 
 export function createComposer(ctx) {
   const { el, $, vscode, dom, state, api } = ctx;
-  const { inputEl, btnPlanMode, btnDevMode, composerHint, mentionMenu, mentionStaging } = dom;
+  const {
+    inputEl,
+    btnPlanMode,
+    btnDevMode,
+    btnWorktreeMode,
+    composerHint,
+    mentionMenu,
+    mentionStaging,
+  } = dom;
 
   // -------------------------------------------------------------------------
   // 图片附件（P2-4）
@@ -508,6 +516,7 @@ export function createComposer(ctx) {
       prompt: text,
       planMode: state.planModeEnabled,
       ...(state.devModeEnabled ? { devMode: true } : {}),
+      ...(state.worktreeModeEnabled ? { worktree: true } : {}),
       images,
       ...(mentions.length ? { mentions } : {}),
     });
@@ -519,6 +528,8 @@ export function createComposer(ctx) {
       composerHint.textContent = '计划模式：先出方案，批准后执行';
     } else if (state.devModeEnabled) {
       composerHint.textContent = '开发模式：只读与测试命令自动放行，写盘仍走 Diff';
+    } else if (state.worktreeModeEnabled) {
+      composerHint.textContent = '隔离模式：改动限定在独立 Git Worktree，审阅后再合并';
     } else {
       composerHint.textContent = 'Enter 发送 · @ 引用上下文 · 粘贴截图';
     }
@@ -545,6 +556,18 @@ export function createComposer(ctx) {
     btnDevMode.title = state.devModeEnabled
       ? '开发模式已开启：只读与测试/Lint/类型检查命令自动放行，写盘仍走 Diff（点击切回审慎模式）'
       : '开发模式：只读与测试/Lint/类型检查命令自动放行，文件修改仍走原生 Diff 审查';
+    syncIdleHint();
+  }
+
+  /** Git Worktree 隔离开关（Spec 002）：在独立工作树与临时分支执行改动。 */
+  function setWorktreeMode(on) {
+    state.worktreeModeEnabled = !!on;
+    if (!btnWorktreeMode) return;
+    btnWorktreeMode.classList.toggle('wt-on', state.worktreeModeEnabled);
+    btnWorktreeMode.setAttribute('aria-pressed', state.worktreeModeEnabled ? 'true' : 'false');
+    btnWorktreeMode.title = state.worktreeModeEnabled
+      ? '隔离模式已开启：新会话将在独立 Git Worktree 中执行（点击关闭）'
+      : '隔离模式：在独立 Git Worktree 工作树与临时分支执行改动，审阅后再合并回主工作区';
     syncIdleHint();
   }
 
@@ -593,6 +616,7 @@ export function createComposer(ctx) {
     cancel,
     setPlanMode,
     setDevMode,
+    setWorktreeMode,
     autosizeInput,
   };
 }

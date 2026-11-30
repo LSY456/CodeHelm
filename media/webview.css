@@ -1082,9 +1082,57 @@ body {
   background: var(--codehelm-accent);
   border-color: var(--codehelm-accent);
 }
+.mode-toggle.dev-on,
+.mode-toggle.wt-on {
+  color: var(--codehelm-accent-fg);
+  background: var(--codehelm-accent);
+  border-color: var(--codehelm-accent);
+}
 .mode-toggle:focus-visible {
   outline: 1px solid var(--codehelm-focus);
   outline-offset: 1px;
+}
+.worktree-bar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--codehelm-sp-2);
+  margin: 0 var(--codehelm-sp-3) var(--codehelm-sp-2);
+  padding: var(--codehelm-sp-1) var(--codehelm-sp-2);
+  border: 1px solid var(--codehelm-line);
+  border-radius: var(--codehelm-r);
+  background: var(--codehelm-bg-raised);
+  font-size: var(--codehelm-fs-xs);
+}
+.worktree-bar[hidden] {
+  display: none;
+}
+.worktree-bar-info {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+}
+.worktree-badge {
+  flex: 0 0 auto;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--codehelm-badge-bg);
+  color: var(--codehelm-badge-fg);
+  font-weight: 600;
+}
+.worktree-branch {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.worktree-bar-actions {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 4px;
 }
 .hint {
   flex: 1 1 auto;

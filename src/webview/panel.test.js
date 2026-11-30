@@ -2315,3 +2315,64 @@ describe('v1.1 协作档位、多文件变更清单与快捷模型切换', () =>
     expect(sw.model).toBe('deepseek-v4-pro');
   });
 });
+
+describe('Spec 002：Git Worktree 隔离开关与操作条', () => {
+  it('开启「隔离」开关后新建会话与发送携带 worktree: true', () => {
+    emitRaw({
+      kind: 'init',
+      state: {
+        sessionId: 'sess_wt_init',
+        connected: true,
+        worktreeSupported: true,
+        worktreeDefault: false,
+      },
+    });
+    const btnWt = document.getElementById('btn-worktree-mode');
+    expect(btnWt).not.toBeNull();
+    expect(btnWt.getAttribute('aria-pressed')).toBe('false');
+
+    btnWt.click();
+    expect(btnWt.getAttribute('aria-pressed')).toBe('true');
+    expect(btnWt.classList.contains('wt-on')).toBe(true);
+
+    document.getElementById('btn-new').click();
+    expect(lastMessageOfKind('session.new').worktree).toBe(true);
+
+    const input = document.getElementById('input');
+    input.value = '做一次隔离重构';
+    document.getElementById('btn-send').click();
+    expect(lastMessageOfKind('send').worktree).toBe(true);
+    emitEvent('session.ended', { reason: 'completed' });
+    btnWt.click();
+  });
+
+  it('收到 worktree.info 展示分支条并支持查看改动、合并与丢弃指令', () => {
+    emitEvent('worktree.info', {
+      worktree: {
+        sessionId: 'sess_wt_ui',
+        path: '/repo/.codehelm/worktrees/sess_wt_ui',
+        branch: 'codehelm/wt-sess_wt_ui',
+        baseBranch: 'main',
+        baseCommit: '1234567890abcdef',
+        status: 'active',
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    });
+    const bar = document.getElementById('worktree-bar');
+    expect(bar.hidden).toBe(false);
+    expect(document.getElementById('worktree-branch').textContent).toBe('codehelm/wt-sess_wt_ui');
+
+    document.getElementById('btn-worktree-diff').click();
+    expect(lastMessageOfKind('worktree.diff')).toBeTruthy();
+
+    document.getElementById('btn-worktree-merge').click();
+    expect(lastMessageOfKind('worktree.merge')).toBeTruthy();
+
+    document.getElementById('btn-worktree-discard').click();
+    expect(lastMessageOfKind('worktree.discard')).toBeTruthy();
+
+    emitEvent('worktree.info', { worktree: null });
+    expect(bar.hidden).toBe(true);
+  });
+});

@@ -86,6 +86,7 @@ export interface AgentInfo {
   agentReason?: 'no-api-key' | 'forced-mock';
   model?: string;
   daemonVersion?: string;
+  worktreeSupported?: boolean;
 }
 
 const PORT_FILE_REL = path.join('.codehelm', 'daemon.json');
@@ -567,6 +568,7 @@ export class DaemonManager {
         agentReason: result.agentReason,
         model: cfg.get<string>('model.model', '') || undefined,
         daemonVersion: result.daemonVersion,
+        worktreeSupported: !!result.capabilities?.worktree,
       };
       for (const l of this.agentInfoListeners) {
         try {

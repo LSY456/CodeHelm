@@ -39,9 +39,13 @@ import {
   EventPlanRequest,
   EventTrajectory,
   PlanRespondParams,
+  SessionCreateParams,
   SessionSendParams,
   SessionRollbackParams,
   SessionRollbackResult,
+  WorktreeDiffParams,
+  WorktreeDiscardParams,
+  WorktreeMergeParams,
   WorkspaceSyncDirtyParams,
 } from '../../shared/protocol';
 import { AgentContext, runFakeAgent } from './agent';
@@ -74,6 +78,7 @@ import { TrustStore } from './trust';
 import { MemoryStore } from './memoryStore';
 import { detectSandbox } from './sandbox';
 import { loadProjectRulesSection } from './projectRules';
+import { WorktreeError, WorktreeManager } from './worktreeManager';
 // 只借「按上限读前缀」这一个工具：file.read 的旧实现是整份 readFileSync 再截断，
 // 工作区里出现几百 MB 的文件时会把 daemon 打到 OOM（见 tools.ts#readTextCapped）
 import { MAX_RANGE_FILE_BYTES, readTextCapped } from './tools';
@@ -264,6 +269,11 @@ export async function startDaemonServer(opts: DaemonServerOptions): Promise<Daem
   });
   // Spec 001：轻量代码库索引器（进程内增量缓存，多根共享）
   const repoMapIndex = new RepoMapIndex(roots);
+  // Spec 002：Git Worktree 任务隔离管理器（注册表落于主根 .codehelm/worktrees/registry.json）
+  const worktreeManager = new WorktreeManager({
+    workspaceRoot: opts.workspaceRoot,
+    workspaceRoots: roots,
+  });
   // P3.5+ 命令沙箱：检测 OS 级后端（Linux bwrap），不可用则应用层兜底；降级原因经 warnings 披露
   const { sandbox, warnings } = detectSandbox(roots);
   if (warnings.length > 0) console.warn(`[codehelm-daemon] 命令沙箱：${warnings.join('；')}`);
@@ -523,6 +533,7 @@ export async function startDaemonServer(opts: DaemonServerOptions): Promise<Daem
               plan: true,
               image: true,
               memory: true,
+              worktree: true,
             },
             sessionId: session.id,
             agent: decision.mode,
@@ -532,9 +543,33 @@ export async function startDaemonServer(opts: DaemonServerOptions): Promise<Daem
           return;
         }
         case METHODS.SessionCreate: {
+          const p = req.params as SessionCreateParams | undefined;
           const session = sessions.create();
+          if (p?.worktree) {
+            try {
+              const wt = await worktreeManager.createForSession(session.id, {
+                allowedDirs: conn.capabilities.allowedDirs,
+              });
+              session.setWorktree(wt);
+              trajectoryStore.append(session.id, {
+                sessionId: session.id,
+                step: session.nextStep(),
+                kind: 'system',
+                detail: `已创建 Git Worktree 隔离工作树：分支 ${wt.branch}（基线 ${wt.baseCommit.slice(0, 8)}）`,
+                ts: Date.now(),
+              });
+              trajectoryStore.flush();
+            } catch (err) {
+              sessions.delete(session.id);
+              const code = err instanceof WorktreeError ? err.code : ERROR_CODES.InternalError;
+              const msg = err instanceof Error ? err.message : String(err);
+              sendError(conn.ws, req.id, code, msg);
+              return;
+            }
+          }
           attach(conn, session);
-          sendResult(conn.ws, req.id, { sessionId: session.id });
+          const wt = session.getWorktree();
+          sendResult(conn.ws, req.id, { sessionId: session.id, ...(wt ? { worktree: wt } : {}) });
           return;
         }
         case METHODS.SessionSend: {
@@ -567,15 +602,35 @@ export async function startDaemonServer(opts: DaemonServerOptions): Promise<Daem
             sendError(conn.ws, req.id, ERROR_CODES.Busy, `并发会话数已达上限 ${maxConcurrency}`);
             return;
           }
+          const activeWt = session.getWorktree();
+          const isIsolated =
+            !!activeWt && (activeWt.status === 'active' || activeWt.status === 'conflict');
+          if (activeWt && !isIsolated) {
+            sendError(
+              conn.ws,
+              req.id,
+              ERROR_CODES.InvalidRequest,
+              `会话 ${session.id} 绑定的隔离工作树已${activeWt.status === 'merged' ? '合并' : '清理'}，请新建会话继续操作`,
+            );
+            return;
+          }
+          const effectiveRoot = isIsolated ? activeWt.path : opts.workspaceRoot;
+          const effectiveRoots = isIsolated ? [activeWt.path] : roots;
+          const effectiveCaps = isIsolated
+            ? { allowedTools: conn.capabilities.allowedTools, allowedDirs: [] as string[] }
+            : conn.capabilities;
+          const effectiveRepoMap = isIsolated ? new RepoMapIndex([activeWt.path]) : repoMapIndex;
+          const effectiveSandbox = isIsolated ? detectSandbox([activeWt.path]).sandbox : sandbox;
+
           session.begin();
           attach(conn, session);
           sendResult(conn.ws, req.id, { sessionId: session.id, accepted: true });
 
           const ctx: AgentContext = {
             sessionId: session.id,
-            workspaceRoot: opts.workspaceRoot,
-            workspaceRoots: roots,
-            capabilities: conn.capabilities,
+            workspaceRoot: effectiveRoot,
+            workspaceRoots: effectiveRoots,
+            capabilities: effectiveCaps,
             notify: (method, params) => {
               // 挂起类事件由 daemon 统一盖章过期时间：TTL 只有一个来源（initialize 声明 / 缺省 60s），
               // 避免 Agent 各自硬编码，同时让 UI 能显示真实倒计时。
@@ -590,18 +645,13 @@ export async function startDaemonServer(opts: DaemonServerOptions): Promise<Daem
                 }
               }
               // 批次 11-3：会话结束时补「本次改动了几个文件」，让回滚能力**可见**。
-              //
-              // 只在这一个地方补：12 个 `SessionEnded` 发射点一个都不用改；而且这里拿到的数
-              // 与 `session.rollback` 实际会还原的集合**同源**（同一个 SessionSnapshotStore）。
-              // 面板自己数 file.patch.result 做不到 —— 「已应用到编辑器缓冲区、尚未落盘」
-              // 那条通路它看不到，数出来的会比真能回滚的少。
               if (method === EVENTS.SessionEnded) {
                 withChangedFiles(params as { changedFiles?: number }, () =>
                   snapshots.count(session.id),
                 );
               }
               session.emit(method, params);
-              // 轨迹持久化（P3.4）：仅 trajectory.record 事件落盘
+              // 轨迹持久化（P3.4）：仅 trajectory.record 事件落盘（始终保留在主工作区 `.codehelm/trajectory/`）
               if (method === EVENTS.Trajectory) {
                 trajectoryStore.append(session.id, params as EventTrajectory);
               }
@@ -621,42 +671,34 @@ export async function startDaemonServer(opts: DaemonServerOptions): Promise<Daem
             isCanceled: () => session.isCanceled(),
             // P1-8：步号来自会话而不是模块级全局，多会话并发时迹线步号才连续
             nextStep: () => session.nextStep(),
-            // P0-3：把「会话被取消」同步转达给 Agent，使在途模型请求能被立即 abort，
-            // 而不是等下一个 onChunk 才察觉（模型静默时 onChunk 永不触发）。
             onCancel: (fn) => session.onCancel(fn),
             isTrusted: (command) => trustStore.matches(command),
-            // v1.1 项目规范：按需读取工作区 AGENTS.md / .codehelm/rules.md（无文件返回 undefined）
-            getProjectRulesSection: () => loadProjectRulesSection(opts.workspaceRoot),
-            // v1.2 Spec 001：轻量代码库索引与按需子目录地图
+            // v1.1 项目规范：按需读取有效根的 AGENTS.md / .codehelm/rules.md（无文件返回 undefined）
+            getProjectRulesSection: () => loadProjectRulesSection(effectiveRoot),
+            // v1.2 Spec 001：轻量代码库索引与按需子目录地图（隔离模式锁定于工作树）
             ...(conn.runtime.repoMapEnabled !== false
               ? {
                   getRepoMapSection: (promptText: string, attPaths?: readonly string[]) =>
-                    repoMapIndex.build({
+                    effectiveRepoMap.build({
                       prompt: promptText,
                       attachmentPaths: attPaths,
-                      allowedDirs: conn.capabilities.allowedDirs,
+                      allowedDirs: isIsolated ? [] : conn.capabilities.allowedDirs,
                     }),
                 }
               : {}),
             queryRepoMap: (subpath?: string, maxChars?: number) =>
-              repoMapIndex.build({
+              effectiveRepoMap.build({
                 subpath,
                 maxChars,
-                allowedDirs: conn.capabilities.allowedDirs,
+                allowedDirs: isIsolated ? [] : conn.capabilities.allowedDirs,
               }),
             // 长期记忆（跨会话偏好）：只有开启时才注入这两个口子。
-            //
-            // `realAgent` 是依据 `saveMemory` 是否存在来决定要不要把 `remember` 放进工具清单的，
-            // 所以"关掉记忆"必然同时收掉提示词段落与工具定义 —— 不会出现只关一半的中间态
-            // （那种状态下模型会看到记忆、却无法新增，用户完全无从理解）。
             ...(memoryEnabledIn(conn.runtime)
               ? {
                   getMemorySection: () => memoryStore.section(),
                   saveMemory: (text: string) => {
                     const r = memoryStore.add(text);
                     if (!r.ok) return { ok: false, message: r.message };
-                    // 落盘失败时条目只活在本会话 —— 必须说清"重启后不保留"，
-                    // 否则用户以为已经记住，下一场会话照旧被纠正一遍
                     return r.persisted
                       ? { ok: true, message: `已记入长期记忆：${r.entry.text}` }
                       : {
@@ -670,16 +712,29 @@ export async function startDaemonServer(opts: DaemonServerOptions): Promise<Daem
             getPlanNote: () => session.getPlanNote(),
             getPatchContent: (patchId) => session.getPatchContent(patchId),
             readFile: async (target, maxBytes) => {
+              const cap = Math.min(maxBytes ?? MAX_READ_BYTES, MAX_RANGE_FILE_BYTES);
+              if (isIsolated) {
+                const r = resolvePathWithin([activeWt.path], [], target);
+                if ('error' in r) return undefined;
+                try {
+                  const read = readTextCapped(r.resolved, cap);
+                  return read.truncated ? read.content + '\n…[truncated]' : read.content;
+                } catch {
+                  return undefined;
+                }
+              }
               const r = resolvePath(conn.capabilities, target);
               if ('error' in r) return undefined;
-              // 上限来自模型/连接配置，钳到范围读取的硬上限，避免调用方把上限开到没有上限
-              const cap = Math.min(maxBytes ?? MAX_READ_BYTES, MAX_RANGE_FILE_BYTES);
               const eff = readEffective(conn, r.resolved, cap);
               if (!eff) return undefined;
               return eff.truncated ? eff.content + '\n…[truncated]' : eff.content;
             },
-            // P0-1：目标是否处于「编辑器未保存」状态（供 agent 给输出加标注）
+            // P0-1：隔离模式下屏蔽主工作区脏缓冲（仅工作树路径自身匹配时生效）
             isDirty: (target) => {
+              if (isIsolated) {
+                const r = resolvePathWithin([activeWt.path], [], target);
+                return 'error' in r ? false : conn.dirty.has(r.resolved);
+              }
               const r = resolvePath(conn.capabilities, target);
               return 'error' in r ? false : conn.dirty.has(r.resolved);
             },
@@ -695,7 +750,7 @@ export async function startDaemonServer(opts: DaemonServerOptions): Promise<Daem
             const model = createModel(conn.runtime);
             const agentConfig: RealAgentConfig = {
               model,
-              sandbox,
+              sandbox: effectiveSandbox,
               idleTimeoutMs: conn.runtime.idleTimeoutMs,
               // P2-2：轮次与上下文预算来自连接级运行时配置（扩展经 initialize 下发）；
               // 未配置时留 undefined，由 realAgent 用协议缺省兜底。
@@ -768,8 +823,10 @@ export async function startDaemonServer(opts: DaemonServerOptions): Promise<Daem
           }
           // 脏文档判定走**本连接**的覆盖层（与写盘侧同源）：文件此刻在编辑器里有未保存改动
           // 就一律跳过，绝不覆盖用户正在编辑的内容。
-          const result: SessionRollbackResult = snapshots.restore(session.id, (resolved) =>
-            conn.dirty.has(resolved),
+          const result: SessionRollbackResult = snapshots.restore(
+            session.id,
+            (resolved) => conn.dirty.has(resolved),
+            session.getWorktree()?.path,
           );
           console.log(
             `[rollback] 会话 ${session.id}：还原 ${result.restored.length}、删除 ${result.deleted.length}、` +
@@ -933,18 +990,137 @@ export async function startDaemonServer(opts: DaemonServerOptions): Promise<Daem
           sendResult(conn.ws, req.id, { ok: true });
           return;
         }
+        case METHODS.WorktreeList: {
+          const worktrees = await worktreeManager.listWorktrees(sessions.ids());
+          sendResult(conn.ws, req.id, { worktrees });
+          return;
+        }
+        case METHODS.WorktreeDiff: {
+          const p = req.params as WorktreeDiffParams | undefined;
+          const sid = p?.sessionId ?? conn.currentSessionId;
+          const session = sessions.get(sid);
+          if (session && !session.canStart()) {
+            sendError(
+              conn.ws,
+              req.id,
+              ERROR_CODES.Busy,
+              `session ${session.id} 正在运行中，请先等待本轮结束后再查看工作树差异`,
+            );
+            return;
+          }
+          try {
+            const diff = await worktreeManager.diffSession(sid);
+            sendResult(conn.ws, req.id, diff);
+          } catch (err) {
+            const code = err instanceof WorktreeError ? err.code : ERROR_CODES.InternalError;
+            sendError(conn.ws, req.id, code, err instanceof Error ? err.message : String(err));
+          }
+          return;
+        }
+        case METHODS.WorktreeMerge: {
+          const p = req.params as WorktreeMergeParams | undefined;
+          const sid = p?.sessionId ?? conn.currentSessionId;
+          const session = sessions.get(sid);
+          if (session && !session.canStart()) {
+            sendError(
+              conn.ws,
+              req.id,
+              ERROR_CODES.Busy,
+              `session ${session.id} 正在运行中，请先取消或等待本轮结束后再合并`,
+            );
+            return;
+          }
+          // 提取位于主工作区内（排除 .codehelm/worktrees/ 内部文件）的未保存脏文档路径
+          const wtPrefix = path
+            .resolve(opts.workspaceRoot, '.codehelm', 'worktrees')
+            .replace(/\\/g, '/')
+            .toLowerCase();
+          const dirtyPrimaryFiles = conn.dirty.paths().filter((dirtyPath) => {
+            const norm = dirtyPath.replace(/\\/g, '/').toLowerCase();
+            return !norm.startsWith(wtPrefix + '/') && norm !== wtPrefix;
+          });
+          try {
+            const mergeRes = await worktreeManager.mergeSession(sid, {
+              strategy: p?.strategy,
+              cleanup: p?.cleanup,
+              dirtyPrimaryFiles,
+            });
+            const updatedWt = worktreeManager.get(sid);
+            if (session && updatedWt) {
+              session.setWorktree(updatedWt);
+            }
+            trajectoryStore.append(sid, {
+              sessionId: sid,
+              step: session?.nextStep() ?? 1,
+              kind: 'system',
+              detail: mergeRes.ok
+                ? `Worktree 合并成功（${mergeRes.strategy}）：${mergeRes.message}`
+                : `Worktree 合并未完成：${mergeRes.message}`,
+              ts: Date.now(),
+            });
+            trajectoryStore.flush();
+            sendResult(conn.ws, req.id, mergeRes);
+          } catch (err) {
+            const code = err instanceof WorktreeError ? err.code : ERROR_CODES.InternalError;
+            sendError(conn.ws, req.id, code, err instanceof Error ? err.message : String(err));
+          }
+          return;
+        }
+        case METHODS.WorktreeDiscard: {
+          const p = req.params as WorktreeDiscardParams | undefined;
+          const sid = p?.sessionId ?? conn.currentSessionId;
+          const session = sessions.get(sid);
+          if (session && !session.canStart()) {
+            sendError(
+              conn.ws,
+              req.id,
+              ERROR_CODES.Busy,
+              `session ${session.id} 正在运行中，请先取消或等待本轮结束后再丢弃`,
+            );
+            return;
+          }
+          try {
+            const discardRes = await worktreeManager.discardSession(sid);
+            if (session) session.setWorktree(null);
+            trajectoryStore.append(sid, {
+              sessionId: sid,
+              step: session?.nextStep() ?? 1,
+              kind: 'system',
+              detail: discardRes.message,
+              ts: Date.now(),
+            });
+            trajectoryStore.flush();
+            sendResult(conn.ws, req.id, discardRes);
+          } catch (err) {
+            const code = err instanceof WorktreeError ? err.code : ERROR_CODES.InternalError;
+            sendError(conn.ws, req.id, code, err instanceof Error ? err.message : String(err));
+          }
+          return;
+        }
         case METHODS.FileRead: {
           const p = req.params as { path: string; maxBytes?: number };
-          const r = resolvePath(conn.capabilities, p?.path ?? '');
-          if ('error' in r) {
-            sendError(conn.ws, req.id, ERROR_CODES.PathOutsideWorkspace, r.error);
+          const target = p?.path ?? '';
+          const r = resolvePath(conn.capabilities, target);
+          let resolvedTarget: string | undefined;
+          if (!('error' in r)) {
+            resolvedTarget = r.resolved;
+          } else if (conn.capabilities.allowedDirs.length === 0) {
+            resolvedTarget = worktreeManager.resolveInManagedWorktree(target);
+          }
+          if (!resolvedTarget) {
+            sendError(
+              conn.ws,
+              req.id,
+              ERROR_CODES.PathOutsideWorkspace,
+              'error' in r ? r.error : '路径越界',
+            );
             return;
           }
           try {
             // 上限由客户端指定，但不得突破硬上限（否则"读一个大文件"就等价于"整份读进内存"）
             const cap = Math.min(p.maxBytes ?? MAX_READ_BYTES, MAX_RANGE_FILE_BYTES);
             // P0-1：脏文档优先——用户未保存时的磁盘内容已过期，读到旧版本会让 Agent 误判
-            const eff = readEffective(conn, r.resolved, cap);
+            const eff = readEffective(conn, resolvedTarget, cap);
             if (!eff) throw new Error('文件不存在或不可读');
             sendResult(conn.ws, req.id, {
               content: eff.content,

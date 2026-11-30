@@ -74,6 +74,10 @@ import { createEvents } from '../src/webview/events.js';
     btnMemoryClear,
     btnPlanMode,
     btnDevMode,
+    btnWorktreeMode,
+    btnWorktreeDiff,
+    btnWorktreeMerge,
+    btnWorktreeDiscard,
     btnPatchQueueToggle,
     suggestEl,
   } = dom;
@@ -119,7 +123,7 @@ import { createEvents } from '../src/webview/events.js';
     });
   }
   btnNew.addEventListener('click', () => {
-    vscode.postMessage({ kind: 'session.new' });
+    vscode.postMessage({ kind: 'session.new', worktree: !!ctx.state.worktreeModeEnabled });
   });
   btnHistory.addEventListener('click', () => {
     if (historyPanel.hidden) api.openSheet('history');
@@ -247,6 +251,25 @@ import { createEvents } from '../src/webview/events.js';
   if (btnDevMode) {
     btnDevMode.addEventListener('click', () => api.setDevMode(!ctx.state.devModeEnabled));
     api.setDevMode(false);
+  }
+  if (btnWorktreeMode) {
+    btnWorktreeMode.addEventListener('click', () =>
+      api.setWorktreeMode(!ctx.state.worktreeModeEnabled),
+    );
+    api.setWorktreeMode(false);
+  }
+  if (btnWorktreeDiff) {
+    btnWorktreeDiff.addEventListener('click', () => vscode.postMessage({ kind: 'worktree.diff' }));
+  }
+  if (btnWorktreeMerge) {
+    btnWorktreeMerge.addEventListener('click', () =>
+      vscode.postMessage({ kind: 'worktree.merge' }),
+    );
+  }
+  if (btnWorktreeDiscard) {
+    btnWorktreeDiscard.addEventListener('click', () =>
+      vscode.postMessage({ kind: 'worktree.discard' }),
+    );
   }
 
   // Esc：优先关闭浮层（@ 菜单 / 模型切换 / 覆盖面板），其次停止正在进行的会话

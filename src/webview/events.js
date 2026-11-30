@@ -38,6 +38,7 @@ export function createEvents(ctx) {
     api.setSession(sessionId);
     // 顺带换一组起点：同池按会话号轮换（见 src/webview/suggestions.js）
     api.renderSuggestions(sessionId);
+    api.setWorktreeInfo(null);
     if (reason === 'switch') api.addSystem('已切换到该会话，可继续对话');
     else if (reason === 'replay') api.addSystem('连接已恢复，正在重放会话内容…');
   }
@@ -172,6 +173,9 @@ export function createEvents(ctx) {
         dom.btnSettingsRestart.disabled = false;
         dom.settingsMsg.textContent = '后台服务已重启并生效。';
         break;
+      case 'worktree.info':
+        api.setWorktreeInfo(params && params.worktree ? params.worktree : null);
+        break;
       case 'error':
         api.setRunning(false);
         api.addError(params.message);
@@ -194,12 +198,17 @@ export function createEvents(ctx) {
           api.setSession(msg.state && msg.state.sessionId);
           api.setAgentInfo(msg.state);
           api.setTrustGate(msg.state && msg.state.trust);
+          if (msg.state && typeof msg.state.worktreeDefault === 'boolean') {
+            api.setWorktreeMode(msg.state.worktreeDefault);
+          }
+          api.setWorktreeInfo(msg.state && msg.state.worktree ? msg.state.worktree : null);
           if (msg.state && msg.state.connected) api.setStatus('connected', '');
           api.renderHistory(msg.state && msg.state.history);
           restorePending(msg.state && msg.state.pending);
           break;
         case 'session.reset':
           resetForSession(msg.sessionId, msg.reason);
+          if (msg.worktree) api.setWorktreeInfo(msg.worktree);
           break;
         case 'event':
           // 单条事件抛错**绝不能静默吞掉**：此前异常直接冒泡出 message 回调，被浏览器丢掉，

@@ -390,6 +390,11 @@
           ],
           "description": "长会话上下文自动压缩策略。"
         },
+        "codehelm.agent.worktreeDefault": {
+          "type": "boolean",
+          "default": false,
+          "description": "Git Worktree 任务隔离默认开关：开启后新建会话默认在独立的 .codehelm/worktrees/<会话>/ 工作树与临时分支中执行改动，经差异审阅后再安全合回主工作区。"
+        },
         "codehelm.agent.maxWriteFailures": {
           "type": "number",
           "default": 3,

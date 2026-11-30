@@ -61,6 +61,10 @@ export const METHODS = {
   MemoryClear: 'memory.clear',
   TrajectoryList: 'trajectory.list',
   ModelUpdate: 'model.update',
+  WorktreeList: 'worktree.list',
+  WorktreeDiff: 'worktree.diff',
+  WorktreeMerge: 'worktree.merge',
+  WorktreeDiscard: 'worktree.discard',
   Ping: 'ping',
   Shutdown: 'shutdown',
 } as const;
@@ -116,6 +120,84 @@ export const DEFAULT_REPO_MAP_ENABLED = true;
 /** 长会话上下文自动压缩模式：auto（高水位语义+确定性兜底）/ deterministic（纯本地）/ off（基础裁剪）。 */
 export type CompactionMode = 'auto' | 'deterministic' | 'off';
 export const DEFAULT_COMPACTION_MODE: CompactionMode = 'auto';
+/** Git Worktree 会话隔离默认开关；默认关闭，开启后新会话默认在独立工作树中执行。 */
+export const DEFAULT_WORKTREE_ENABLED = false;
+/** 同工作区同时存在的未清理 Worktree 上限，防止磁盘占用无限增长。 */
+export const MAX_ACTIVE_WORKTREES = 5;
+
+export type WorktreeStatus = 'active' | 'conflict' | 'merged' | 'discarded' | 'orphaned';
+export type WorktreeMergeStrategy = 'squash' | 'merge';
+
+export interface WorktreeInfo {
+  sessionId: string;
+  /** 隔离工作树目录（位于 `<workspaceRoot>/.codehelm/worktrees/<safeSessionId>`） */
+  path: string;
+  /** 隔离临时分支名（`codehelm/wt-<shortId>`） */
+  branch: string;
+  /** 创建工作树时的基准分支（detached HEAD 时为 `'HEAD'`） */
+  baseBranch: string;
+  /** 创建工作树时的基准提交 SHA */
+  baseCommit: string;
+  status: WorktreeStatus;
+  createdAt: number;
+  updatedAt: number;
+  mergedCommitSha?: string;
+}
+
+export interface WorktreeFileChange {
+  path: string;
+  status: 'added' | 'modified' | 'deleted' | 'renamed' | 'untracked';
+  additions: number;
+  deletions: number;
+  oldPath?: string;
+}
+
+export interface WorktreeDiffParams {
+  sessionId?: string;
+}
+
+export interface WorktreeDiffResult {
+  sessionId: string;
+  branch: string;
+  baseCommit: string;
+  files: WorktreeFileChange[];
+  diff: string;
+  truncated: boolean;
+  totalAdditions: number;
+  totalDeletions: number;
+}
+
+export interface WorktreeMergeParams {
+  sessionId?: string;
+  strategy?: WorktreeMergeStrategy;
+  cleanup?: boolean;
+}
+
+export interface WorktreeMergeResult {
+  ok: boolean;
+  strategy: WorktreeMergeStrategy;
+  mergedFiles: string[];
+  conflictFiles: string[];
+  dirtyFiles: string[];
+  cleanedUp: boolean;
+  commitSha?: string;
+  message: string;
+}
+
+export interface WorktreeDiscardParams {
+  sessionId?: string;
+}
+
+export interface WorktreeDiscardResult {
+  ok: boolean;
+  removedPath: string;
+  removedBranch: string;
+  message: string;
+}
+
+export interface WorktreeListResult {
+  worktrees: WorktreeInfo[];
+}
 
 /**
  * 写入类工具「连续失败」的停机阈值（批次 11-2）。
@@ -314,6 +396,8 @@ export interface InitializeResult {
      * 需要明确的"给你一条偏好你能不能存下来"，而不是去猜 `protocolVersion`。
      */
     memory?: boolean;
+    /** Git Worktree 任务隔离（可选，向后兼容）：支持独立工作树会话、差异审阅、合并与清理 */
+    worktree?: boolean;
   };
   /** daemon 为本次连接分配/复用的默认会话 id */
   sessionId?: string;
@@ -405,11 +489,14 @@ export interface Attachment {
 export interface SessionCreateParams {
   id?: string;
   title?: string;
+  /** 是否为该会话创建独立 Git Worktree 隔离工作树；缺省 false */
+  worktree?: boolean;
 }
 
 export interface SessionCreateResult {
   sessionId: string;
   title?: string;
+  worktree?: WorktreeInfo;
 }
 
 export interface SessionSendParams {
@@ -515,6 +602,8 @@ export interface SessionResumeResult {
     expiresAt: number;
     plan: string;
   };
+  /** 若会话绑定了 Git Worktree 隔离工作树，携带元数据供 UI 恢复操作条 */
+  worktree?: WorktreeInfo;
 }
 
 // ---------------------------------------------------------------------------

@@ -104,6 +104,7 @@ describe('ConfigAccessor：面板配置读写（非凭据项）', () => {
       maxContextTokens: DEFAULT_MAX_CONTEXT_TOKENS,
       repoMapEnabled: true,
       compactionMode: 'auto',
+      worktreeDefault: false,
       // 采样参数没有缺省值可回落到"当前值"：null = 用户没配过（详见下方「采样参数」一组）
       temperature: null,
       maxTokens: null,
@@ -238,5 +239,14 @@ describe('ConfigAccessor：代码库索引与自动压缩开关（Spec 001）', 
     const reread = acc.getPanelConfig();
     expect(reread.repoMapEnabled).toBe(false);
     expect(reread.compactionMode).toBe('deterministic');
+  });
+
+  it('默认关闭 worktreeDefault，并可持久化切换（Spec 002）', async () => {
+    const { config, map } = makeConfig();
+    const acc = new ConfigAccessor(makeSecrets().secrets, config);
+    expect(acc.getPanelConfig().worktreeDefault).toBe(false);
+    await acc.applyPanelConfig({ worktreeDefault: true });
+    expect(map.get('agent.worktreeDefault')).toBe(true);
+    expect(acc.getPanelConfig().worktreeDefault).toBe(true);
   });
 });

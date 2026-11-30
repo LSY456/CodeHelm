@@ -115,6 +115,13 @@ export function createPanel() {
     trajBadge: $('traj-badge'),
     btnPlanMode: $('btn-plan-mode'),
     btnDevMode: $('btn-dev-mode'),
+    btnWorktreeMode: $('btn-worktree-mode'),
+    worktreeBar: $('worktree-bar'),
+    worktreeBranchEl: $('worktree-branch'),
+    worktreeStatusEl: $('worktree-status'),
+    btnWorktreeDiff: $('btn-worktree-diff'),
+    btnWorktreeMerge: $('btn-worktree-merge'),
+    btnWorktreeDiscard: $('btn-worktree-discard'),
   };
 
   // -------------------------------------------------------------------------
@@ -143,6 +150,11 @@ export function createPanel() {
     planModeEnabled: false,
     /** 输入框的「开发」协作档位（v1.1）：自动放行只读与测试/Lint/类型检查命令 */
     devModeEnabled: false,
+    /** 输入框的「隔离」模式开关（Spec 002）：在独立 Git Worktree 中执行改动 */
+    worktreeModeEnabled: false,
+    worktreeSupported: true,
+    /** 当前会话绑定的工作树信息（null = 主工作区常规会话） */
+    currentWorktree: null,
 
     // 当前回合的可变容器（新回合重置）
     answerEl: null,
