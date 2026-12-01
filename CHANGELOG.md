@@ -5,6 +5,8 @@
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-01
+
 ### 新增
 
 - **Git Worktree 任务隔离与安全合并**（`src/daemon/worktreeManager.ts`、`worktree.*` RPC、面板「隔离」开关）。
