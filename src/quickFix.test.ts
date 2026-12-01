@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { buildQuickFixPrompt, filterFixableDiagnostics, quickFixTitle } from './quickFix';
+import {
+  buildQuickFixPrompt,
+  buildTerminalTroubleshootPrompt,
+  filterFixableDiagnostics,
+  quickFixTitle,
+} from './quickFix';
 
 describe('quickFix（报错行快速修复纯逻辑）', () => {
   it('只保留 error 与 warning，过滤 info 与 hint', () => {
@@ -47,5 +52,17 @@ describe('quickFix（报错行快速修复纯逻辑）', () => {
     expect(prompt).toContain("Type 'string' is not assignable to type 'number'.");
     expect(prompt).toContain('```typescript');
     expect(prompt).toContain('const count: number = "42";');
+  });
+
+  it('buildTerminalTroubleshootPrompt 包装终端报错且超长时保留末尾堆栈', () => {
+    expect(buildTerminalTroubleshootPrompt('   ')).toBe('');
+    const short = buildTerminalTroubleshootPrompt('Error: ENOENT foo.ts');
+    expect(short).toContain('终端报错');
+    expect(short).toContain('Error: ENOENT foo.ts');
+
+    const long = 'A'.repeat(10_000) + '\nFINAL_STACK_ERROR';
+    const trimmed = buildTerminalTroubleshootPrompt(long);
+    expect(trimmed).toContain('前文过长已省略');
+    expect(trimmed).toContain('FINAL_STACK_ERROR');
   });
 });

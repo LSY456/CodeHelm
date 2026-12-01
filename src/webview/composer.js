@@ -35,7 +35,16 @@ const PREVIEW_LONG_EDGE = 240;
 
 export function createComposer(ctx) {
   const { el, $, vscode, dom, state, api } = ctx;
-  const { inputEl, btnPlanMode, composerHint, mentionMenu, mentionStaging } = dom;
+  const {
+    inputEl,
+    btnModeMenu,
+    modeLabelEl,
+    modePopover,
+    btnWorktreeMode,
+    composerHint,
+    mentionMenu,
+    mentionStaging,
+  } = dom;
 
   // -------------------------------------------------------------------------
   // 图片附件（P2-4）
@@ -507,25 +516,102 @@ export function createComposer(ctx) {
       kind: 'send',
       prompt: text,
       planMode: state.planModeEnabled,
+      ...(state.devModeEnabled ? { devMode: true } : {}),
+      ...(state.worktreeModeEnabled ? { worktree: true } : {}),
       images,
       ...(mentions.length ? { mentions } : {}),
     });
   }
 
-  /** 计划开关：只切换本地状态 + 视觉，真正的语义由 send() 带在消息里。 */
-  function setPlanMode(on) {
-    state.planModeEnabled = !!on;
-    if (!btnPlanMode) return;
-    btnPlanMode.classList.toggle('on', state.planModeEnabled);
-    btnPlanMode.setAttribute('aria-pressed', state.planModeEnabled ? 'true' : 'false');
-    btnPlanMode.title = state.planModeEnabled
-      ? '计划模式已开启：本轮先给出方案，你批准后再执行（点击关闭）'
-      : '计划模式：先只读调研并给出方案，批准后再修改代码';
-    if (!state.running && composerHint) {
-      composerHint.textContent = state.planModeEnabled
-        ? '计划模式：先出方案，批准后执行'
-        : 'Enter 发送 · @ 引用上下文 · 粘贴截图';
+  function syncIdleHint() {
+    if (state.running || !composerHint) return;
+    if (state.planModeEnabled) {
+      composerHint.textContent = '计划模式：先出方案，批准后执行';
+    } else if (state.devModeEnabled) {
+      composerHint.textContent = '开发模式：只读与测试命令自动放行，写盘仍走 Diff';
+    } else if (state.worktreeModeEnabled) {
+      composerHint.textContent = '隔离模式：改动限定在独立 Git Worktree，审阅后再合并';
+    } else {
+      composerHint.textContent = 'Enter 发送 · @ 引用';
     }
+  }
+
+  const MODE_META = {
+    cautious: {
+      label: '审慎',
+      title: '对话模式：审慎（命令与写盘均需审批 · 点击切换）',
+    },
+    dev: {
+      label: '开发',
+      title: '对话模式：开发（只读与测试自动放行，写盘仍走 Diff · 点击切换）',
+    },
+    plan: {
+      label: '计划',
+      title: '对话模式：计划（先只读调研给出方案，批准后再修改 · 点击切换）',
+    },
+  };
+
+  function closeModePopover() {
+    if (modePopover) modePopover.hidden = true;
+    if (btnModeMenu) btnModeMenu.setAttribute('aria-expanded', 'false');
+  }
+
+  function toggleModePopover() {
+    if (!modePopover) return;
+    const willOpen = modePopover.hidden;
+    api.closeMentionMenu();
+    if (api.closeModelPopover) api.closeModelPopover();
+    modePopover.hidden = !willOpen;
+    if (btnModeMenu) btnModeMenu.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+  }
+
+  /** 对话模式切换：将审慎 / 开发 / 计划统一收进左下角选择器。 */
+  function setComposerMode(mode) {
+    const next = mode === 'plan' || mode === 'dev' ? mode : 'cautious';
+    state.composerMode = next;
+    state.planModeEnabled = next === 'plan';
+    state.devModeEnabled = next === 'dev';
+    const meta = MODE_META[next];
+    if (modeLabelEl) modeLabelEl.textContent = meta.label;
+    if (btnModeMenu) {
+      btnModeMenu.dataset.mode = next;
+      btnModeMenu.title = meta.title;
+      btnModeMenu.classList.toggle('mode-plan', next === 'plan');
+      btnModeMenu.classList.toggle('mode-dev', next === 'dev');
+    }
+    if (modePopover) {
+      for (const opt of modePopover.querySelectorAll('.mode-popover-item[data-mode]')) {
+        const elOpt = /** @type {HTMLElement} */ (opt);
+        const active = elOpt.dataset.mode === next;
+        elOpt.classList.toggle('active', active);
+        elOpt.setAttribute('aria-checked', active ? 'true' : 'false');
+        const check = elOpt.querySelector('.mode-popover-check');
+        if (check) check.textContent = active ? '✓' : '';
+      }
+    }
+    syncIdleHint();
+  }
+
+  /** 计划开关：保留原对外方法名，底层映射到统一下拉模式。 */
+  function setPlanMode(on) {
+    setComposerMode(on ? 'plan' : 'cautious');
+  }
+
+  /** 开发模式开关：保留原对外方法名，底层映射到统一下拉模式。 */
+  function setDevMode(on) {
+    setComposerMode(on ? 'dev' : 'cautious');
+  }
+
+  /** Git Worktree 隔离开关（Spec 002）：在独立工作树与临时分支执行改动。 */
+  function setWorktreeMode(on) {
+    state.worktreeModeEnabled = !!on;
+    if (!btnWorktreeMode) return;
+    btnWorktreeMode.classList.toggle('wt-on', state.worktreeModeEnabled);
+    btnWorktreeMode.setAttribute('aria-pressed', state.worktreeModeEnabled ? 'true' : 'false');
+    btnWorktreeMode.title = state.worktreeModeEnabled
+      ? '隔离模式已开启：新会话将在独立 Git Worktree 中执行（点击关闭）'
+      : '隔离模式：在独立 Git Worktree 工作树与临时分支执行改动，审阅后再合并回主工作区';
+    syncIdleHint();
   }
 
   function cancel() {
@@ -571,7 +657,12 @@ export function createComposer(ctx) {
     closeMentionMenu,
     send,
     cancel,
+    setComposerMode,
+    toggleModePopover,
+    closeModePopover,
     setPlanMode,
+    setDevMode,
+    setWorktreeMode,
     autosizeInput,
   };
 }

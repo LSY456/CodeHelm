@@ -60,3 +60,22 @@ export function buildQuickFixPrompt(input: QuickFixPromptInput): string {
   }
   return parts.join('\n');
 }
+
+/** 终端选中报错/输出的排查提示词上限（保留末尾堆栈，报错结论通常在最底部）。 */
+const MAX_TERMINAL_OUTPUT_CHARS = 8_000;
+
+export function buildTerminalTroubleshootPrompt(selection: string): string {
+  const cleaned = (selection ?? '').trim();
+  if (!cleaned) return '';
+  const body =
+    cleaned.length > MAX_TERMINAL_OUTPUT_CHARS
+      ? '…（前文过长已省略）\n' + cleaned.slice(-MAX_TERMINAL_OUTPUT_CHARS)
+      : cleaned;
+  return [
+    '请帮我分析以下终端报错 / 输出，定位根因并给出修复方案：',
+    '',
+    '```text',
+    body,
+    '```',
+  ].join('\n');
+}

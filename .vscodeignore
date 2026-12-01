@@ -19,6 +19,11 @@ dist/**
 .codehelm/**
 .dsh/**
 .workbuddy/**
+.specify/**
+.agents/**
+specs/**
+.diffsonar/**
+.cursor/**
 .git/**
 node_modules/@types/**
 node_modules/esbuild/**
@@ -49,3 +54,5 @@ docs/**
 # ws 的 README 只服务 npm 包页面，运行期只会 require 它的 lib/。
 # 不写 node_modules/ws/**：运行时还需要 index.js / lib/ / package.json / browser.js / wrapper.mjs。
 node_modules/ws/README.md
+# Python 参考 daemon 示例仅用于仓库开发与 npm run smoke:protocol，不打入发布 VSIX。
+examples/**

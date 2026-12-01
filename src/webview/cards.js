@@ -9,7 +9,16 @@ import { renderMarkdown } from './render.js';
 
 export function createCards(ctx) {
   const { el, addMessage, scrollBottom, vscode, dom, state } = ctx;
-  const { pendingBar, pendingLabel, pendingActions } = dom;
+  const {
+    pendingBar,
+    pendingLabel,
+    pendingActions,
+    patchQueue,
+    patchQueueSummary,
+    patchQueueActions,
+    patchQueueList,
+    btnPatchQueueToggle,
+  } = dom;
 
   // -------------------------------------------------------------------------
   // 审批卡「记住」的粒度文案（批次 11-4）
@@ -412,6 +421,11 @@ export function createCards(ctx) {
       }
       collapseEntry(entry);
     }
+    const qItem = state.sessionPatches.get(patchId);
+    if (qItem && qItem.status === 'pending') {
+      qItem.status = action === 'reject' ? 'rejected' : 'accepted';
+      renderPatchQueue();
+    }
     const kind =
       action === 'accept'
         ? 'patch.accept'
@@ -420,6 +434,132 @@ export function createCards(ctx) {
           : 'patch.applyEdited';
     vscode.postMessage({ kind, patchId });
     updatePendingBar();
+  }
+
+  /** 粗略但准确的多重集行变更统计（用于变更清单 `+N -M` 预览，零外部依赖）。 */
+  function computeLineStats(oldContent, newContent) {
+    const oldLines = typeof oldContent === 'string' && oldContent ? oldContent.split(/\r?\n/) : [];
+    const newLines = typeof newContent === 'string' && newContent ? newContent.split(/\r?\n/) : [];
+    const counts = new Map();
+    for (const l of oldLines) counts.set(l, (counts.get(l) || 0) + 1);
+    let kept = 0;
+    for (const l of newLines) {
+      const c = counts.get(l) || 0;
+      if (c > 0) {
+        counts.set(l, c - 1);
+        kept += 1;
+      }
+    }
+    return {
+      added: Math.max(0, newLines.length - kept),
+      removed: Math.max(0, oldLines.length - kept),
+    };
+  }
+
+  function fileBaseName(p) {
+    const s = String(p || '');
+    const parts = s.split(/[\\/]/).filter(Boolean);
+    return parts.length ? parts[parts.length - 1] : s || '(未命名文件)';
+  }
+
+  const PATCH_STATUS_META = {
+    pending: { text: '待审', cls: 'warn' },
+    accepted: { text: '应用中…', cls: '' },
+    applied: { text: '已应用', cls: 'ok' },
+    editor: { text: '已写入编辑器', cls: 'ok' },
+    rejected: { text: '已拒绝', cls: 'err' },
+    failed: { text: '失败', cls: 'err' },
+    expired: { text: '已过期', cls: 'err' },
+  };
+
+  function togglePatchQueue() {
+    state.patchQueueCollapsed = !state.patchQueueCollapsed;
+    renderPatchQueue();
+  }
+
+  function decideAllPendingPatches(decision) {
+    const pending = openPatches();
+    for (const entry of pending) {
+      decidePatch(entry.data.patchId, decision);
+    }
+  }
+
+  function renderPatchQueue() {
+    if (!patchQueue || !patchQueueSummary || !patchQueueActions || !patchQueueList) return;
+    const all = [...state.sessionPatches.values()];
+    if (all.length < 2) {
+      patchQueue.hidden = true;
+      return;
+    }
+
+    patchQueue.hidden = false;
+    patchQueue.classList.toggle('collapsed', !!state.patchQueueCollapsed);
+    if (btnPatchQueueToggle) {
+      btnPatchQueueToggle.setAttribute(
+        'aria-expanded',
+        state.patchQueueCollapsed ? 'false' : 'true',
+      );
+    }
+
+    const pending = all.filter((x) => x.status === 'pending');
+    const totalAdded = all.reduce((s, x) => s + x.added, 0);
+    const totalRemoved = all.reduce((s, x) => s + x.removed, 0);
+
+    patchQueueSummary.textContent = '';
+    patchQueueSummary.appendChild(el('b', '', `变更清单 · ${all.length} 个文件`));
+    if (pending.length > 0) {
+      patchQueueSummary.appendChild(el('span', 'badge warn', `${pending.length} 待审`));
+    }
+    const delta = el('span', 'patch-delta');
+    delta.appendChild(el('span', 'diff-add', `+${totalAdded}`));
+    delta.appendChild(document.createTextNode(' '));
+    delta.appendChild(el('span', 'diff-del', `-${totalRemoved}`));
+    patchQueueSummary.appendChild(delta);
+
+    patchQueueActions.textContent = '';
+    if (pending.length >= 2) {
+      const btnRejectAll = el('button', 'btn-sm danger', '全部拒绝');
+      btnRejectAll.type = 'button';
+      btnRejectAll.addEventListener('click', () => decideAllPendingPatches('reject'));
+      const btnAcceptAll = el('button', 'btn-sm primary', `全部应用 (${pending.length})`);
+      btnAcceptAll.type = 'button';
+      btnAcceptAll.title = '一键应用全部待审补丁；随时可通过顶栏回滚按钮还原本次会话改动';
+      btnAcceptAll.addEventListener('click', () => decideAllPendingPatches('accept'));
+      patchQueueActions.append(btnRejectAll, btnAcceptAll);
+    }
+
+    patchQueueList.textContent = '';
+    patchQueueList.hidden = !!state.patchQueueCollapsed;
+    if (state.patchQueueCollapsed) return;
+
+    for (const item of all) {
+      const row = el('div', 'patch-queue-row status-' + item.status);
+      const name = el('span', 'patch-queue-name', fileBaseName(item.path));
+      name.title = item.path || '';
+      const rowDelta = el('span', 'patch-delta');
+      rowDelta.appendChild(el('span', 'diff-add', `+${item.added}`));
+      rowDelta.appendChild(document.createTextNode(' '));
+      rowDelta.appendChild(el('span', 'diff-del', `-${item.removed}`));
+      const st = PATCH_STATUS_META[item.status] || PATCH_STATUS_META.pending;
+      const badge = el('span', 'badge ' + st.cls, st.text);
+      row.append(name, rowDelta, badge);
+
+      const diffBtn = el('button', 'icon-btn patch-row-btn', 'Diff');
+      diffBtn.type = 'button';
+      diffBtn.title = '打开原生并排 Diff';
+      diffBtn.addEventListener('click', () =>
+        vscode.postMessage({ kind: 'patch.openDiff', patchId: item.patchId }),
+      );
+      row.appendChild(diffBtn);
+
+      if (item.status === 'pending') {
+        const okBtn = el('button', 'icon-btn patch-row-btn ok', '应用');
+        okBtn.type = 'button';
+        okBtn.addEventListener('click', () => decidePatch(item.patchId, 'accept'));
+        row.appendChild(okBtn);
+      }
+      patchQueueList.appendChild(row);
+    }
   }
 
   function addPatchCard(p) {
@@ -490,6 +630,15 @@ export function createCards(ctx) {
       responded: false,
       decided: false,
     });
+    const stats = computeLineStats(p.oldContent, p.newContent);
+    state.sessionPatches.set(p.patchId, {
+      patchId: p.patchId,
+      path: p.path || '',
+      added: stats.added,
+      removed: stats.removed,
+      status: 'pending',
+    });
+    renderPatchQueue();
     updatePendingBar();
   }
 
@@ -517,6 +666,9 @@ export function createCards(ctx) {
       if (entry.countdown) entry.countdown.textContent = '⏱ 已过期（按拒绝处理）';
       collapseEntry(entry);
     }
+    const q = state.sessionPatches.get(patchId);
+    if (q && q.status === 'pending') q.status = 'expired';
+    renderPatchQueue();
     updatePendingBar();
   }
 
@@ -531,6 +683,9 @@ export function createCards(ctx) {
         if (result.applied) {
           entry.badge.className = 'badge ok';
           entry.badge.textContent = '已应用';
+        } else if (result.appliedInEditor) {
+          entry.badge.className = 'badge ok';
+          entry.badge.textContent = '已写入编辑器';
         } else if (result.accepted && result.error) {
           entry.badge.className = 'badge err';
           entry.badge.textContent = '应用失败';
@@ -545,6 +700,17 @@ export function createCards(ctx) {
       collapseEntry(entry);
       state.patches.delete(result.patchId);
     }
+    const q = state.sessionPatches.get(result.patchId);
+    if (q) {
+      q.status = result.applied
+        ? 'applied'
+        : result.appliedInEditor
+          ? 'editor'
+          : result.accepted && result.error
+            ? 'failed'
+            : 'rejected';
+    }
+    renderPatchQueue();
     updatePendingBar();
     scrollBottom();
   }
@@ -668,6 +834,11 @@ export function createCards(ctx) {
         mkButton('拒绝', 'danger', () => decidePatch(id, 'reject')),
         mkButton('应用', 'primary', () => decidePatch(id, 'accept')),
       );
+      if (openP.length >= 2) {
+        pendingActions.append(
+          mkButton(`全部应用 (${openP.length})`, 'ok-btn', () => decideAllPendingPatches('accept')),
+        );
+      }
     }
 
     if (earliestExpiry() !== undefined) {
@@ -679,12 +850,14 @@ export function createCards(ctx) {
   }
 
   /**
-   * 清空全部挂起卡片与计时器，并隐藏待办条。会话级重置时由事件桥调用。
+   * 清空全部挂起卡片与计时器，并隐藏待办条与多文件变更清单。会话级重置时由事件桥调用。
    * 顺序：先清 map 再清 timer，最后 updatePendingBar —— 与旧实现一致（此时 map 已空，必然会隐藏）。
    */
   function clearCards() {
     state.approvals.clear();
     state.patches.clear();
+    state.sessionPatches.clear();
+    state.patchQueueCollapsed = false;
     state.plans.clear();
     for (const t of state.approvalTimers.values()) clearInterval(t);
     state.approvalTimers.clear();
@@ -694,6 +867,7 @@ export function createCards(ctx) {
     state.planTimers.clear();
     stopPendingTicker();
     state.pendingCountdownEl = null;
+    renderPatchQueue();
     updatePendingBar();
   }
 
@@ -705,6 +879,7 @@ export function createCards(ctx) {
     expirePlan,
     addPatchCard,
     updatePatchCard,
+    togglePatchQueue,
     clearCards,
   };
 }

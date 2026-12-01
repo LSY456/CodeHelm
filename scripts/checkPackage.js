@@ -23,12 +23,18 @@ const VSCE = path.join(ROOT, 'node_modules', '@vscode', 'vsce', 'vsce');
 /** 绝不能出现在 VSIX 里的东西。以 `/` 结尾 = 前缀匹配，否则精确匹配。 */
 const FORBIDDEN = [
   ['.workbuddy/', '本地 AI 工作记录，不该对外'],
+  ['.specify/', 'Spec Kit 规格与模板目录，仅开发期使用'],
+  ['.agents/', '本地 Agent 技能配置，仅开发期使用'],
+  ['specs/', '开发期特性规格文档，不入发布包'],
+  ['.diffsonar/', '本地代码审查工具元数据'],
+  ['.cursor/', '本地编辑器辅助配置'],
   ['.codehelm/', '本地会话与轨迹'],
   ['.dsh/', '旧版遗留的本地会话与轨迹'],
   ['src/', 'TypeScript 源码（包里只需要 out/ 的构建产物）'],
   ['shared/', '同上'],
   ['media/', '源样式与源脚本（包里只需要 out/media/）'],
   ['scripts/', '开发脚本'],
+  ['examples/', '开发与协议验证示例，不入发布包'],
   ['.github/', 'CI 配置'],
   ['.vscode/', '编辑器调试配置'],
   ['out/test/', '集成测试产物'],
@@ -77,8 +83,11 @@ const MAX_FILES = 45;
  * 2026-11-27 由 280 KB 上调到 300 KB：新增服务商预设与 Ollama 自动发现、输入框 `@` 上下文引用、
  * 报错行 Quick Fix 与品牌更名 CodeHelm，清单仍保持 33 个文件（无禁入项），VSIX 实测 280.2 KB，
  * 留约 20 KB 余量继续用于捕获意外膨胀。
+ * 2026-11-29 由 300 KB 上调到 320 KB：v1.1（项目规范加载、开发模式、多文件变更清单、模型热切换、
+ * 终端报错排查）与 v1.2 Spec 001（轻量代码库索引 `repoMap.ts` 与结构化上下文自动压缩 `contextCompaction.ts`）
+ * 合计净增后清单仍保持 33 个文件（无禁入项、零新增运行时依赖），VSIX 实测 301.1 KB，留约 19 KB 余量。
  */
-const MAX_BYTES = 300 * 1024;
+const MAX_BYTES = 320 * 1024;
 
 /** 跑子进程并收集输出。刻意用异步 spawn：同步版在本机沙箱里一律 EBUSY。 */
 function run(args) {

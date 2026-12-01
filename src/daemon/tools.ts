@@ -21,6 +21,7 @@ import {
 } from './paths';
 import type { RootSpec } from './paths';
 import { CommandSandbox, ProcessSandbox, SandboxedCommand } from './sandbox';
+import { isCompoundCommand, programOf } from './trust';
 
 export { PathError };
 
@@ -625,6 +626,114 @@ export interface CommandPolicy {
 }
 
 /**
+ * 命令片段里「不改变被审对象」的启动器 / 包装器。跳过它们，才看得见真正要执行的程序：
+ * `sudo rm -rf /` 的被审对象是 `rm`，不是 `sudo`。
+ *
+ * 解释器类前缀（`cmd /c`、`sh -c`、`xargs`）**不在此列**：它们之后跟的不是"同一个命令"，
+ * 而是另一条要重新解析的命令串，跳过反而会漏判（`sh -c 'rm -rf /'` 的真实程序在字符串里）。
+ */
+const PROGRAM_LAUNCHERS = new Set([
+  'sudo',
+  'doas',
+  'env',
+  'command',
+  'exec',
+  'nohup',
+  'nice',
+  'time',
+  'setsid',
+]);
+
+/**
+ * 按空白把命令片段切成 token，但**保留引号与其内部空白**：
+ * `"C:\Program Files\rm.exe" -rf /` 必须切出 `"C:\Program Files\rm.exe"` 与 `-rf` 两段，
+ * 否则带空格的安装路径会被拆散，程序名规范化也就无从谈起。
+ */
+function tokenizeCommandSegment(segment: string): string[] {
+  const tokens: string[] = [];
+  let current = '';
+  let quote: '"' | "'" | null = null;
+  for (const ch of segment) {
+    if (quote) {
+      current += ch;
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      current += ch;
+      continue;
+    }
+    if (ch === ' ' || ch === '\t') {
+      if (current) tokens.push(current);
+      current = '';
+      continue;
+    }
+    current += ch;
+  }
+  if (current) tokens.push(current);
+  return tokens;
+}
+
+/**
+ * 去掉 token 外层成对引号。**只对"用于匹配的文本"做**（这份文本永远不会被执行）：
+ * `rm "-rf" /` 与 `rm -rf /` 是同一个行为，拒绝规则不该因为引号就看不见它。
+ *
+ * 代价是可能多拦一些"把危险形态当普通字符串参数"的命令（`echo "rm" "-rf" "/"`）。
+ * 这类误伤只会让命令退回人工审批，而漏判的代价是直接执行破坏性命令，两边不对称。
+ */
+function unquoteToken(token: string): string {
+  const paired = token.match(/^(['"])([\s\S]*)\1$/);
+  return paired ? paired[2] : token;
+}
+
+/**
+ * 把命令里每个片段的**程序名**换成规范化形态（`rm.exe` → `rm`、`/bin/del.cmd` → `del`、
+ * `C:\Windows\System32\format.com` → `format`），参数 token 原样保留。
+ *
+ * 存在的理由：拒绝规则与风险分级都是对**命令文本**跑正则，而正则里程序名后面紧跟的是
+ * `\s+`。带扩展名（`rm.exe -rf /`）或带引号（`rm "-rf" /`）的写法都让这个空白落空，
+ * 于是硬拒绝整层不生效 —— 用户以为"这类命令根本跑不起来"，实际只是降级成需要审批。
+ * 比对前先规范化，等于把"程序是谁"和"参数长成什么样"分开判，绕不过去。
+ *
+ * **只用于匹配，不用于放行**：`allowPrefixes` 仍按原始文本比对，避免规范化把白名单放大。
+ */
+export function normalizeCommandPrograms(command: string): string {
+  const parts = command.split(/(&&|\|\||;|\||\r?\n)/);
+  return parts
+    .map((part) => {
+      if (part === '&&' || part === '||' || part === ';' || part === '|') return part;
+      if (part === '\n' || part === '\r\n') return part;
+      const tokens = tokenizeCommandSegment(part);
+      if (tokens.length === 0) return part;
+      // 跳过前导环境变量赋值（`FOO=1 rm -rf /`）与启动器，落到真正的程序 token
+      let index = 0;
+      while (index < tokens.length) {
+        const token = tokens[index];
+        if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(token)) {
+          index++;
+          continue;
+        }
+        if (PROGRAM_LAUNCHERS.has(token.toLowerCase())) {
+          index++;
+          continue;
+        }
+        break;
+      }
+      if (index >= tokens.length) return part;
+      const program = programOf(tokens[index]);
+      const head = tokens.slice(0, index).map(unquoteToken);
+      const rest = tokens.slice(index + 1).map(unquoteToken);
+      // 保留片段自身的首尾空白，使 `ls && rm.exe -rf x` 规范化后仍是 `ls && rm -rf x`
+      // 而不是 `ls&&rm -rf x` —— 连接符两侧的空白对若干正则（`\s`）是有意义的。
+      const lead = part.match(/^\s*/)?.[0] ?? '';
+      const trail = part.match(/\s*$/)?.[0] ?? '';
+      return `${lead}${[...head, program || unquoteToken(tokens[index]), ...rest].join(' ')}${trail}`;
+    })
+    .join('');
+}
+
+/**
  * 内置高危拒绝规则（始终生效，与调用方 denyPatterns 取并集）。
  * 覆盖常见破坏性/危险形态：递归强制删除、fork bomb、磁盘格式化、直接写块设备、
  * curl|sh 管道执行、关机/重启、Windows 磁盘格式化与递归删除。
@@ -664,10 +773,16 @@ export function evaluateCommandPolicy(
   if (!trimmed) return { allowed: false, reason: '命令为空' };
 
   const denyPatterns = [...DEFAULT_DENY_PATTERNS, ...(policy.denyPatterns ?? [])];
+  // 原文与"程序名规范化后"的文本都要过一遍：前者保住既有形态（`curl … | sh`、fork bomb
+  // 这类根本没有程序名的写法），后者堵住 `rm.exe -rf /`、`rm "-rf" /` 这种让正则里
+  // `程序名 + 空白` 落空的写法。
+  const normalized = normalizeCommandPrograms(trimmed);
+  const normalizedHit = normalized !== trimmed;
   for (const re of denyPatterns) {
-    if (re.test(trimmed)) {
-      return { allowed: false, reason: `命令命中拒绝规则：${re}` };
-    }
+    if (!re.test(trimmed) && !(normalizedHit && re.test(normalized))) continue;
+    if (!normalizedHit) return { allowed: false, reason: `命令命中拒绝规则：${re}` };
+    const shown = normalized.length > 80 ? `${normalized.slice(0, 80)}…` : normalized;
+    return { allowed: false, reason: `命令命中拒绝规则：${re}（按程序名规范化后为「${shown}」）` };
   }
   if (policy.allowPrefixes?.length) {
     const matched = policy.allowPrefixes.some((prefix) => trimmed.startsWith(prefix));
@@ -783,8 +898,16 @@ const RISK_ORDER: Record<RiskLevel, number> = { low: 0, medium: 1, high: 2 };
  *    自动获得更弱的提示，方向反了。
  */
 function classifySegment(segment: string): RiskLevel {
-  if (HIGH_RISK_PATTERNS.some((re) => re.test(segment))) return 'high';
-  if (MEDIUM_RISK_PATTERNS.some((re) => re.test(segment))) return 'medium';
+  // 与拒绝规则同源：先规范化程序名再匹配，`rm.exe -r x`、`del.exe /f /s /q` 才不会
+  // 因为"程序名后面跟的是 `.` 不是空白"而落到兜底的 medium。
+  const normalized = normalizeCommandPrograms(segment);
+  const forms = normalized === segment ? [segment] : [segment, normalized];
+  const anyMatch = (patterns: RegExp[]) =>
+    forms.some((form) => patterns.some((re) => re.test(form)));
+  if (anyMatch(HIGH_RISK_PATTERNS)) return 'high';
+  if (anyMatch(MEDIUM_RISK_PATTERNS)) return 'medium';
+  // 低危只看原文：它是"读数不收钱"的那一档，收紧方向只能是往上抬，不能靠规范化
+  // 把带扩展名的写法顺手降成低危。LOW 的锚点后自带 `\b`，本来就容忍 `ls.exe`。
   if (LOW_RISK_PATTERNS.some((re) => re.test(segment))) return 'low';
   return 'medium';
 }
@@ -808,6 +931,41 @@ export function classifyCommandRisk(command: string): RiskLevel {
     if (RISK_ORDER[segLevel] > RISK_ORDER[level]) level = segLevel;
   }
   return level;
+}
+
+/**
+ * 开发模式下允许免审批自动放行的本机只读验证命令（测试 / Lint / 类型检查 / 静态校验）。
+ *
+ * 刻意收敛到极窄白名单：不含 `npm install`、`node -e`、`python -c`、`git push` 等可能改依赖、
+ * 写外部或执行任意代码的命令；且入口必须先过 `isCompoundCommand` 与策略拒绝双门禁。
+ */
+const DEV_SAFE_VERIFY_PATTERNS: RegExp[] = [
+  /^\s*(?:npm|pnpm|yarn)\s+(?:test|run\s+(?:test|lint|typecheck|typecheck:web|format:check|check|check:static|build|build:check))(?:\s|$)/i,
+  /^\s*(?:npx\s+)?(?:vitest|jest|mocha|pytest|eslint)\b/i,
+  /^\s*(?:npx\s+)?prettier\s+--check\b/i,
+  /^\s*(?:npx\s+)?tsc\b[^\n]*--noEmit\b/i,
+  /^\s*go\s+(?:test|vet)\b/i,
+  /^\s*cargo\s+(?:test|check|clippy)\b/i,
+  /^\s*(?:python|python3)\s+-m\s+(?:pytest|unittest)\b/i,
+];
+
+/**
+ * 判断命令在「开发模式」下是否允许免审批直接执行。
+ *
+ * 必须同时满足：
+ *  ① 非空且不是复合/重定向/子壳命令（防 `npm test && curl evil` 夹带）；
+ *  ② 未被命令策略拒绝且不是高危命令；
+ *  ③ 命中只读分级（low）或本机安全验证命令白名单。
+ */
+export function isDevModeAutoApprovable(command: string): boolean {
+  const text = (command ?? '').trim();
+  if (!text) return false;
+  if (isCompoundCommand(text)) return false;
+  if (!evaluateCommandPolicy(text, {}).allowed) return false;
+  const risk = classifyCommandRisk(text);
+  if (risk === 'high') return false;
+  if (risk === 'low') return true;
+  return DEV_SAFE_VERIFY_PATTERNS.some((re) => re.test(text));
 }
 
 /** 审批卡片上展示的风险说明（把等级翻译成用户能判断的一句话）。 */

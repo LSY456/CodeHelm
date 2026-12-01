@@ -76,6 +76,11 @@ export class DirtyOverlay {
     this.files.clear();
   }
 
+  /** 列举当前处于未保存状态的全部 canonical 路径（Worktree 合并脏检查用）。 */
+  paths(): string[] {
+    return [...this.files.keys()];
+  }
+
   get size(): number {
     return this.files.size;
   }

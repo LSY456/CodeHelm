@@ -43,6 +43,20 @@
   --codehelm-user-bubble-line: var(--vscode-inputOption-activeBorder, var(--codehelm-line));
   --codehelm-badge-bg: var(--vscode-badge-background, rgba(128, 128, 128, 0.25));
   --codehelm-badge-fg: var(--vscode-badge-foreground, var(--codehelm-fg));
+  --codehelm-ok-bg: rgba(63, 185, 80, 0.14);
+  --codehelm-warn-bg: var(--vscode-inputValidation-warningBackground, rgba(204, 167, 0, 0.14));
+  --codehelm-err-bg: var(--vscode-inputValidation-errorBackground, rgba(255, 0, 0, 0.12));
+  --codehelm-state-tag-fg: var(--vscode-editor-background, #1f1f1f);
+  --codehelm-backdrop: rgba(0, 0, 0, 0.35);
+  --codehelm-shadow-sm: 0 3px 10px rgba(0, 0, 0, 0.22);
+  --codehelm-shadow-md: 0 6px 20px rgba(0, 0, 0, 0.3);
+  --codehelm-shadow-lg: 0 8px 24px rgba(0, 0, 0, 0.34);
+  --codehelm-hl-keyword: var(--vscode-symbolIcon-keywordForeground, #569cd6);
+  --codehelm-hl-string: var(--vscode-symbolIcon-stringForeground, #ce9178);
+  --codehelm-hl-number: var(--vscode-symbolIcon-numberForeground, #b5cea8);
+  --codehelm-hl-fn: var(--vscode-symbolIcon-functionForeground, #dcdcaa);
+  --codehelm-hl-builtin: var(--vscode-symbolIcon-methodForeground, #4ec9b0);
+  --codehelm-hl-deletion: var(--vscode-editorError-foreground, #f14c4c);
   --codehelm-mono: var(
     --vscode-editor-font-family,
     'Cascadia Code',
@@ -67,6 +81,76 @@
   --codehelm-role-col: 20px;
   --codehelm-role-gap: 8px;
   --codehelm-gutter: calc(var(--codehelm-role-col) + var(--codehelm-role-gap));
+}
+
+body.vscode-dark {
+  color-scheme: dark;
+}
+
+body.vscode-light {
+  color-scheme: light;
+  --codehelm-bg: var(--vscode-sideBar-background, var(--vscode-editor-background, #f3f3f3));
+  --codehelm-bg-raised: var(
+    --vscode-editorWidget-background,
+    var(--vscode-editor-background, #ffffff)
+  );
+  --codehelm-bg-sunken: var(--vscode-editor-background, #f8f8f8);
+  --codehelm-fg: var(--vscode-foreground, #1f2328);
+  --codehelm-fg-dim: var(--vscode-descriptionForeground, #57606a);
+  --codehelm-line: var(--vscode-panel-border, var(--vscode-widget-border, rgba(0, 0, 0, 0.14)));
+  --codehelm-line-soft: var(--vscode-editorWidget-border, rgba(0, 0, 0, 0.1));
+  --codehelm-hover: var(--vscode-toolbar-hoverBackground, rgba(0, 0, 0, 0.06));
+  --codehelm-field-bg: var(--vscode-input-background, #ffffff);
+  --codehelm-field-line: var(--vscode-input-border, rgba(0, 0, 0, 0.18));
+  --codehelm-accent: var(--vscode-button-background, #0066b8);
+  --codehelm-accent-fg: var(--vscode-button-foreground, #ffffff);
+  --codehelm-link: var(--vscode-textLink-foreground, #0969da);
+  --codehelm-ok: var(--vscode-testing-iconPassed, #1a7f37);
+  --codehelm-warn: var(--vscode-editorWarning-foreground, #9a6700);
+  --codehelm-err: var(--vscode-editorError-foreground, #cf222e);
+  --codehelm-user-bubble: var(--vscode-inputOption-activeBackground, rgba(0, 102, 204, 0.1));
+  --codehelm-badge-bg: var(--vscode-badge-background, rgba(0, 0, 0, 0.08));
+  --codehelm-badge-fg: var(--vscode-badge-foreground, var(--codehelm-fg));
+  --codehelm-ok-bg: rgba(26, 127, 55, 0.12);
+  --codehelm-warn-bg: var(--vscode-inputValidation-warningBackground, rgba(154, 103, 0, 0.12));
+  --codehelm-err-bg: var(--vscode-inputValidation-errorBackground, rgba(207, 34, 46, 0.1));
+  --codehelm-state-tag-fg: #ffffff;
+  --codehelm-backdrop: rgba(0, 0, 0, 0.18);
+  --codehelm-shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.1);
+  --codehelm-shadow-md: 0 4px 14px rgba(0, 0, 0, 0.14);
+  --codehelm-shadow-lg: 0 6px 20px rgba(0, 0, 0, 0.16);
+  --codehelm-hl-keyword: var(--vscode-symbolIcon-keywordForeground, #0550ae);
+  --codehelm-hl-string: var(--vscode-symbolIcon-stringForeground, #a31515);
+  --codehelm-hl-number: var(--vscode-symbolIcon-numberForeground, #098658);
+  --codehelm-hl-fn: var(--vscode-symbolIcon-functionForeground, #795e26);
+  --codehelm-hl-builtin: var(--vscode-symbolIcon-methodForeground, #267f99);
+  --codehelm-hl-deletion: var(--vscode-editorError-foreground, #cf222e);
+}
+
+body.vscode-high-contrast {
+  color-scheme: dark;
+  --codehelm-line: var(--vscode-contrastBorder, var(--codehelm-line));
+  --codehelm-line-soft: var(--vscode-contrastBorder, var(--codehelm-line-soft));
+  --codehelm-field-line: var(--vscode-contrastBorder, var(--codehelm-field-line));
+  --codehelm-focus: var(
+    --vscode-contrastActiveBorder,
+    var(--vscode-focusBorder, var(--codehelm-accent))
+  );
+}
+
+body.vscode-high-contrast-light {
+  color-scheme: light;
+  --codehelm-bg: var(--vscode-sideBar-background, var(--vscode-editor-background, #ffffff));
+  --codehelm-bg-raised: var(--vscode-editorWidget-background, #ffffff);
+  --codehelm-bg-sunken: var(--vscode-editor-background, #ffffff);
+  --codehelm-fg: var(--vscode-foreground, #000000);
+  --codehelm-fg-dim: var(--vscode-descriptionForeground, #292929);
+  --codehelm-line: var(--vscode-contrastBorder, #0f4a85);
+  --codehelm-line-soft: var(--vscode-contrastBorder, #0f4a85);
+  --codehelm-field-line: var(--vscode-contrastBorder, #0f4a85);
+  --codehelm-focus: var(--vscode-contrastActiveBorder, var(--vscode-focusBorder, #0f4a85));
+  --codehelm-state-tag-fg: #ffffff;
+  --codehelm-backdrop: rgba(0, 0, 0, 0.2);
 }
 
 * {
@@ -182,7 +266,7 @@ body {
   padding: var(--codehelm-sp-2) var(--codehelm-sp-3);
   border: 1px solid var(--codehelm-warn);
   border-radius: var(--codehelm-r);
-  background: var(--vscode-inputValidation-warningBackground, rgba(204, 167, 0, 0.14));
+  background: var(--codehelm-warn-bg);
   font-size: var(--codehelm-fs-sm);
   line-height: 1.45;
 }
@@ -191,7 +275,7 @@ body {
   padding: 0 6px;
   border-radius: 999px;
   background: var(--codehelm-warn);
-  color: var(--vscode-editor-background, #1f1f1f);
+  color: var(--codehelm-state-tag-fg);
   font-size: var(--codehelm-fs-xs);
   font-weight: 600;
   white-space: nowrap;
@@ -332,7 +416,7 @@ body {
   margin-top: var(--codehelm-sp-2);
   border-radius: 999px;
   background: var(--codehelm-bg-raised);
-  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.26);
+  box-shadow: var(--codehelm-shadow-sm);
   font-size: var(--codehelm-fs-sm);
 }
 
@@ -618,6 +702,9 @@ body {
   border-radius: 50%;
   background: var(--codehelm-fg-dim);
 }
+.tool-row.step-thought::before {
+  background: var(--codehelm-link);
+}
 .tool-row.running::before {
   background: var(--codehelm-warn);
 }
@@ -635,12 +722,18 @@ body {
 }
 .tool-name {
   font-family: var(--codehelm-mono);
-  font-size: var(--codehelm-fs-sm);
+  font-size: var(--codehelm-fs-xs);
   color: var(--codehelm-fg);
   flex: 0 0 auto;
-  background: none;
-  border: none;
-  padding: 0;
+  background: var(--codehelm-hover);
+  border: 1px solid var(--codehelm-line-soft);
+  border-radius: var(--codehelm-r-xs);
+  padding: 0 5px;
+  line-height: 1.5;
+}
+.tool-name.thought {
+  font-family: inherit;
+  color: var(--codehelm-fg-dim);
 }
 .tool-detail {
   font-family: var(--codehelm-mono);
@@ -845,7 +938,7 @@ body {
   border: 1px solid var(--codehelm-warn);
   border-radius: var(--codehelm-r);
   background: var(--codehelm-bg-raised);
-  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.2);
+  box-shadow: var(--codehelm-shadow-sm);
 }
 .pending-label {
   flex: 1 1 150px;
@@ -900,7 +993,7 @@ body {
   border: 1px solid var(--codehelm-line);
   border-radius: var(--codehelm-r);
   background: var(--codehelm-bg-raised);
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.32);
+  box-shadow: var(--codehelm-shadow-md);
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -933,11 +1026,11 @@ body {
   color: var(--codehelm-badge-fg);
 }
 .mention-badge.kind-problems {
-  background: var(--vscode-inputValidation-warningBackground, rgba(204, 167, 0, 0.2));
+  background: var(--codehelm-warn-bg);
   color: var(--codehelm-warn);
 }
 .mention-badge.kind-git {
-  background: rgba(63, 185, 80, 0.16);
+  background: var(--codehelm-ok-bg);
   color: var(--codehelm-ok);
 }
 .mention-item-main {
@@ -968,12 +1061,39 @@ body {
   text-align: center;
 }
 
+/* 输入框顶部上下文与附件栏（对齐 Copilot Chat） */
+.composer-context-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--codehelm-sp-1);
+  padding: 0 2px 2px;
+  min-height: 24px;
+}
+.ctx-icon-btn {
+  flex: 0 0 auto;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: var(--codehelm-r-sm);
+  border: 1px solid var(--codehelm-line-soft);
+  background: transparent;
+  color: var(--codehelm-fg-dim);
+  justify-content: center;
+}
+.ctx-icon-btn:hover {
+  color: var(--codehelm-fg);
+  background: var(--codehelm-hover);
+  border-color: var(--codehelm-line);
+}
+
 /* 输入框内已选的 `@` 引用暂存条 */
 .mention-staging {
-  display: flex;
+  display: inline-flex;
+  align-items: center;
   flex-wrap: wrap;
-  gap: 5px;
-  padding: 2px var(--codehelm-sp-1) 4px;
+  gap: 4px;
+  padding: 0;
 }
 .mention-chip {
   display: inline-flex;
@@ -1021,6 +1141,7 @@ body {
   border-radius: 11px;
   background: var(--codehelm-field-bg);
   padding: var(--codehelm-sp-2) var(--codehelm-sp-2) 6px;
+  overflow: hidden;
   transition:
     border-color 0.14s ease,
     box-shadow 0.14s ease;
@@ -1029,7 +1150,7 @@ body {
   border-color: var(--codehelm-focus);
   box-shadow:
     0 0 0 1px var(--codehelm-focus),
-    0 4px 14px rgba(0, 0, 0, 0.14);
+    var(--codehelm-shadow-sm);
 }
 
 #input {
@@ -1052,44 +1173,250 @@ body {
   outline: none;
 }
 
+/* 底部固定动作行：不折行，保证模式选择固定在左下角、发送按钮固定在右下角 */
 .composer-row {
   display: flex;
   align-items: center;
-  gap: var(--codehelm-sp-1);
+  justify-content: space-between;
+  flex-wrap: nowrap;
+  gap: 6px;
+  min-width: 0;
+  min-height: 26px;
+  padding-top: 2px;
 }
-/* 计划模式开关：带图标的圆角胶囊，开启后填主色。 */
-.mode-toggle {
+.composer-left {
+  display: flex;
+  align-items: center;
+  gap: var(--codehelm-sp-1);
+  flex: 0 0 auto;
+}
+.composer-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--codehelm-sp-1);
+  flex: 0 0 auto;
+  margin-left: auto;
+}
+.mode-select-btn {
   flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
+  height: 24px;
+  padding: 0 7px;
   font-family: inherit;
-  font-size: var(--codehelm-fs-xs);
-  line-height: 1.6;
-  color: var(--codehelm-fg-dim);
-  background: transparent;
-  border: 1px solid var(--codehelm-line);
-  border-radius: 999px;
-  padding: 1px 8px;
-  cursor: pointer;
-}
-.mode-toggle:hover {
-  background: var(--codehelm-hover);
+  font-size: var(--codehelm-fs-sm);
+  font-weight: 500;
   color: var(--codehelm-fg);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--codehelm-r-sm);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
-.mode-toggle.on {
+.mode-select-btn:hover {
+  background: var(--codehelm-hover);
+  border-color: var(--codehelm-line-soft);
+}
+.mode-select-btn.mode-dev {
+  color: var(--codehelm-ok);
+  background: var(--codehelm-ok-bg);
+  border-color: var(--codehelm-line-soft);
+}
+.mode-select-btn.mode-plan {
+  color: var(--codehelm-link);
+  background: var(--codehelm-user-bubble);
+  border-color: var(--codehelm-user-bubble-line);
+}
+.composer-icon-toggle {
+  flex: 0 0 auto;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  justify-content: center;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--codehelm-r-sm);
+  color: var(--codehelm-fg-dim);
+}
+.composer-icon-toggle:hover {
+  color: var(--codehelm-fg);
+  background: var(--codehelm-hover);
+}
+.composer-icon-toggle.wt-on {
   color: var(--codehelm-accent-fg);
   background: var(--codehelm-accent);
   border-color: var(--codehelm-accent);
 }
-.mode-toggle:focus-visible {
-  outline: 1px solid var(--codehelm-focus);
-  outline-offset: 1px;
+.send-icon-btn {
+  flex: 0 0 auto;
+  width: 28px;
+  height: 24px;
+  padding: 0;
+  justify-content: center;
+  border-radius: var(--codehelm-r-sm);
 }
-.hint {
+/* 对话模式选择浮层：向上贴在输入框左下角上方 */
+.mode-popover {
+  position: absolute;
+  left: var(--codehelm-sp-3);
+  bottom: 42px;
+  z-index: 18;
+  width: min(256px, calc(100% - 24px));
+  padding: 4px;
+  border: 1px solid var(--codehelm-line);
+  border-radius: var(--codehelm-r);
+  background: var(--codehelm-bg-raised);
+  box-shadow: var(--codehelm-shadow-md);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.mode-popover-item {
+  width: 100%;
+  border: 1px solid transparent;
+  background: transparent;
+  border-radius: var(--codehelm-r-sm);
+  padding: 5px 8px;
+  text-align: left;
+  color: var(--codehelm-fg);
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  white-space: normal;
+}
+.mode-popover-item:hover {
+  background: var(--codehelm-hover);
+  border-color: transparent;
+}
+.mode-popover-item.active {
+  background: var(--codehelm-user-bubble);
+  border-color: var(--codehelm-user-bubble-line);
+}
+.mode-popover-check {
+  flex: 0 0 auto;
+  width: 12px;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--codehelm-accent);
+}
+.mode-popover-copy {
   flex: 1 1 auto;
   min-width: 0;
-  padding-left: var(--codehelm-sp-1);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.mode-popover-name {
+  font-size: var(--codehelm-fs-sm);
+  font-weight: 600;
+  color: var(--codehelm-fg);
+}
+.mode-popover-desc {
+  font-size: var(--codehelm-fs-xs);
+  line-height: 1.35;
+  color: var(--codehelm-fg-dim);
+}
+.worktree-bar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--codehelm-sp-2);
+  margin: 0 var(--codehelm-sp-3) var(--codehelm-sp-2);
+  padding: var(--codehelm-sp-1) var(--codehelm-sp-2);
+  border: 1px solid var(--codehelm-line);
+  border-radius: var(--codehelm-r);
+  background: var(--codehelm-bg-raised);
+  font-size: var(--codehelm-fs-xs);
+}
+.worktree-bar[hidden] {
+  display: none;
+}
+.worktree-bar-info {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+}
+.worktree-badge {
+  flex: 0 0 auto;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--codehelm-badge-bg);
+  color: var(--codehelm-badge-fg);
+  font-weight: 600;
+}
+.worktree-branch {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.worktree-bar-actions {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.worktree-strategy {
+  font: inherit;
+  font-size: var(--codehelm-fs-xs);
+  color: var(--codehelm-fg);
+  background: var(--codehelm-field-bg);
+  border: 1px solid var(--codehelm-field-line);
+  border-radius: var(--codehelm-r-sm);
+  padding: 1px 4px;
+}
+.worktree-orphans {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0 var(--codehelm-sp-3) var(--codehelm-sp-2);
+  padding: var(--codehelm-sp-1) var(--codehelm-sp-2);
+  border: 1px solid var(--codehelm-warn);
+  border-radius: var(--codehelm-r);
+  background: var(--codehelm-warn-bg);
+  font-size: var(--codehelm-fs-xs);
+}
+.worktree-orphans[hidden] {
+  display: none;
+}
+.worktree-orphans-summary {
+  font-weight: 600;
+  color: var(--codehelm-fg);
+}
+.worktree-orphans-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.worktree-orphan-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.worktree-orphan-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+}
+.worktree-orphan-actions {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.hint {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 0 var(--codehelm-sp-1);
   font-size: var(--codehelm-fs-xs);
   color: var(--codehelm-fg-dim);
   overflow: hidden;
@@ -1170,6 +1497,8 @@ button {
   display: inline-flex;
   align-items: center;
   gap: var(--codehelm-sp-1);
+  white-space: nowrap;
+  flex-shrink: 0;
   transition:
     background 0.12s ease,
     border-color 0.12s ease,
@@ -1201,14 +1530,14 @@ button.danger {
   border-color: var(--codehelm-err);
 }
 button.danger:hover {
-  background: var(--vscode-inputValidation-errorBackground, rgba(255, 0, 0, 0.12));
+  background: var(--codehelm-err-bg);
 }
 button.ok-btn {
   color: var(--codehelm-ok);
   border-color: var(--codehelm-ok);
 }
 button.ok-btn:hover {
-  background: rgba(63, 185, 80, 0.12);
+  background: var(--codehelm-ok-bg);
 }
 
 /* 图标按钮：紧凑、无边框，hover 才浮出底色（顶栏动作组的统一形态） */
@@ -1281,7 +1610,7 @@ button.icon-btn.has-badge {
 .sheet-backdrop {
   position: absolute;
   inset: 0;
-  background: rgba(0, 0, 0, 0.35);
+  background: var(--codehelm-backdrop);
 }
 .sheet-card {
   position: relative;
@@ -1292,7 +1621,7 @@ button.icon-btn.has-badge {
   border-left: 1px solid var(--codehelm-line);
   display: flex;
   flex-direction: column;
-  box-shadow: -4px 0 16px rgba(0, 0, 0, 0.28);
+  box-shadow: var(--codehelm-shadow-md);
 }
 .sheet-head {
   flex: 0 0 auto;
@@ -1367,26 +1696,46 @@ button.icon-btn.has-badge {
   color: var(--codehelm-fg-dim);
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 2px;
 }
 .traj-line {
   display: flex;
   flex-wrap: wrap; /* 徽标放不下时整块折到次行，而不是把正文挤成一字一行 */
-  gap: var(--codehelm-sp-2);
-  padding: 2px 0;
+  align-items: baseline;
+  gap: 4px 6px;
+  padding: 4px 4px;
   border-bottom: 1px solid var(--codehelm-line-soft);
+  border-radius: var(--codehelm-r-xs);
+  cursor: pointer;
+}
+.traj-line:hover {
+  background: var(--codehelm-hover);
 }
 .traj-line:last-child {
   border-bottom: none;
 }
 .traj-step {
   color: var(--codehelm-link);
+  min-width: 28px;
+  font-variant-numeric: tabular-nums;
   flex: 0 0 auto;
 }
 .traj-kind {
   color: var(--codehelm-warn);
   min-width: 66px;
   flex: 0 0 auto;
+}
+.traj-kind[data-kind='tool'] {
+  color: var(--codehelm-link);
+}
+.traj-kind[data-kind='reasoning'] {
+  color: var(--codehelm-fg-dim);
+}
+.traj-kind[data-kind='system'] {
+  color: var(--codehelm-fg-dim);
+}
+.traj-kind[data-kind='plan'] {
+  color: var(--codehelm-ok);
 }
 /*
  * 正文必须能收缩（min-width:0）且可任意断行：长 detail（命令原文、正则、长路径）若按
@@ -1397,6 +1746,14 @@ button.icon-btn.has-badge {
   flex: 0 1 auto;
   min-width: 0;
   overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.traj-line.expanded .traj-detail {
+  display: block;
+  -webkit-line-clamp: unset;
 }
 /* P2-8 结构化轨迹徽标（失败标记 / 耗时 / token 估算），推到行尾与正文分开 */
 .traj-meta {
@@ -1760,7 +2117,7 @@ button.icon-btn.has-badge {
 .hljs-selector-tag,
 .hljs-literal,
 .hljs-type {
-  color: var(--vscode-symbolIcon-keywordForeground, #569cd6);
+  color: var(--codehelm-hl-keyword);
 }
 .hljs-string,
 .hljs-regexp,
@@ -1768,11 +2125,11 @@ button.icon-btn.has-badge {
 .hljs-selector-class,
 .hljs-selector-attr,
 .hljs-selector-pseudo {
-  color: var(--vscode-symbolIcon-stringForeground, #ce9178);
+  color: var(--codehelm-hl-string);
 }
 .hljs-number,
 .hljs-boolean {
-  color: var(--vscode-symbolIcon-numberForeground, #b5cea8);
+  color: var(--codehelm-hl-number);
 }
 .hljs-title,
 .hljs-title.function_,
@@ -1780,17 +2137,17 @@ button.icon-btn.has-badge {
 .hljs-attribute,
 .hljs-variable,
 .hljs-template-variable {
-  color: var(--vscode-symbolIcon-functionForeground, #dcdcaa);
+  color: var(--codehelm-hl-fn);
 }
 .hljs-built_in,
 .hljs-builtin-name,
 .hljs-symbol,
 .hljs-section,
 .hljs-meta {
-  color: var(--vscode-symbolIcon-methodForeground, #4ec9b0);
+  color: var(--codehelm-hl-builtin);
 }
 .hljs-deletion {
-  color: var(--vscode-editorError-foreground, #f14c4c);
+  color: var(--codehelm-hl-deletion);
 }
 .hljs-emphasis {
   font-style: italic;
@@ -1802,6 +2159,12 @@ button.icon-btn.has-badge {
 /* =======================================================================
  * 窄宽度兜底（侧边栏最小 ~300px）
  * ===================================================================== */
+
+@media (max-width: 460px) {
+  .hint {
+    display: none;
+  }
+}
 
 @media (max-width: 380px) {
   #header {
@@ -1825,6 +2188,9 @@ button.icon-btn.has-badge {
   #meta-bar {
     padding-left: var(--codehelm-sp-2);
     padding-right: var(--codehelm-sp-2);
+  }
+  .mode-popover {
+    left: var(--codehelm-sp-2);
   }
   .hint {
     display: none;
@@ -1885,14 +2251,15 @@ button.icon-btn.has-badge {
 
 .image-staging {
   display: flex;
+  align-items: center;
   flex-wrap: wrap;
   gap: var(--codehelm-sp-1);
-  padding: 0 var(--codehelm-sp-1) var(--codehelm-sp-1);
+  padding: 0;
 }
 .image-thumb {
   position: relative;
-  width: 52px;
-  height: 52px;
+  width: 36px;
+  height: 36px;
   border: 1px solid var(--codehelm-line);
   border-radius: var(--codehelm-r-sm);
   overflow: hidden;
@@ -1948,4 +2315,190 @@ button.icon-btn.has-badge {
   max-width: 132px;
   max-height: 96px;
   object-fit: cover;
+}
+
+/* =======================================================================
+ * v1.1：开发模式开关、多文件变更清单（Review Queue）与快捷模型切换浮层
+ * ===================================================================== */
+
+.patch-queue {
+  flex: 0 0 auto;
+  margin: 0 var(--codehelm-sp-3) var(--codehelm-sp-1);
+  border: 1px solid var(--codehelm-line);
+  border-radius: var(--codehelm-r);
+  background: var(--codehelm-bg-raised);
+  overflow: hidden;
+}
+.patch-queue-head {
+  display: flex;
+  align-items: center;
+  gap: var(--codehelm-sp-2);
+  padding: 5px var(--codehelm-sp-2);
+  flex-wrap: wrap;
+}
+.patch-queue-toggle {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  padding: 0;
+  color: var(--codehelm-fg);
+  font-size: var(--codehelm-fs-sm);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  text-align: left;
+}
+.patch-queue-toggle:hover {
+  background: transparent;
+  color: var(--codehelm-fg);
+}
+.patch-queue-caret {
+  display: inline-block;
+  font-size: 11px;
+  color: var(--codehelm-fg-dim);
+  transition: transform 0.12s ease;
+}
+.patch-queue.collapsed .patch-queue-caret {
+  transform: rotate(-90deg);
+}
+.patch-queue-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.patch-queue-actions {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.patch-queue-list {
+  border-top: 1px solid var(--codehelm-line-soft);
+  max-height: 150px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+}
+.patch-queue-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px var(--codehelm-sp-2);
+  font-size: var(--codehelm-fs-sm);
+  border-bottom: 1px solid var(--codehelm-line-soft);
+}
+.patch-queue-row:last-child {
+  border-bottom: none;
+}
+.patch-queue-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-family: var(--codehelm-mono);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.patch-delta {
+  flex: 0 0 auto;
+  font-family: var(--codehelm-mono);
+  font-size: var(--codehelm-fs-xs);
+  white-space: nowrap;
+}
+.diff-add {
+  color: var(--codehelm-ok);
+}
+.diff-del {
+  color: var(--codehelm-err);
+}
+.patch-row-btn {
+  width: auto !important;
+  height: auto !important;
+  padding: 1px 5px !important;
+  font-size: var(--codehelm-fs-xs);
+}
+.patch-row-btn.ok {
+  color: var(--codehelm-ok);
+}
+
+/* 快捷模型切换浮层：贴在底部状态行上方右侧 */
+.model-popover {
+  position: absolute;
+  right: var(--codehelm-sp-3);
+  bottom: 30px;
+  z-index: 18;
+  width: min(280px, calc(100% - 24px));
+  border: 1px solid var(--codehelm-line);
+  border-radius: var(--codehelm-r);
+  background: var(--codehelm-bg-raised);
+  box-shadow: var(--codehelm-shadow-lg);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.model-popover-head {
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--codehelm-line-soft);
+  font-size: var(--codehelm-fs-xs);
+  font-weight: 600;
+  color: var(--codehelm-fg-dim);
+}
+.model-popover-list {
+  max-height: 220px;
+  overflow-y: auto;
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.model-popover-item {
+  width: 100%;
+  border: 1px solid transparent;
+  background: transparent;
+  border-radius: var(--codehelm-r-sm);
+  padding: 5px 8px;
+  font-size: var(--codehelm-fs-sm);
+  color: var(--codehelm-fg);
+  text-align: left;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.model-popover-item:hover {
+  background: var(--codehelm-hover);
+}
+.model-popover-item.active {
+  background: var(--codehelm-user-bubble);
+  border-color: var(--codehelm-user-bubble-line);
+  font-weight: 600;
+}
+.model-popover-check {
+  flex: 0 0 auto;
+  width: 12px;
+  color: var(--codehelm-accent);
+  font-size: 11px;
+}
+.model-popover-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.model-popover-foot {
+  width: 100%;
+  border: none;
+  border-top: 1px solid var(--codehelm-line-soft);
+  border-radius: 0;
+  background: transparent;
+  padding: 6px 10px;
+  font-size: var(--codehelm-fs-xs);
+  color: var(--codehelm-fg-dim);
+  justify-content: center;
+}
+.model-popover-foot:hover {
+  background: var(--codehelm-hover);
+  color: var(--codehelm-fg);
 }

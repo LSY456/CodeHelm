@@ -237,12 +237,14 @@ npm test           → 18 个测试文件 / 244 个用例 全部通过，耗时 
 
 **仍未实现 —— 本表唯一可信的待办**：
 
-- **内置高危拒绝规则对「程序名 + 扩展名」写法不生效**（2026-11-24 新发现，尚未修）：`DEFAULT_DENY_PATTERNS`
-  与 `HIGH_RISK_PATTERNS` 都是正则，且要求程序名之后紧跟空白（`\brm\s+-rf`）。实测 `rm -rf /`、
-  `/bin/rm -rf /`、`./rm -rf /` 命中；`rm.exe -rf /`、`RM.EXE -RF /`、`rm.com -rf /` **全部不命中**
-  （`del` / `format` 同理）。信任分级这一侧已按 `programOf` 的规范化收严（2026-11-24），但「硬拒绝」
-  这一层仍可被扩展名绕开。修法方向：把拒绝/分级判定从「对整串跑正则」改成「先按片段取规范化程序名，
-  再匹配程序名 + 参数形态」，需连带处理 `evaluateCommandPolicy` 的 reason 文案与既有 30 余条规则。
+- **内置高危拒绝规则对「程序名 + 扩展名」写法不生效**（2026-11-24 发现，2026-11-30 已修复）：`tools.ts` 新增
+  `normalizeCommandPrograms()`，比对前把每个片段的程序名规范化（取路径末段、剥 `.exe/.com/.cmd/.bat`、
+  去成对引号、跳过 `sudo` / `env FOO=1` 等不改被审对象的启动器），原文与规范化文本双份比对；
+  `evaluateCommandPolicy` 命中规范化文本时 reason 会附上规范化结果，`classifyCommandRisk` 的 high/medium
+  两档同步收紧（low 档刻意只看原文，避免把带扩展名的写法顺手降级）。实测 `rm.exe -rf /`、`RM.EXE -RF /`、
+  `rm.com -rf /`、`rm "-rf" /`、`format.com C:`、`sudo rm.exe -rf /` 全部硬拒绝；`rm.exe -rf /` 旧行为是
+  **放行**。规范化只用于匹配，`allowPrefixes` 仍按原始文本比对。残余（已写进 `SECURITY.md`）：变量 / 命令
+  替换展开后才出现程序名的写法（`R=rm; $R -rf /`）策略层看不到。
 - 其余：无。真·多根工作区于 2026-11-23 收尾（S1 底座 → S2 daemon 装配与读写通路 → S3 扩展侧、
   协议字段与文案）。有意不做的三项：**每根一份 `.dsh/`**（一次会话只有一份记录，按根拆就要在
   回滚时跨目录合并）、**每根一个 daemon**（端口文件 / 单 token / 单 trust store 都以「一个进程」
@@ -432,7 +434,7 @@ npm test           → 18 个测试文件 / 244 个用例 全部通过，耗时 
 8. **token 用量是本地估算，不是账单。** `estimateTokens()` 是 CJK 启发式（daemon 手里没有 tokenizer），故 `estimated: true` 恒为真；UI 徽标以 `≈` 前缀区分"量级参考"。**拿它对账是错的**——这句话写进了 `PROTOCOL.md`，而不只是留在注释里。
 9. **顺带修掉两个真实缺陷。**（a）mock agent 的迹线步号原先只认模块级计数器，多会话并发时步号会互相穿插；现与 real agent 同源走 `ctx.nextStep?.()`。（b）迹线行尾徽标在 **340px 窄栏**下被长 `detail` 挤出容器——**这个 jsdom 测不出来**（它不做布局）。首次修复给正文加 `flex: 1 1 auto`，徽标是留住了，正文却被压成一字一行（更糟）。最终方案是 `.traj-line { flex-wrap: wrap }` + 正文 `flex: 0 1 auto` + 徽标 `align-self: flex-start`，靠无头 Chrome 截图迭代三轮确认，随后把结论固化成 DOM↔CSS 契约断言。
 
-**没做**：**P1-17 本行未整行关闭。** 仍需单测的是 `wsClient` / `diffProvider` / `contextCapture` / `extension` / `logger` **五个**文件（`server.ts` 与 `daemonManager.ts` 此前已有单测，本次补的是 `server.ts` 里**唯一没有单测的**安全边界那一段）；`wsClient` 用本地 ws server 做真实连接测试也仍在待办。另：`normalizeCapabilities` 只负责"客户端声明什么就规范化成什么"（`maxConcurrency` 钳到正整数），**并发闸门本身在 `server.ts` 里另有一处判定**（`session.create` 时 `runningCount() >= maxConcurrency` 即回 `Busy`）——本次没有给那道闸门补单测，它仍只由冒烟间接覆盖。
+**没做**：**P1-17 本行未整行关闭。** 仍需单测的是 `wsClient` / `diffProvider` / `contextCapture` / `extension` / `logger` **五个**文件（`server.ts` 与 `daemonManager.ts` 此前已有单测，本次补的是 `server.ts` 里**唯一没有单测的**安全边界那一段）；`wsClient` 用本地 ws server 做真实连接测试也仍在待办。另：`normalizeCapabilities` 只负责"客户端声明什么就规范化成什么"（`maxConcurrency` 钳到正整数），**并发闸门本身在 `server.ts` 里另有一处判定**（`session.create` 时 `runningCount() >= maxConcurrency` 即回 `Busy`）——本次没有给那道闸门补单测，它仍只由冒烟间接覆盖。【2026-12-01 追记：`maxConcurrency` 并发闸门单测已补齐于 `src/daemon/server.test.ts`】
 
 ### 战略层面的三个判断
 

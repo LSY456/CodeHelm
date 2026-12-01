@@ -167,10 +167,14 @@ export function createMessages(ctx) {
     state.answerBatcher.append(delta);
   }
 
-  // 流式期间按体量节流地渲染 Markdown；结束时再做一次完整定妆渲染。
-  function finishAssistant() {
+  /**
+   * 流式期间按体量节流地渲染 Markdown；结束时再做一次完整定妆渲染。
+   * @param {{ collapseActivity?: boolean }} [opts]
+   */
+  function finishAssistant(opts) {
     if (state.answerBatcher) state.answerBatcher.flush();
     cancelAnswerRender();
+    const hadAnswer = !!(state.answerBody && state.answerRaw.trim());
     if (state.answerBody) {
       const raw = state.answerRaw;
       state.answerBody.classList.remove('streaming');
@@ -180,6 +184,10 @@ export function createMessages(ctx) {
     }
     finishReasoning();
     stopActivityTimer();
+    updateActivityMeta();
+    if (state.activityEl && (hadAnswer || (opts && opts.collapseActivity))) {
+      state.activityEl.classList.add('collapsed');
+    }
     state.answerEl = null;
     state.answerBody = null;
     state.answerBatcher = null;
@@ -187,29 +195,61 @@ export function createMessages(ctx) {
     state.answerRenderedAt = 0;
   }
 
-  // ---- 推理流：默认折叠，只用一个计时标签提示「正在思考」，不挤占回答
+  /** 把一段思考文本压缩为单行简洁预览，方便在统一「过程」容器里快速扫读。 */
+  function summarizeReasoningLine(raw) {
+    const clean = String(raw || '')
+      .replace(/\s+/g, ' ')
+      .replace(/^[#>*\-\s]+/, '')
+      .trim();
+    if (!clean) return '思考中…';
+    return clean.length > 72 ? clean.slice(0, 72) + '…' : clean;
+  }
+
+  // ---- 思考 + 工具统一时间线（每轮仅一个可折叠容器，避免多轮思考卡片垂直堆叠） ----
   function ensureReasoning() {
-    if (state.reasoningEl) return;
-    const details = el('details', 'reasoning');
-    const summary = el('summary', '');
-    state.reasoningLabel = el('span', 'reasoning-label', '思考中…');
-    summary.appendChild(state.reasoningLabel);
-    state.reasoningBody = el('pre', 'reasoning-body', '');
-    details.appendChild(summary);
-    details.appendChild(state.reasoningBody);
+    if (state.reasoningStepEl) return;
+    ensureActivity();
+    ensureActivityTimer();
+    const row = el('div', 'tool-row step-thought running');
+    const line = el('div', 'tool-line');
+    line.appendChild(el('span', 'tool-name thought', '思考'));
+    const preview = el('span', 'tool-detail step-preview', '思考中…');
+    line.appendChild(preview);
+    const dur = el('span', 'tool-dur', '思考中');
+    line.appendChild(dur);
+    const body = el('div', 'tool-body');
+    const pre = el('pre', 'code-block reasoning-body', '');
+    body.appendChild(pre);
+    row.appendChild(line);
+    row.appendChild(body);
+    row.addEventListener('click', () => row.classList.toggle('open'));
+    state.activityList.appendChild(row);
+
+    state.reasoningRaw = '';
     state.reasoningStartedAt = Date.now();
+    state.activityThinking = true;
+    state.reasoningStepEl = row;
+    state.reasoningStepPreview = preview;
+    state.reasoningStepBody = pre;
+    state.reasoningStepDur = dur;
     state.reasoningTimer = setInterval(() => {
-      if (state.reasoningLabel) {
-        state.reasoningLabel.textContent =
-          '思考中… ' + fmtDuration(Date.now() - state.reasoningStartedAt);
+      if (state.reasoningStepDur) {
+        state.reasoningStepDur.textContent =
+          '思考中 ' + fmtDuration(Date.now() - state.reasoningStartedAt);
       }
     }, 1000);
     state.reasoningBatcher = createBatcher((text) => {
-      state.reasoningBody.textContent += text;
-      if (details.open) scrollBottom();
+      state.reasoningRaw += text;
+      if (state.reasoningStepBody) state.reasoningStepBody.textContent = state.reasoningRaw;
+      if (state.reasoningStepPreview) {
+        state.reasoningStepPreview.textContent = summarizeReasoningLine(state.reasoningRaw);
+      }
+      if (state.activityEl && !state.activityEl.classList.contains('collapsed')) {
+        scrollBottom();
+      }
     });
-    addMessage(details);
-    state.reasoningEl = details;
+    updateActivityMeta();
+    scrollBottom();
   }
 
   function appendReasoning(delta) {
@@ -223,17 +263,25 @@ export function createMessages(ctx) {
       clearInterval(state.reasoningTimer);
       state.reasoningTimer = null;
     }
-    if (state.reasoningLabel) {
-      const text = state.reasoningBody ? state.reasoningBody.textContent : '';
-      state.reasoningLabel.textContent =
-        '已思考 ' +
-        fmtDuration(Math.max(1, Date.now() - state.reasoningStartedAt)) +
-        (text ? '（点击展开）' : '');
+    state.activityThinking = false;
+    if (state.reasoningStepEl) {
+      state.reasoningStepEl.classList.remove('running');
+      state.reasoningStepEl.classList.add('ok');
+      if (state.reasoningStepPreview) {
+        state.reasoningStepPreview.textContent = summarizeReasoningLine(state.reasoningRaw);
+      }
+      if (state.reasoningStepDur) {
+        state.reasoningStepDur.textContent =
+          '已思考 ' + fmtDuration(Math.max(1, Date.now() - state.reasoningStartedAt));
+      }
     }
-    state.reasoningEl = null;
-    state.reasoningBody = null;
-    state.reasoningLabel = null;
+    state.reasoningStepEl = null;
+    state.reasoningStepPreview = null;
+    state.reasoningStepBody = null;
+    state.reasoningStepDur = null;
     state.reasoningBatcher = null;
+    state.reasoningRaw = '';
+    updateActivityMeta();
   }
 
   // ---- 过程：把工具调用聚合成一条时间线，默认折叠，点开才看输入/输出
@@ -246,7 +294,8 @@ export function createMessages(ctx) {
     state.activityEl = el('section', 'activity collapsed');
     const head = el('div', 'activity-head');
     head.appendChild(el('span', 'chev', '▾'));
-    head.appendChild(el('b', '', '过程'));
+    state.activityTitle = el('b', 'activity-title', '过程');
+    head.appendChild(state.activityTitle);
     state.activityMeta = el('span', 'activity-meta', '执行中…');
     head.appendChild(state.activityMeta);
     head.addEventListener('click', () => state.activityEl.classList.toggle('collapsed'));
@@ -274,10 +323,20 @@ export function createMessages(ctx) {
 
   function updateActivityMeta() {
     if (!state.activityMeta) return;
+    const elapsed = fmtDuration(Math.max(1, Date.now() - state.activityStartedAt));
+    if (
+      state.activitySteps === 0 &&
+      (state.activityThinking || state.activityList?.children.length)
+    ) {
+      state.activityMeta.textContent = (state.activityThinking ? '思考中… ' : '已思考 ') + elapsed;
+      state.activityMeta.className = 'activity-meta';
+      return;
+    }
     state.activityMeta.textContent =
+      (state.activityThinking ? '思考中 · ' : '') +
       state.activitySteps +
       ' 步 · ' +
-      fmtDuration(Date.now() - state.activityStartedAt) +
+      elapsed +
       (state.activityFailures ? ' · ' + state.activityFailures + ' 失败' : '');
     state.activityMeta.className = 'activity-meta' + (state.activityFailures ? ' err' : '');
   }
@@ -292,30 +351,88 @@ export function createMessages(ctx) {
     return first || '';
   }
 
+  /** 将内部工具名与入参压成「动作 + 目标」短行，方便用户在折叠面板里一眼看清每步干了什么。 */
+  function formatToolStep(tool, input) {
+    const i = input || {};
+    switch (tool) {
+      case 'read_file': {
+        const p = typeof i.path === 'string' ? i.path : '';
+        const range =
+          typeof i.startLine === 'number' && typeof i.endLine === 'number'
+            ? `:${i.startLine}-${i.endLine}`
+            : typeof i.startLine === 'number'
+              ? `:${i.startLine}`
+              : '';
+        return { action: '读取', detail: p + range };
+      }
+      case 'write_file':
+        return { action: '写入', detail: typeof i.path === 'string' ? i.path : '' };
+      case 'apply_patch':
+        return { action: '修改', detail: typeof i.path === 'string' ? i.path : '' };
+      case 'bash_execute':
+        return {
+          action: '命令',
+          detail: typeof i.command === 'string' ? i.command.replace(/\s+/g, ' ').trim() : '',
+        };
+      case 'grep_search': {
+        const pat = typeof i.pattern === 'string' ? i.pattern : '';
+        const p = typeof i.path === 'string' && i.path ? ` · ${i.path}` : '';
+        return { action: '搜索', detail: pat + p };
+      }
+      case 'glob_files':
+      case 'list_dir':
+        return {
+          action: '浏览',
+          detail:
+            (typeof i.pattern === 'string' && i.pattern) ||
+            (typeof i.path === 'string' && i.path) ||
+            '.',
+        };
+      case 'repo_map':
+        return { action: '索引', detail: (typeof i.path === 'string' && i.path) || '工作区' };
+      case 'memory_write':
+      case 'memory_read':
+        return { action: '记忆', detail: describeToolInput(i) };
+      default:
+        return { action: tool, detail: describeToolInput(i) };
+    }
+  }
+
   function addToolRow(tool, input) {
+    finishReasoning();
     ensureActivity();
-    if (state.toolRows.has(tool)) return;
     ensureActivityTimer(); // 同一轮里可能"回答 → 再调工具"，计时器要重新跑起来
+    const { action, detail } = formatToolStep(tool, input);
     const row = el('div', 'tool-row running');
     const line = el('div', 'tool-line');
-    line.appendChild(el('code', 'tool-name', tool));
-    line.appendChild(el('span', 'tool-detail', describeToolInput(input)));
+    const nameEl = el('code', 'tool-name', action);
+    nameEl.dataset.tool = tool;
+    nameEl.title = tool;
+    line.appendChild(nameEl);
+    const detailEl = el('span', 'tool-detail', detail);
+    if (detail) detailEl.title = detail;
+    line.appendChild(detailEl);
     const dur = el('span', 'tool-dur', '执行中');
     line.appendChild(dur);
     const body = el('div', 'tool-body');
-    body.appendChild(el('pre', 'code-block', JSON.stringify(input ?? {}, null, 2)));
+    body.appendChild(el('pre', 'code-block', tool + '\n' + JSON.stringify(input ?? {}, null, 2)));
     row.appendChild(line);
     row.appendChild(body);
     row.addEventListener('click', () => row.classList.toggle('open'));
     state.activityList.appendChild(row);
     state.activitySteps += 1;
     updateActivityMeta();
-    state.toolRows.set(tool, { row, line, body, dur, startedAt: Date.now() });
+    const queue = state.toolRows.get(tool) || [];
+    queue.push({ row, line, body, dur, startedAt: Date.now() });
+    state.toolRows.set(tool, queue);
     scrollBottom();
   }
 
   function updateToolRow(tool, executed) {
-    const entry = state.toolRows.get(tool);
+    const queue = state.toolRows.get(tool);
+    if (!queue || queue.length === 0) return;
+    const entry = queue.shift();
+    if (queue.length === 0) state.toolRows.delete(tool);
     if (!entry) return;
     const ms =
       typeof executed.durationMs === 'number' ? executed.durationMs : Date.now() - entry.startedAt;
@@ -330,27 +447,21 @@ export function createMessages(ctx) {
       entry.dur.classList.add('err');
       entry.line.appendChild(el('span', 'badge err', '失败'));
     }
-    state.toolRows.delete(tool);
     updateActivityMeta();
     scrollBottom();
   }
 
   function resetTurn() {
     // 先收尾上一轮，且必须**放在第一行**。
-    //
-    // 正常路径下 `message.done` 已经调过 finishAssistant（它自身幂等，这里等于空操作）；
-    // 真正的目标是异常路径：上一轮若既没收到 `message.done`、也没收到 `session.ended`
-    // （daemon 在流式中崩溃、事件丢失、连接中断），`answerEl` 会一直挂着 ——
-    // 随后 `ensureAnswer()` 直接 early-return，**新一轮的回答就被续写进上一轮的气泡里**。
-    // 放在最前面，后面任何 early-return 都跳不过它。（finishReasoning/stopActivityTimer
-    // 与 finishAssistant 内部重复是有意的：不依赖它的实现细节。）
     finishAssistant();
     finishReasoning();
     stopActivityTimer();
     state.activityEl = null;
     state.activityList = null;
+    state.activityTitle = null;
     state.activityMeta = null;
     state.activitySteps = 0;
+    state.activityThinking = false;
     state.activityFailures = 0;
     state.toolRows.clear();
   }
@@ -376,11 +487,31 @@ export function createMessages(ctx) {
     return bits.join(' · ');
   }
 
+  /** 拼接连续的 reasoning 分片（兼容旧会话日志或逐 token 推送的第三方端点）。 */
+  function joinReasoningText(prev, next) {
+    if (!prev) return next;
+    if (!next) return prev;
+    if (/[\s/._\-:([{]$/.test(prev) || /^[\s.,;:!?/)\]}.]/.test(next)) return prev + next;
+    if (/[\u4e00-\u9fff]$/.test(prev) && /^[\u4e00-\u9fff]/.test(next)) return prev + next;
+    return prev + ' ' + next;
+  }
+
   /**
    * 迹线是审计信息、不是对话内容，所以不主动弹面板打断阅读：
    * 只在顶栏按钮上亮出计数，用户想看时自己点开。
    */
   function addTrajectory(t) {
+    const meta = trajMetaText(t);
+    // 客户端兜底合并连续 reasoning 碎片：旧日志或外部 daemon 逐词推 reasoning 时，
+    // 合并到同一行，避免抽屉被拆出几百行滚动条。
+    if (t.kind === 'reasoning' && !meta && state.lastTrajReasoning) {
+      const next = joinReasoningText(state.lastTrajReasoning.raw, String(t.detail || ''));
+      state.lastTrajReasoning.raw = next;
+      state.lastTrajReasoning.detailEl.textContent =
+        next.length > 600 ? next.slice(0, 600) + '…' : next;
+      return;
+    }
+
     state.trajCount += 1;
     // 留一份原始记录给会话结束时的用量聚合（渲染成一行文字后结构化字段就没了）
     state.usageRecords.push(t);
@@ -389,12 +520,25 @@ export function createMessages(ctx) {
     trajCountEl.textContent = state.trajCount + ' 步';
     const line = el('div', 'traj-line');
     line.appendChild(el('span', 'traj-step', '#' + t.step));
-    line.appendChild(el('span', 'traj-kind', t.kind));
-    line.appendChild(el('span', 'traj-detail', t.detail));
-    const meta = trajMetaText(t);
+    const kindEl = el('span', 'traj-kind', t.kind);
+    kindEl.dataset.kind = t.kind;
+    line.appendChild(kindEl);
+    const rawDetail = String(t.detail || '');
+    const detailEl = el(
+      'span',
+      'traj-detail',
+      rawDetail.length > 600 ? rawDetail.slice(0, 600) + '…' : rawDetail,
+    );
+    line.appendChild(detailEl);
     if (meta) {
       line.appendChild(el('span', 'traj-meta' + (t.ok === false ? ' is-fail' : ''), meta));
+      state.lastTrajReasoning = null;
+    } else if (t.kind === 'reasoning') {
+      state.lastTrajReasoning = { detailEl, raw: rawDetail };
+    } else {
+      state.lastTrajReasoning = null;
     }
+    line.addEventListener('click', () => line.classList.toggle('expanded'));
     trajectoryEl.appendChild(line);
   }
 
@@ -478,6 +622,7 @@ export function createMessages(ctx) {
     trajectoryEl.textContent = '';
     trajectoryBox.hidden = true;
     state.trajCount = 0;
+    state.lastTrajReasoning = null;
     state.usageRecords = [];
     trajCountEl.textContent = '';
     trajBadge.textContent = '';
@@ -492,9 +637,11 @@ export function createMessages(ctx) {
     cancelAnswerRender();
     if (state.reasoningTimer) clearInterval(state.reasoningTimer);
     state.reasoningTimer = null;
-    state.reasoningEl = null;
-    state.reasoningBody = null;
-    state.reasoningLabel = null;
+    state.reasoningStepEl = null;
+    state.reasoningStepPreview = null;
+    state.reasoningStepBody = null;
+    state.reasoningStepDur = null;
+    state.reasoningRaw = '';
     state.reasoningBatcher = null;
     state.answerEl = null;
     state.answerBody = null;
@@ -504,8 +651,10 @@ export function createMessages(ctx) {
     stopActivityTimer();
     state.activityEl = null;
     state.activityList = null;
+    state.activityTitle = null;
     state.activityMeta = null;
     state.activitySteps = 0;
+    state.activityThinking = false;
     state.activityFailures = 0;
   }
 

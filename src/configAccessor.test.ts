@@ -102,6 +102,9 @@ describe('ConfigAccessor：面板配置读写（非凭据项）', () => {
       provider: 'auto',
       maxToolRounds: DEFAULT_MAX_TOOL_ROUNDS,
       maxContextTokens: DEFAULT_MAX_CONTEXT_TOKENS,
+      repoMapEnabled: true,
+      compactionMode: 'auto',
+      worktreeDefault: false,
       // 采样参数没有缺省值可回落到"当前值"：null = 用户没配过（详见下方「采样参数」一组）
       temperature: null,
       maxTokens: null,
@@ -214,5 +217,36 @@ describe('ConfigAccessor：采样参数（批次 2）', () => {
     expect(map.has('model.temperature')).toBe(false);
     expect(map.has('model.maxTokens')).toBe(false);
     expect(updates).toHaveLength(0);
+  });
+});
+
+describe('ConfigAccessor：代码库索引与自动压缩开关（Spec 001）', () => {
+  it('默认开启 repoMapEnabled 且 compactionMode 为 auto，非法枚举值回退 auto', () => {
+    const cfg = new ConfigAccessor(
+      makeSecrets().secrets,
+      makeConfig({ 'agent.compactionMode': 'invalid-mode' }).config,
+    ).getPanelConfig();
+    expect(cfg.repoMapEnabled).toBe(true);
+    expect(cfg.compactionMode).toBe('auto');
+  });
+
+  it('可正确读写 repoMapEnabled 与 compactionMode', async () => {
+    const { config, map } = makeConfig();
+    const acc = new ConfigAccessor(makeSecrets().secrets, config);
+    await acc.applyPanelConfig({ repoMapEnabled: false, compactionMode: 'deterministic' });
+    expect(map.get('agent.repoMapEnabled')).toBe(false);
+    expect(map.get('agent.compactionMode')).toBe('deterministic');
+    const reread = acc.getPanelConfig();
+    expect(reread.repoMapEnabled).toBe(false);
+    expect(reread.compactionMode).toBe('deterministic');
+  });
+
+  it('默认关闭 worktreeDefault，并可持久化切换（Spec 002）', async () => {
+    const { config, map } = makeConfig();
+    const acc = new ConfigAccessor(makeSecrets().secrets, config);
+    expect(acc.getPanelConfig().worktreeDefault).toBe(false);
+    await acc.applyPanelConfig({ worktreeDefault: true });
+    expect(map.get('agent.worktreeDefault')).toBe(true);
+    expect(acc.getPanelConfig().worktreeDefault).toBe(true);
   });
 });

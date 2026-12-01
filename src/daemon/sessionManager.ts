@@ -14,6 +14,7 @@ import {
   EventPlanRequest,
   SessionResumeResult,
   SessionState,
+  WorktreeInfo,
 } from '../../shared/protocol';
 
 export interface BufferedEvent {
@@ -115,6 +116,8 @@ export class Session {
 
   /** 迹线步号序列（`nextStep` 自增）。随会话一起被回收，正是"会话内递增"想要的语义。 */
   private stepSeq = 0;
+  /** 隔离 Git Worktree 绑定信息（可选）。 */
+  private worktreeInfo: WorktreeInfo | null = null;
 
   /** 事件投递钩子：由 server 绑定到当前连接的 ws；断线时不投递但缓冲仍记录 */
   deliver: (method: string, params: unknown) => void = () => {};
@@ -171,7 +174,18 @@ export class Session {
       const pl = this.planSnapshot;
       result.pendingPlan = { planId: pl.planId, expiresAt: pl.expiresAt, plan: pl.plan };
     }
+    if (this.worktreeInfo) {
+      result.worktree = { ...this.worktreeInfo };
+    }
     return result;
+  }
+
+  setWorktree(info: WorktreeInfo | null): void {
+    this.worktreeInfo = info ? { ...info } : null;
+  }
+
+  getWorktree(): WorktreeInfo | undefined {
+    return this.worktreeInfo ? { ...this.worktreeInfo } : undefined;
   }
 
   // ------------------------------------------------------------------ 生命周期
@@ -507,10 +521,15 @@ export class SessionManager {
     const ttl = this.retention.idleTtlMs ?? DEFAULT_IDLE_SESSION_TTL_MS;
     const maxIdle = this.retention.maxIdle ?? DEFAULT_MAX_IDLE_SESSIONS;
 
+    const hasProtectedWorktree = (s: Session): boolean => {
+      const wt = s.getWorktree();
+      return !!wt && (wt.status === 'active' || wt.status === 'conflict');
+    };
+
     const expired: string[] = [];
     if (ttl > 0) {
       for (const s of [...this.sessions.values()]) {
-        if (s.state !== 'idle') continue;
+        if (s.state !== 'idle' || hasProtectedWorktree(s)) continue;
         if (now - s.lastActivityAt > ttl) {
           this.sessions.delete(s.id);
           expired.push(s.id);
@@ -521,7 +540,7 @@ export class SessionManager {
     const evicted: string[] = [];
     if (maxIdle > 0) {
       const idle = [...this.sessions.values()]
-        .filter((s) => s.state === 'idle')
+        .filter((s) => s.state === 'idle' && !hasProtectedWorktree(s))
         .sort((a, b) => a.lastActivityAt - b.lastActivityAt); // 最久未活动的排最前
       while (idle.length > maxIdle) {
         const victim = idle.shift();
@@ -532,6 +551,11 @@ export class SessionManager {
     }
 
     return { expired, evicted };
+  }
+
+  /** 当前会话 ID 集合（Worktree 孤儿对账用）。 */
+  ids(): Set<string> {
+    return new Set(this.sessions.keys());
   }
 
   /** 当前会话总数（回收效果的观测点）。 */

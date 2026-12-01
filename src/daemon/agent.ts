@@ -27,6 +27,7 @@ import {
 import { assertPathInside, assertPathInsideAny } from './paths';
 import type { RootSpec } from './paths';
 import { applyPatchDecision, describePatchOutcome, PatchApplyEnv } from './patchApply';
+import type { RepoMapSnapshot } from './repoMap';
 import { classifyCommandRisk, riskReason } from './tools';
 
 export interface AgentCapabilities {
@@ -104,6 +105,23 @@ export interface AgentContext {
   ): void;
   /** 按需读取文件（须在工作区内），失败返回 undefined */
   readFile(target: string, maxBytes?: number): Promise<string | undefined>;
+  /**
+   * 读取工作区项目规则文件（`AGENTS.md` / `.codehelm/rules.md`）并格式化为提示词段落。
+   * 未提供或工作区无规则文件时返回 undefined，提示词一字不加。
+   */
+  getProjectRulesSection?(): { section: string; sources: string[]; chars: number } | undefined;
+  /**
+   * 构建当前工作区的轻量代码库索引地图（Spec 001 / US1）。
+   * 未提供、配置关闭或空工作区时返回 undefined，系统提示词一字不加。
+   */
+  getRepoMapSection?(
+    prompt: string,
+    attachmentPaths?: readonly string[],
+  ): Promise<RepoMapSnapshot | undefined>;
+  /**
+   * 按需查询指定子目录的符号地图（供只读工具 `repo_map` 调用）。
+   */
+  queryRepoMap?(subpath?: string, maxChars?: number): Promise<RepoMapSnapshot | undefined>;
   /**
    * 长期记忆：本连接可见的记忆段落（拼进系统提示词）。空串 = 当前没有记忆。
    *
@@ -209,12 +227,15 @@ export async function runFakeAgent(
     '开始分析：定位目标文件、评估改动影响、规划工具调用序列。\n',
     attachments[0]?.path ? `目标文件：${attachments[0].path}\n` : '',
   ].join('');
+  let streamedReasoning = '';
   for (const ch of chunk(reasoning, 6)) {
     if (ctx.isCanceled()) break;
     ctx.notify(EVENTS.ReasoningDelta, { sessionId: ctx.sessionId, delta: ch });
-    trajectory(ctx, 'reasoning', ch.trim());
+    streamedReasoning += ch;
     await sleep(delay.reasoning);
   }
+  const reasoningSummary = streamedReasoning.replace(/\s+/g, ' ').trim();
+  if (reasoningSummary) trajectory(ctx, 'reasoning', truncated(reasoningSummary, 200));
 
   // ---- 2. P2-7 计划模式：先出计划、等用户批准（拒绝则本次不改任何东西）
   if (params.planMode) {

@@ -20,7 +20,7 @@
  *
  * 运行：node scripts/smoke.js（需先 npm run build）
  */
-const { spawn } = require('child_process');
+const { execFileSync, spawn } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -1133,6 +1133,36 @@ async function main() {
     '.codehelm/ 自守忽略已生成（.codehelm/.gitignore 含 *）',
   );
 
+  // v1.2 Spec 001：工作区存在源码文件时，真实 Agent 启动应自动构建 Repo Map 并落轨迹
+  const smokeSrc = path.join(tmpDir, 'index.ts');
+  fs.writeFileSync(smokeSrc, 'export function smokeEntry() { return 1; }\n', 'utf8');
+  rconn.rpc.resetEvents();
+  await rconn.rpc.request('session.send', {
+    sessionId: rsessionId,
+    prompt: '简短确认一下',
+  });
+  await rconn.rpc.waitFor((m) => m.method === 'session.ended', 'Repo Map 会话结束');
+  assert(
+    rconn.rpc.events.some(
+      (m) => m.method === 'trajectory.record' && String(m.params.detail).includes('代码库索引'),
+    ),
+    'Spec 001：真实 Agent 启动自动注入代码库索引并写入迹线',
+  );
+
+  // v1.1：model.update 热切换（不重启 daemon，且空串返回 -32602）
+  const switched = await rconn.rpc.request('model.update', { model: 'deepseek-reasoner' });
+  assert(
+    switched && switched.model === 'deepseek-reasoner' && switched.agent === 'real',
+    'model.update 热切换当前连接模型（不重启 daemon）',
+  );
+  let emptyModelCode = 0;
+  try {
+    await rconn.rpc.request('model.update', { model: '   ' });
+  } catch (err) {
+    emptyModelCode = err.code;
+  }
+  assert(emptyModelCode === -32602, `model.update 空白模型名被拒（实际 ${emptyModelCode}）`);
+
   await rconn.rpc.request('shutdown', {});
   rconn.ws.close();
 
@@ -1214,6 +1244,80 @@ async function main() {
     fs.rmSync(outsideDir, { recursive: true, force: true });
   } catch {
     /* 清理失败不影响结论 */
+  }
+
+  // ---- 10.10 Spec 002：Git Worktree 隔离修改与安全合并冒烟
+  console.log('[smoke] Git Worktree 任务隔离…');
+  const gitSmokeRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'codehelm-smoke-wt-'));
+  const wtTarget = path.join(gitSmokeRepo, 'module.txt');
+  fs.writeFileSync(wtTarget, 'INIT_MAIN\n', 'utf8');
+  execFileSync('git', ['init'], { cwd: gitSmokeRepo, windowsHide: true });
+  execFileSync('git', ['config', 'user.name', 'Smoke'], { cwd: gitSmokeRepo, windowsHide: true });
+  execFileSync('git', ['config', 'user.email', 'smoke@local'], {
+    cwd: gitSmokeRepo,
+    windowsHide: true,
+  });
+  execFileSync('git', ['add', '.'], { cwd: gitSmokeRepo, windowsHide: true });
+  execFileSync('git', ['commit', '-m', 'init'], { cwd: gitSmokeRepo, windowsHide: true });
+
+  const wtDaemon = spawnDaemon(['--port', '0', '--workspace', gitSmokeRepo]);
+  const wtPort = await wtDaemon.port;
+  const wtConn = await openSession(wtPort, {
+    workspaceRoot: gitSmokeRepo,
+    preset: 'default',
+    client: { name: 'smoke-worktree', version: '0.0.0' },
+  });
+  assert(wtConn.init.capabilities?.worktree === true, 'Spec 002：capabilities.worktree=true');
+  const wtCreated = await wtConn.rpc.request('session.create', { worktree: true });
+  assert(
+    wtCreated && wtCreated.worktree && wtCreated.worktree.branch.startsWith('codehelm/wt-'),
+    'Spec 002：session.create({ worktree: true }) 创建隔离分支与工作树',
+  );
+  const wtDoc = path.join(wtCreated.worktree.path, 'module.txt');
+  wtConn.rpc.resetEvents();
+  await wtConn.rpc.request('session.send', {
+    sessionId: wtCreated.sessionId,
+    prompt: '请修改这个文件 write edit',
+    attachments: [{ kind: 'file', path: wtDoc, name: 'module.txt', content: 'INIT_MAIN\n' }],
+  });
+  const wtPending = await wtConn.rpc.waitFor(
+    (m) => m.method === 'file.patch.pending',
+    'Worktree 待审',
+  );
+  await wtConn.rpc.request('file.patch.respond', {
+    sessionId: wtCreated.sessionId,
+    patchId: wtPending.params.patchId,
+    accept: true,
+  });
+  await wtConn.rpc.waitFor((m) => m.method === 'session.ended', 'Worktree 会话结束');
+  assert(
+    fs.readFileSync(wtTarget, 'utf8') === 'INIT_MAIN\n',
+    'Spec 002：合并前主工作区未受任何改动',
+  );
+
+  const wtDiff = await wtConn.rpc.request('worktree.diff', { sessionId: wtCreated.sessionId });
+  assert(
+    wtDiff && wtDiff.files.some((f) => f.path === 'module.txt'),
+    'Spec 002：worktree.diff 返回隔离改动清单',
+  );
+  const wtMerge = await wtConn.rpc.request('worktree.merge', {
+    sessionId: wtCreated.sessionId,
+    strategy: 'squash',
+  });
+  assert(
+    wtMerge &&
+      wtMerge.ok &&
+      wtMerge.cleanedUp &&
+      fs.readFileSync(wtTarget, 'utf8') !== 'INIT_MAIN\n',
+    'Spec 002：worktree.merge 成功合入主工作区并清理临时分支与工作树',
+  );
+  await wtConn.rpc.request('shutdown', {});
+  wtConn.ws.close();
+  try {
+    fs.rmSync(gitSmokeRepo, { recursive: true, force: true });
+  } catch (err) {
+    // diffsonar-ignore: 临时目录清理失败不影响冒烟结果
+    void err;
   }
 
   // ---- 11. ping / shutdown（主 daemon）
