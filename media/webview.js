@@ -247,6 +247,7 @@ import { createEvents } from '../src/webview/events.js';
 
   inputEl.addEventListener('input', api.handleComposerInput);
   inputEl.addEventListener('keydown', (e) => {
+    if (api.handleSlashKeydown && api.handleSlashKeydown(e)) return;
     if (api.handleMentionKeydown(e)) return;
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
@@ -254,7 +255,10 @@ import { createEvents } from '../src/webview/events.js';
     }
   });
   inputEl.addEventListener('blur', () => {
-    setTimeout(api.closeMentionMenu, 120);
+    setTimeout(() => {
+      api.closeMentionMenu();
+      if (api.closeSlashMenu) api.closeSlashMenu();
+    }, 120);
   });
 
   // 对话模式选择器（审慎 / 开发 / 计划）：固定左下角，点击向上展开
@@ -300,9 +304,13 @@ import { createEvents } from '../src/webview/events.js';
     );
   }
 
-  // Esc：优先关闭浮层（@ 菜单 / 模型切换 / 覆盖面板），其次停止正在进行的会话
+  // Esc：优先关闭浮层（/ 菜单 / @ 菜单 / 模型切换 / 覆盖面板），其次停止正在进行的会话
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
+    if (dom.slashMenu && !dom.slashMenu.hidden) {
+      api.closeSlashMenu();
+      return;
+    }
     if (dom.mentionMenu && !dom.mentionMenu.hidden) {
       api.closeMentionMenu();
       return;

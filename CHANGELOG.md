@@ -5,6 +5,17 @@
 
 ## [Unreleased]
 
+### 新增
+
+- **`apply_patch` 多块原子编辑与失配诊断**（`src/daemon/multiPatch.ts`）：支持单文件 `edits: [{ search, replace, replaceAll? }]` 原子多块替换（向后兼容旧 `search`/`replace` 参数），自动兼容 CRLF/LF 并按原文件主换行符写回；重复命中报告所有行号，失配时返回最接近行号及 ±2 行上下文片段，任一块失败整体不产出半截补丁。
+- **`bash_execute` 实时流式输出与取消联动**（`tool.output.delta`、`src/daemon/tools.ts`、`src/webview/messages.js`）：命令执行期间按 120ms 节流推送经 `redactSecrets` 脱敏的 `stdout`/`stderr` 增量，在过程面板内实时滚屏展示（保留尾部 4000 字符），并支持 `AbortSignal` 提前终止整棵进程树。
+- **真实 Token 用量与提示词缓存统计**（`src/daemon/model.ts`、`src/usageSummary.ts`）：默认开启 OpenAI `stream_options.include_usage`（遇到不兼容的 400/422 端点自动降级关闭并重试）及 Anthropic `message_start` / `message_delta` 解析；精确记录与汇总缓存命中数（`estimated: false` / `cached`），状态行用量提示自动区分精确值与估算值。
+- **`/` 斜杠命令与历史会话检索 / Markdown 导出**（`src/webview/slashCommands.js`、`src/webview/history.js`、`src/webviewPanel.ts`）：支持 `/plan`、`/dev`、`/compact`、`/clear`、`/rollback`、`/rules`、`/export` 补全与发送拦截（含 `/plan <任务>` / `/dev <任务>` 单轮临时模式覆盖）；历史面板新增实时关键词检索框 `#history-search` 与一键导出 Markdown 文档入口。
+
+### 安全
+
+- **解释器/包装器免审批白名单降级为精确匹配**（`src/daemon/trust.ts`、`SECURITY.md`）：将 `sh`/`bash`/`zsh`/`cmd`/`powershell`/`pwsh`/`node`/`python`/`env`/`xargs`/`sudo` 等 34 个解释器与包装器纳入 `INTERPRETER_PROGRAMS`，命中后强制只生成整条 `exact` 信任规则，封堵「批准一条 `sh -c ...` 后所有任意内联命令免审批」的白名单放大风险。
+
 ## [1.2.0] - 2026-12-01
 
 ### 新增

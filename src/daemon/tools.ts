@@ -981,23 +981,41 @@ export function riskReason(level: RiskLevel, command: string): string {
   }
 }
 
+export interface CommandRunnerOptions {
+  onOutput?: (stream: 'stdout' | 'stderr', chunk: string) => void;
+  signal?: AbortSignal;
+}
+
 export type CommandRunner = (
   spec: SandboxedCommand,
   timeoutMs: number,
+  opts?: CommandRunnerOptions,
 ) => Promise<{ exitCode: number | null; stdout: string; stderr: string }>;
 
 export async function executeCommand(
   command: string,
   cwd: string,
-  opts: { timeoutMs?: number; runner?: CommandRunner; sandbox?: CommandSandbox } = {},
+  opts: {
+    timeoutMs?: number;
+    runner?: CommandRunner;
+    sandbox?: CommandSandbox;
+    onOutput?: (stream: 'stdout' | 'stderr', chunk: string) => void;
+    signal?: AbortSignal;
+  } = {},
 ): Promise<CommandRunResult> {
   const t0 = Date.now();
+  if (opts.signal?.aborted) {
+    return { ok: false, output: '命令已取消', durationMs: 0 };
+  }
   const timeoutMs = opts.timeoutMs ?? 30_000;
   const runner = opts.runner ?? defaultRunner;
   const sandbox = opts.sandbox ?? new ProcessSandbox({ workspaceRoot: cwd });
   try {
     const spec = sandbox.prepare(command, cwd);
-    const { exitCode, stdout, stderr } = await runner(spec, timeoutMs);
+    const { exitCode, stdout, stderr } = await runner(spec, timeoutMs, {
+      onOutput: opts.onOutput,
+      signal: opts.signal,
+    });
     const output = [stdout, stderr].filter(Boolean).join('\n').slice(-8000) || '(无输出)';
     return { ok: exitCode === 0, output, durationMs: Date.now() - t0 };
   } catch (e) {
@@ -1012,6 +1030,7 @@ export async function executeCommand(
 function defaultRunner(
   spec: SandboxedCommand,
   timeoutMs: number,
+  opts?: CommandRunnerOptions,
 ): Promise<{ exitCode: number | null; stdout: string; stderr: string }> {
   // 延迟 require 避免测试环境无 child_process 场景也被加载
   // eslint-disable-next-line @typescript-eslint/no-require-imports -- 见上：必须延迟到调用时
@@ -1032,6 +1051,7 @@ function defaultRunner(
     // 单流累积上限：防止 fork bomb 等命令的输出撑爆内存
     const MAX_CAPTURE = 1024 * 1024;
     let killed = false;
+    let aborted = false;
     let settled = false;
 
     const timer = setTimeout(() => {
@@ -1039,12 +1059,29 @@ function defaultRunner(
       killTree(cp, child);
     }, timeoutMs);
 
+    const onAbort = () => {
+      aborted = true;
+      killTree(cp, child);
+    };
+    if (opts?.signal) {
+      if (opts.signal.aborted) onAbort();
+      else opts.signal.addEventListener('abort', onAbort, { once: true });
+    }
+
     child.stdout?.on('data', (d: Buffer) => {
-      if (stdout.length < MAX_CAPTURE) stdout += d.toString().slice(0, MAX_CAPTURE - stdout.length);
+      const text = d.toString();
+      if (stdout.length < MAX_CAPTURE) stdout += text.slice(0, MAX_CAPTURE - stdout.length);
+      if (text && opts?.onOutput) opts.onOutput('stdout', text);
     });
     child.stderr?.on('data', (d: Buffer) => {
-      if (stderr.length < MAX_CAPTURE) stderr += d.toString().slice(0, MAX_CAPTURE - stderr.length);
+      const text = d.toString();
+      if (stderr.length < MAX_CAPTURE) stderr += text.slice(0, MAX_CAPTURE - stderr.length);
+      if (text && opts?.onOutput) opts.onOutput('stderr', text);
     });
+    const cleanup = () => {
+      clearTimeout(timer);
+      opts?.signal?.removeEventListener('abort', onAbort);
+    };
     const settle = (fn: () => void) => {
       if (!settled) {
         settled = true;
@@ -1052,13 +1089,14 @@ function defaultRunner(
       }
     };
     child.on('error', (err: Error) => {
-      clearTimeout(timer);
+      cleanup();
       settle(() => reject(err));
     });
     child.on('close', (code: number | null) => {
-      clearTimeout(timer);
-      // 超时被杀以传统 timeout 退出码 124 表示
-      settle(() => resolve({ exitCode: killed ? 124 : code, stdout, stderr }));
+      cleanup();
+      // 取消按 SIGINT 传统退出码 130，超时被杀以传统 timeout 退出码 124 表示
+      const finalCode = aborted ? 130 : killed ? 124 : code;
+      settle(() => resolve({ exitCode: finalCode, stdout, stderr }));
     });
   });
 }

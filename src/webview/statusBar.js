@@ -200,9 +200,14 @@ export function createStatusBar(ctx) {
     }
     usageEl.hidden = false;
     usageEl.textContent = (summary.estimated ? '≈' : '') + formatTokens(summary.total) + ' tok';
+    const cached =
+      typeof summary.cached === 'number' && Number.isFinite(summary.cached) && summary.cached > 0
+        ? summary.cached
+        : 0;
     usageEl.title =
       `本场会话约 ${summary.total} token，${summary.calls} 次模型调用` +
       (summary.estimated ? '（按字符数估算，不是账单）' : '（上游返回的 usage）') +
+      (cached > 0 ? ` · 缓存命中 ${cached} token` : '') +
       ' · 点击查看明细';
   }
 
@@ -215,6 +220,7 @@ export function createStatusBar(ctx) {
    */
   function setSession(id) {
     const text = id ? String(id) : '';
+    state.currentSessionId = text;
     metaBar.dataset.session = text;
     metaBar.title = text ? 'session ' + text : '';
   }

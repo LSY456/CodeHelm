@@ -81,6 +81,9 @@ export function createEvents(ctx) {
       case 'tool.started':
         api.addToolRow(params.tool, params.input);
         break;
+      case 'tool.output.delta':
+        api.appendToolOutputDelta?.(params);
+        break;
       case 'tool.executed':
         api.updateToolRow(params.tool, params);
         break;

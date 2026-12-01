@@ -93,6 +93,7 @@ export const EVENTS = {
   MessageDelta: 'message.delta',
   MessageDone: 'message.done',
   ToolStarted: 'tool.started',
+  ToolOutputDelta: 'tool.output.delta',
   ToolExecuted: 'tool.executed',
   ApprovalRequest: 'approval.request',
   PlanRequest: 'plan.request',
@@ -852,6 +853,13 @@ export interface EventToolStarted {
   input: Record<string, unknown>;
 }
 
+export interface EventToolOutputDelta {
+  sessionId: string;
+  tool: string;
+  stream: 'stdout' | 'stderr';
+  delta: string;
+}
+
 export interface EventToolExecuted {
   sessionId: string;
   tool: string;
@@ -930,6 +938,8 @@ export interface TrajectoryTokens {
   prompt?: number;
   completion?: number;
   total?: number;
+  /** 缓存命中的输入 token 数（上游支持提示词缓存并返回时提供） */
+  cached?: number;
   /**
    * true = 本地估算值（模型/网关未返回 usage 时）。
    * 消费方应据此区分"精确账单"与"量级参考"——把估算值当账单用会误导成本判断。

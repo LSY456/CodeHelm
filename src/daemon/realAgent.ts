@@ -42,9 +42,12 @@ import {
   ChatMessage,
   ChatModel,
   contentToText,
+  ModelUsage,
   StreamChunk,
   ToolDefinition,
 } from './model';
+import { applyMultiPatch, normalizePatchEdits } from './multiPatch';
+import { redactSecrets } from './trajectoryStore';
 import { TrajectoryMeta } from '../../shared/protocol';
 import {
   createToolCallFenceFilter,
@@ -136,7 +139,7 @@ const SYSTEM_PROMPT = [
   '   列出目录调用 list_dir；按文件名定位文件调用 glob（如 `*.ts`）；跨文件搜索关键字调用 grep；',
   '   需要快速查看某个子目录的源码结构与顶层导出符号时调用 repo_map。以上只读工具均无需审批。',
   '2. 需要修改/创建文件时，不要直接写盘，而是调用工具 write_file {path, content}（全量覆盖）',
-  '   或 apply_patch {path, search, replace}（字符串替换）。修改会先提交给用户做 Diff 审查，',
+  '   或 apply_patch {path, edits:[{search, replace}]}（支持多块原子替换，也兼容单块 {path, search, replace}）。修改会先提交给用户做 Diff 审查，',
   '   只有用户接受后才会真正写入。',
   '3. 需要执行高危命令（如 rm、npm build 等 shell 命令）时调用工具 bash_execute {command}；',
   '   该调用需要用户审批后才能执行。浏览目录 / 查看文件 / 搜索代码请一律使用上面的只读工具，',
@@ -248,15 +251,30 @@ const TOOL_DEFINITIONS: ToolDefinition[] = [
   },
   {
     name: 'apply_patch',
-    description: '字符串替换修改文件（提交用户 Diff 审查后应用）',
+    description:
+      '字符串替换修改文件，支持单块（search/replace）或多块原子编辑（edits 数组），提交用户 Diff 审查后应用',
     parameters: {
       type: 'object',
       properties: {
         path: { type: 'string', description: '工作区内绝对路径' },
-        search: { type: 'string', description: '待替换的原字符串' },
-        replace: { type: 'string', description: '替换后的新字符串' },
+        search: { type: 'string', description: '单块模式：待替换的原字符串' },
+        replace: { type: 'string', description: '单块模式：替换后的新字符串' },
+        replaceAll: { type: 'boolean', description: '单块模式：是否替换全部匹配项' },
+        edits: {
+          type: 'array',
+          description: '多块原子替换数组：按顺序校验并全部应用，任一块失败则整体不改',
+          items: {
+            type: 'object',
+            properties: {
+              search: { type: 'string', description: '待替换的原字符串' },
+              replace: { type: 'string', description: '替换后的新字符串' },
+              replaceAll: { type: 'boolean', description: '是否替换全部匹配项' },
+            },
+            required: ['search', 'replace'],
+          },
+        },
       },
-      required: ['path', 'search', 'replace'],
+      required: ['path'],
     },
   },
   {
@@ -344,23 +362,46 @@ export async function runRealAgent(
   /**
    * P2-8：把一轮模型调用的 token 用量记入轨迹，供"单会话成本"聚合。
    *
-   * 用量是**本地估算**（`estimateTokens` 的宽字符启发式）：网关并未声明 usage，
-   * 拿真实计数要解析各家流式响应里格式不同的 usage 字段（OpenAI 需 `stream_options.include_usage`，
-   * Anthropic 在 message_start/message_delta 里）。因此 `estimated` 恒为 true ——
-   * 消费方据此知道这是**量级参考、不是账单**，不会拿它去对账。
+   * 优先采用上游模型返回的结构化 `usage`（`estimated: false`，含缓存命中数）；
+   * 未返回时回退本地宽字符估算（`estimated: true`），保持向后兼容与口径诚实。
    */
   const recordModelUsage = (
     sent: ChatMessage[],
-    out: { content?: string; reasoning?: string },
+    out: { content?: string; reasoning?: string; usage?: ModelUsage },
   ): void => {
-    const prompt = estimateMessageTokens(sent);
-    const completion = estimateTokens(out.content ?? '') + estimateTokens(out.reasoning ?? '');
+    const u = out.usage;
+    const exact =
+      !!u &&
+      typeof u.totalTokens === 'number' &&
+      Number.isFinite(u.totalTokens) &&
+      u.totalTokens >= 0;
+    const prompt = exact ? u.promptTokens : estimateMessageTokens(sent);
+    const completion = exact
+      ? u.completionTokens
+      : estimateTokens(out.content ?? '') + estimateTokens(out.reasoning ?? '');
+    const total = exact ? u.totalTokens : prompt + completion;
+    const cached =
+      exact && typeof u.cachedTokens === 'number' && u.cachedTokens > 0
+        ? u.cachedTokens
+        : undefined;
     // 累加放在这里而不是调用点：三个调用点（主循环 / 计划阶段 / 收束）共用一条口径，
     // 少算任何一处都会让累计闸门比实际更松。
-    sessionTokens += prompt + completion;
-    trajectory('system', `model 调用（约 ${prompt + completion} token，累计约 ${sessionTokens}）`, {
-      tokens: { prompt, completion, total: prompt + completion, estimated: true },
-    });
+    sessionTokens += total;
+    const prefix = exact ? '' : '约 ';
+    const cacheNote = cached ? `，缓存命中 ${cached}` : '';
+    trajectory(
+      'system',
+      `model 调用（${prefix}${total} token${cacheNote}，累计${prefix}${sessionTokens}）`,
+      {
+        tokens: {
+          prompt,
+          completion,
+          total,
+          ...(cached !== undefined ? { cached } : {}),
+          estimated: !exact,
+        },
+      },
+    );
   };
 
   // 图片附件的**最后一道**校验。daemon 是安全边界，不采信"上游已经校验过" —— 协议允许
@@ -1329,12 +1370,16 @@ async function dispatchTool(
       if (tool === 'write_file') {
         newContent = String(input.content ?? '');
       } else {
-        const search = String(input.search ?? '');
-        const replace = String(input.replace ?? '');
-        if (!search) throw new Error('apply_patch 需要 search 字段');
-        if (!oldContent || !oldContent.includes(search))
-          throw new Error('apply_patch 的 search 未在原文件中找到');
-        newContent = oldContent.split(search).join(replace);
+        const norm = normalizePatchEdits(input);
+        if (!norm.ok) throw new Error(norm.error);
+        const patchRes = applyMultiPatch(oldContent ?? '', norm.edits);
+        if (!patchRes.ok) {
+          const detail = patchRes.closestSnippet
+            ? `${patchRes.error}\n最接近上下文（第 ${patchRes.closestLine ?? '?'} 行附近）：\n${patchRes.closestSnippet}`
+            : patchRes.error;
+          throw new Error(detail);
+        }
+        newContent = patchRes.content;
       }
 
       const patchId = `patch_${Date.now()}_${Math.floor(Math.random() * 1e6)}`;
@@ -1586,11 +1631,7 @@ async function dispatchTool(
     const trustedHit = !!ctx.isTrusted?.(command);
     const devAutoHit = !trustedHit && devMode && isDevModeAutoApprovable(command);
     if (trustedHit || devAutoHit) {
-      const run = await executeCommand(command, ctx.workspaceRoot, {
-        timeoutMs: 30_000,
-        runner: config.commandRunner,
-        sandbox: config.sandbox,
-      });
+      const run = await runBashWithStream(ctx, config, command);
       ctx.notify(EVENTS.ToolExecuted, {
         sessionId,
         tool: 'bash_execute',
@@ -1630,11 +1671,7 @@ async function dispatchTool(
       return { text: '已取消：用户拒绝了该命令。', ok: false, errorKind: 'approval-denied' };
     }
 
-    const run = await executeCommand(command, ctx.workspaceRoot, {
-      timeoutMs: 30_000,
-      runner: config.commandRunner,
-      sandbox: config.sandbox,
-    });
+    const run = await runBashWithStream(ctx, config, command);
     ctx.notify(EVENTS.ToolExecuted, {
       sessionId,
       tool: 'bash_execute',
@@ -1660,6 +1697,66 @@ async function dispatchTool(
     durationMs: 0,
   });
   return { text: `未知工具：${tool}`, ok: false, errorKind: 'internal' };
+}
+
+const STREAM_FLUSH_MS = 120;
+const MAX_STREAM_CHUNK_CHARS = 2048;
+
+/** 执行命令并通过 120ms 节流推送脱敏的 `tool.output.delta` 流式增量。 */
+async function runBashWithStream(ctx: AgentContext, config: RealAgentConfig, command: string) {
+  let bufStdout = '';
+  let bufStderr = '';
+  let flushTimer: ReturnType<typeof setTimeout> | null = null;
+  const ac = new AbortController();
+  const unsub = ctx.onCancel?.(() => ac.abort());
+
+  const emit = (stream: 'stdout' | 'stderr', raw: string) => {
+    if (!raw) return;
+    for (let i = 0; i < raw.length; i += MAX_STREAM_CHUNK_CHARS) {
+      const piece = redactSecrets(raw.slice(i, i + MAX_STREAM_CHUNK_CHARS));
+      if (piece) {
+        ctx.notify(EVENTS.ToolOutputDelta, {
+          sessionId: ctx.sessionId,
+          tool: 'bash_execute',
+          stream,
+          delta: piece,
+        });
+      }
+    }
+  };
+
+  const flush = () => {
+    if (flushTimer) {
+      clearTimeout(flushTimer);
+      flushTimer = null;
+    }
+    const out = bufStdout;
+    const err = bufStderr;
+    bufStdout = '';
+    bufStderr = '';
+    if (out) emit('stdout', out);
+    if (err) emit('stderr', err);
+  };
+
+  try {
+    if (ctx.isCanceled()) ac.abort();
+    return await executeCommand(command, ctx.workspaceRoot, {
+      timeoutMs: 30_000,
+      runner: config.commandRunner,
+      sandbox: config.sandbox,
+      signal: ac.signal,
+      onOutput: (stream, chunk) => {
+        if (stream === 'stderr') bufStderr += chunk;
+        else bufStdout += chunk;
+        if (!flushTimer) {
+          flushTimer = setTimeout(flush, STREAM_FLUSH_MS);
+        }
+      },
+    });
+  } finally {
+    unsub?.();
+    flush();
+  }
 }
 
 function formatFileRange(filePath: string, r: FileRangeResult): string {

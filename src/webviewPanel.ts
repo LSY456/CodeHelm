@@ -98,6 +98,9 @@ import {
 } from './sessionHistory';
 import { openTrustManagement } from './trustCommands';
 import { multiRootNoticeText, resolveWorkspaceRoot } from './workspaceRoot';
+import { loadProjectRulesSection } from './daemon/projectRules';
+import { formatTokens, summarizeTrajectory } from './usageSummary';
+import type { TrajectoryListResult } from '../shared/protocol';
 import { resolveTrustGate, TrustGate } from './workspaceTrust';
 
 /** 侧边栏视图 id（package.json contributes.views 必须与此一致） */
@@ -170,6 +173,9 @@ interface FromWebview {
     | 'worktree.merge'
     | 'worktree.discard'
     | 'worktree.list'
+    | 'slash.rules'
+    | 'slash.compact'
+    | 'history.export'
     | 'ui.diag';
   /** Worktree 隔离创建/合并策略参数 */
   worktree?: boolean;
@@ -251,6 +257,8 @@ export class WebviewPanelHost {
   private catalogCache: ModelCatalogCache | undefined;
   /** 进行中的目录刷新：多个 surface 同时打开设置时只打一次网络 */
   private catalogRefresh: Promise<void> | undefined;
+  /** `/compact` 压缩后暂存的前序会话摘要：切到新会话后的首条消息自动附带注入 */
+  private pendingCompactSummary: { sessionId: string; summary: string } | undefined;
 
   constructor(
     private readonly context: vscode.ExtensionContext,
@@ -1324,7 +1332,143 @@ export class WebviewPanelHost {
       case 'worktree.list':
         await this.handleWorktreeList();
         return;
+      case 'slash.rules':
+        this.handleSlashRules();
+        return;
+      case 'slash.compact':
+        await this.handleSlashCompact(msg.sessionId);
+        return;
+      case 'history.export':
+        await this.handleHistoryExport(msg.sessionId);
+        return;
     }
+  }
+
+  private handleSlashRules(): void {
+    const ws = resolveWorkspaceRoot(vscode.workspace.workspaceFolders);
+    if (!ws.ok) {
+      this.post({
+        kind: 'event',
+        method: 'notice',
+        params: {
+          text: '当前未打开工作区文件夹，无法读取项目规范（AGENTS.md / .codehelm/rules.md）。',
+        },
+      });
+      return;
+    }
+    const rules = loadProjectRulesSection(ws.root);
+    if (!rules) {
+      this.post({
+        kind: 'event',
+        method: 'notice',
+        params: {
+          text:
+            '当前工作区暂未配置项目规范。\n' +
+            '可在工作区根目录创建 `AGENTS.md` 或 `.codehelm/rules.md`，真实模式下将自动注入每轮对话。',
+        },
+      });
+      return;
+    }
+    const lines = [
+      `当前已加载项目规范（来源：${rules.sources.join('、')}，共 ${rules.chars} 字符${rules.truncated ? '，已截断' : ''}）：`,
+      '',
+      rules.section,
+    ];
+    this.post({ kind: 'event', method: 'notice', params: { text: lines.join('\n') } });
+  }
+
+  private async handleSlashCompact(explicitSessionId?: string): Promise<void> {
+    const sourceSid = explicitSessionId || this.daemon.getSessionId();
+    const rec = sourceSid ? this.history.get(sourceSid) : undefined;
+    if (!rec || rec.messages.length === 0) {
+      this.post({
+        kind: 'event',
+        method: 'notice',
+        params: { text: '当前会话暂无对话历史，无需压缩。' },
+      });
+      return;
+    }
+    const items: string[] = [];
+    for (const m of rec.messages.slice(-16)) {
+      const cleaned = m.text.replace(/\s+/g, ' ').trim();
+      if (!cleaned) continue;
+      const roleLabel = m.role === 'user' ? '用户' : m.role === 'assistant' ? '助手' : '系统';
+      const clipped = cleaned.length > 220 ? cleaned.slice(0, 219) + '…' : cleaned;
+      items.push(`- [${roleLabel}] ${clipped}`);
+    }
+    const summary = [
+      `前序会话「${rec.title || rec.sessionId}」压缩摘要（共 ${rec.messages.length} 条消息）：`,
+      ...items,
+    ]
+      .join('\n')
+      .slice(0, 2400);
+
+    try {
+      const wantWt = this.configAccessor.getPanelConfig().worktreeDefault;
+      const newSid = await this.newSession({ worktree: wantWt });
+      this.pendingCompactSummary = { sessionId: newSid, summary };
+      this.post({
+        kind: 'event',
+        method: 'notice',
+        params: {
+          text: `已压缩前序 ${rec.messages.length} 条消息并开启新会话，下一条发送将自动附带上下文摘要：\n\n${summary}`,
+        },
+      });
+    } catch (err) {
+      void vscode.window.showErrorMessage(
+        `压缩会话失败: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
+
+  private async handleHistoryExport(explicitSessionId?: string): Promise<void> {
+    const targetSid = explicitSessionId || this.daemon.getSessionId();
+    const rec = targetSid ? this.history.get(targetSid) : undefined;
+    if (!rec || rec.messages.length === 0) {
+      this.post({
+        kind: 'event',
+        method: 'notice',
+        params: { text: '该会话暂无对话内容可导出。' },
+      });
+      return;
+    }
+    const lines: string[] = [
+      `# ${rec.title || 'CodeHelm 会话记录'}`,
+      '',
+      `- **Session ID**: \`${rec.sessionId}\``,
+      `- **创建时间**: ${new Date(rec.createdAt).toLocaleString()}`,
+      ...(rec.endedAt ? [`- **结束时间**: ${new Date(rec.endedAt).toLocaleString()}`] : []),
+      `- **消息数量**: ${rec.messages.length}`,
+    ];
+    if (this.daemon.client.isOpen) {
+      try {
+        const res = await this.daemon.client.request<TrajectoryListResult>(METHODS.TrajectoryList, {
+          sessionId: rec.sessionId,
+        });
+        if (res?.records?.length) {
+          const summary = summarizeTrajectory(res.records);
+          if (summary.calls > 0 || summary.tools.calls > 0) {
+            const cachedNote = summary.cached > 0 ? `（缓存命中 ${summary.cached}）` : '';
+            lines.push(
+              `- **用量汇总**: ${summary.estimated ? '约 ' : ''}${formatTokens(summary.total)} token${cachedNote} · ${summary.calls} 次模型调用 · ${summary.tools.calls} 次工具执行`,
+            );
+          }
+        }
+      } catch {
+        /* 轨迹不可用时仍导出完整对话 */
+      }
+    }
+    lines.push('', '---', '');
+    for (const m of rec.messages) {
+      const roleHeading =
+        m.role === 'user' ? '## 用户' : m.role === 'assistant' ? '## 助手' : '## 系统';
+      lines.push(`${roleHeading} (${new Date(m.ts).toLocaleTimeString()})`, '', m.text, '');
+    }
+    const doc = await vscode.workspace.openTextDocument({
+      language: 'markdown',
+      content: lines.join('\n'),
+    });
+    await vscode.window.showTextDocument(doc, { preview: false });
   }
 
   private async handleWorktreeDiff(explicitSessionId?: string): Promise<void> {
@@ -1814,6 +1958,21 @@ export class WebviewPanelHost {
         if (!curRec || curRec.messages.length === 0) {
           sessionId = await this.newSession({ worktree: true });
         }
+      }
+      if (
+        this.pendingCompactSummary &&
+        (!this.pendingCompactSummary.sessionId ||
+          this.pendingCompactSummary.sessionId === sessionId)
+      ) {
+        attachments = [
+          {
+            kind: 'text',
+            name: '前序对话压缩摘要',
+            content: this.pendingCompactSummary.summary,
+          },
+          ...attachments,
+        ];
+        this.pendingCompactSummary = undefined;
       }
       if (sessionId) this.history.appendUser(sessionId, prompt);
       // P0-1：把"此刻的未保存缓冲区"推给 daemon，再发消息——否则 Agent 读到的磁盘内容

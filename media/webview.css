@@ -775,6 +775,24 @@ body {
   max-height: 260px;
   overflow-y: auto;
 }
+.step-stream-out {
+  margin: var(--codehelm-sp-1) 0 0;
+  background: var(--codehelm-bg-sunken);
+  border: 1px solid var(--codehelm-line-soft);
+  border-radius: var(--codehelm-r-sm);
+  padding: var(--codehelm-sp-1) var(--codehelm-sp-2);
+  font-family: var(--codehelm-mono);
+  font-size: var(--codehelm-fs-xs);
+  line-height: 1.5;
+  color: var(--codehelm-fg-dim);
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 180px;
+  overflow-y: auto;
+}
+.tool-row:not(.running) .step-stream-out {
+  display: none;
+}
 
 /* =======================================================================
  * 审批 / 补丁卡（Human-in-the-Loop）
@@ -1059,6 +1077,64 @@ body {
   font-size: var(--codehelm-fs-sm);
   color: var(--codehelm-fg-dim);
   text-align: center;
+}
+
+/* `/` 斜杠命令补全浮层：紧贴输入框上方，样式与 `@` 菜单一致 */
+.slash-menu {
+  position: absolute;
+  left: var(--codehelm-sp-3);
+  right: var(--codehelm-sp-3);
+  bottom: calc(100% - 2px);
+  z-index: 16;
+  max-height: 230px;
+  overflow-y: auto;
+  padding: 4px;
+  border: 1px solid var(--codehelm-line);
+  border-radius: var(--codehelm-r);
+  background: var(--codehelm-bg-raised);
+  box-shadow: var(--codehelm-shadow-md);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.slash-item {
+  width: 100%;
+  border: 1px solid transparent;
+  background: transparent;
+  border-radius: var(--codehelm-r-sm);
+  padding: 5px 8px;
+  display: flex;
+  align-items: baseline;
+  gap: var(--codehelm-sp-2);
+  text-align: left;
+  font-size: var(--codehelm-fs-md);
+  color: var(--codehelm-fg);
+}
+.slash-item:hover,
+.slash-item.active {
+  background: var(--codehelm-hover);
+  border-color: var(--codehelm-line-soft);
+}
+.slash-item-name {
+  flex: 0 0 auto;
+  font-family: var(--codehelm-mono);
+  font-weight: 600;
+  color: var(--codehelm-link);
+}
+.slash-item-hint {
+  flex: 0 0 auto;
+  font-family: var(--codehelm-mono);
+  font-size: var(--codehelm-fs-xs);
+  color: var(--codehelm-fg-dim);
+}
+.slash-item-desc {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: var(--codehelm-fs-xs);
+  color: var(--codehelm-fg-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* 输入框顶部上下文与附件栏（对齐 Copilot Chat） */
@@ -1774,7 +1850,32 @@ button.icon-btn.has-badge {
  * 历史列表
  * ===================================================================== */
 
+.history-search-wrap {
+  margin-bottom: var(--codehelm-sp-2);
+}
+.history-search {
+  width: 100%;
+  background: var(--codehelm-field-bg);
+  color: var(--vscode-input-foreground, var(--codehelm-fg));
+  border: 1px solid var(--codehelm-field-line);
+  border-radius: var(--codehelm-r-sm);
+  padding: 5px var(--codehelm-sp-2);
+  font: inherit;
+  font-size: var(--codehelm-fs-md);
+}
+.history-search::placeholder {
+  color: var(--vscode-input-placeholderForeground, var(--codehelm-fg-dim));
+}
+.history-search:focus {
+  outline: none;
+  border-color: var(--codehelm-focus);
+  box-shadow: 0 0 0 1px var(--codehelm-focus);
+}
 .history-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--codehelm-sp-2);
   padding: var(--codehelm-sp-2) var(--codehelm-sp-2);
   border-radius: var(--codehelm-r-sm);
   cursor: pointer;
@@ -1788,6 +1889,10 @@ button.icon-btn.has-badge {
   outline: 1px solid var(--codehelm-focus);
   outline-offset: -1px;
 }
+.history-item-main {
+  flex: 1 1 auto;
+  min-width: 0;
+}
 .history-item-title {
   font-weight: 600;
   white-space: nowrap;
@@ -1798,6 +1903,11 @@ button.icon-btn.has-badge {
   font-size: var(--codehelm-fs-sm);
   color: var(--codehelm-fg-dim);
   font-family: var(--codehelm-mono);
+}
+.history-export-btn {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  font-size: var(--codehelm-fs-xs);
 }
 .history-empty {
   color: var(--codehelm-fg-dim);
@@ -2205,6 +2315,7 @@ button.icon-btn.has-badge {
 .sheet-body::-webkit-scrollbar,
 .reasoning-body::-webkit-scrollbar,
 .code-block::-webkit-scrollbar,
+.step-stream-out::-webkit-scrollbar,
 .trust-list::-webkit-scrollbar {
   width: 10px;
   height: 10px;
@@ -2213,6 +2324,7 @@ button.icon-btn.has-badge {
 .sheet-body::-webkit-scrollbar-thumb,
 .reasoning-body::-webkit-scrollbar-thumb,
 .code-block::-webkit-scrollbar-thumb,
+.step-stream-out::-webkit-scrollbar-thumb,
 .trust-list::-webkit-scrollbar-thumb {
   background: var(--vscode-scrollbarSlider-background, rgba(128, 128, 128, 0.35));
   border-radius: 5px;

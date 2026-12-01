@@ -11,6 +11,7 @@ import { MODEL_PRESETS, detectModelPreset, getModelPreset } from '../modelPreset
 export function createHistory(ctx) {
   const { el, vscode, dom, state, api } = ctx;
   const {
+    historySearch,
     historyList,
     historyPanel,
     settingsPanel,
@@ -37,18 +38,44 @@ export function createHistory(ctx) {
   // 历史会话（A3）
   // -------------------------------------------------------------------------
 
-  function renderHistory(list) {
+  function renderFilteredHistory() {
+    const raw = Array.isArray(state.historyList) ? state.historyList : [];
+    const query = historySearch ? historySearch.value.trim().toLowerCase() : '';
+    const list = query
+      ? raw.filter((s) =>
+          String((s && s.title) || '')
+            .toLowerCase()
+            .includes(query),
+        )
+      : raw;
     historyList.textContent = '';
-    if (!Array.isArray(list) || list.length === 0) {
-      historyList.appendChild(el('div', 'history-empty', '暂无历史会话'));
+    if (list.length === 0) {
+      historyList.appendChild(
+        el('div', 'history-empty', query ? '未找到匹配的历史会话' : '暂无历史会话'),
+      );
       return;
     }
     for (const s of list) {
       const item = el('div', 'history-item');
       item.tabIndex = 0;
-      item.appendChild(el('div', 'history-item-title', s.title || '(空会话)'));
+      const main = el('div', 'history-item-main');
+      main.appendChild(el('div', 'history-item-title', s.title || '(空会话)'));
       const meta = new Date(s.createdAt).toLocaleString() + ' · ' + s.messageCount + ' 条消息';
-      item.appendChild(el('div', 'history-item-meta', meta));
+      main.appendChild(el('div', 'history-item-meta', meta));
+
+      const exportBtn = el('button', 'btn-sm history-export-btn', '导出');
+      exportBtn.type = 'button';
+      exportBtn.title = '导出该会话为 Markdown';
+      exportBtn.setAttribute('aria-label', '导出历史会话');
+      exportBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        vscode.postMessage({ kind: 'history.export', sessionId: s.sessionId });
+      });
+      exportBtn.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') e.stopPropagation();
+      });
+
+      item.append(main, exportBtn);
       const open = () => vscode.postMessage({ kind: 'history.open', sessionId: s.sessionId });
       item.addEventListener('click', () => {
         closeSheets();
@@ -62,6 +89,15 @@ export function createHistory(ctx) {
       });
       historyList.appendChild(item);
     }
+  }
+
+  function renderHistory(list) {
+    state.historyList = Array.isArray(list) ? list.slice() : [];
+    renderFilteredHistory();
+  }
+
+  if (historySearch) {
+    historySearch.addEventListener('input', renderFilteredHistory);
   }
 
   // 回放历史会话：清空视图后按 role 渲染完整消息（统一走 renderMarkdown 净化）

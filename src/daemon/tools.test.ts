@@ -970,3 +970,50 @@ describe('grep / glob 异步遍历（B-2）', () => {
     }
   });
 });
+
+describe('Spec 003：executeCommand 流式输出与 AbortSignal 中止', () => {
+  it('executeCommand 实时回调 onOutput 且支持 AbortSignal 提前拒绝', async () => {
+    const streamed: Array<{ stream: 'stdout' | 'stderr'; chunk: string }> = [];
+    const r = await executeCommand('echo hi', os.tmpdir(), {
+      runner: async (_spec, _timeoutMs, opts) => {
+        opts?.onOutput?.('stdout', 'chunk-out\n');
+        opts?.onOutput?.('stderr', 'chunk-err\n');
+        return { exitCode: 0, stdout: 'chunk-out\n', stderr: 'chunk-err\n' };
+      },
+      onOutput: (stream, chunk) => streamed.push({ stream, chunk }),
+    });
+    expect(r.ok).toBe(true);
+    expect(streamed).toEqual([
+      { stream: 'stdout', chunk: 'chunk-out\n' },
+      { stream: 'stderr', chunk: 'chunk-err\n' },
+    ]);
+
+    const ac = new AbortController();
+    ac.abort();
+    const canceled = await executeCommand('echo should-not-run', os.tmpdir(), {
+      signal: ac.signal,
+    });
+    expect(canceled.ok).toBe(false);
+    expect(canceled.output).toBe('命令已取消');
+  });
+
+  it('defaultRunner 在真实子进程中流式推送 stdout 并在 signal 中止时提前结束', async () => {
+    const chunks: string[] = [];
+    const ac = new AbortController();
+    const script =
+      'process.stdout.write("STREAM_OK\\n"); setTimeout(() => process.stdout.write("LATE\\n"), 5000);';
+    const cmd = `${process.execPath} -e ${JSON.stringify(script)}`;
+    const t0 = Date.now();
+    const res = await executeCommand(cmd, os.tmpdir(), {
+      timeoutMs: 10_000,
+      signal: ac.signal,
+      onOutput: (_stream, chunk) => {
+        chunks.push(chunk);
+        if (chunks.join('').includes('STREAM_OK')) ac.abort();
+      },
+    });
+    expect(chunks.join('')).toContain('STREAM_OK');
+    expect(res.ok).toBe(false);
+    expect(Date.now() - t0).toBeLessThan(4000);
+  });
+});
