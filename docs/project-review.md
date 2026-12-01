@@ -434,7 +434,7 @@ npm test           → 18 个测试文件 / 244 个用例 全部通过，耗时 
 8. **token 用量是本地估算，不是账单。** `estimateTokens()` 是 CJK 启发式（daemon 手里没有 tokenizer），故 `estimated: true` 恒为真；UI 徽标以 `≈` 前缀区分"量级参考"。**拿它对账是错的**——这句话写进了 `PROTOCOL.md`，而不只是留在注释里。
 9. **顺带修掉两个真实缺陷。**（a）mock agent 的迹线步号原先只认模块级计数器，多会话并发时步号会互相穿插；现与 real agent 同源走 `ctx.nextStep?.()`。（b）迹线行尾徽标在 **340px 窄栏**下被长 `detail` 挤出容器——**这个 jsdom 测不出来**（它不做布局）。首次修复给正文加 `flex: 1 1 auto`，徽标是留住了，正文却被压成一字一行（更糟）。最终方案是 `.traj-line { flex-wrap: wrap }` + 正文 `flex: 0 1 auto` + 徽标 `align-self: flex-start`，靠无头 Chrome 截图迭代三轮确认，随后把结论固化成 DOM↔CSS 契约断言。
 
-**没做**：**P1-17 本行未整行关闭。** 仍需单测的是 `wsClient` / `diffProvider` / `contextCapture` / `extension` / `logger` **五个**文件（`server.ts` 与 `daemonManager.ts` 此前已有单测，本次补的是 `server.ts` 里**唯一没有单测的**安全边界那一段）；`wsClient` 用本地 ws server 做真实连接测试也仍在待办。另：`normalizeCapabilities` 只负责"客户端声明什么就规范化成什么"（`maxConcurrency` 钳到正整数），**并发闸门本身在 `server.ts` 里另有一处判定**（`session.create` 时 `runningCount() >= maxConcurrency` 即回 `Busy`）——本次没有给那道闸门补单测，它仍只由冒烟间接覆盖。
+**没做**：**P1-17 本行未整行关闭。** 仍需单测的是 `wsClient` / `diffProvider` / `contextCapture` / `extension` / `logger` **五个**文件（`server.ts` 与 `daemonManager.ts` 此前已有单测，本次补的是 `server.ts` 里**唯一没有单测的**安全边界那一段）；`wsClient` 用本地 ws server 做真实连接测试也仍在待办。另：`normalizeCapabilities` 只负责"客户端声明什么就规范化成什么"（`maxConcurrency` 钳到正整数），**并发闸门本身在 `server.ts` 里另有一处判定**（`session.create` 时 `runningCount() >= maxConcurrency` 即回 `Busy`）——本次没有给那道闸门补单测，它仍只由冒烟间接覆盖。【2026-12-01 追记：`maxConcurrency` 并发闸门单测已补齐于 `src/daemon/server.test.ts`】
 
 ### 战略层面的三个判断
 

@@ -2,7 +2,7 @@
   "name": "codehelm",
   "displayName": "CodeHelm · 轻量可控的本地 AI 编程助手",
   "description": "轻量可控的本地 AI 编程助手：支持 DeepSeek / Ollama 本地自动发现 / Claude，@ 上下文引用、报错行 Quick Fix、原生 Diff 审查与一键会话回滚。",
-  "version": "1.0.0",
+  "version": "1.2.0",
   "publisher": "LSY456",
   "icon": "resources/codehelm-icon.png",
   "galleryBanner": {
