@@ -818,3 +818,203 @@ describe('多模态消息序列化（批次 6）', () => {
     });
   });
 });
+
+describe('真实 Token 用量解析与 stream_options 降级（Spec 003）', () => {
+  it('OpenAI：默认携带 stream_options.include_usage=true，并解析独立末尾 usage chunk 与 cached_tokens', async () => {
+    const bodies: Array<Record<string, unknown>> = [];
+    vi.stubGlobal('fetch', async (_url: string, init: { body: string }) => {
+      bodies.push(JSON.parse(init.body));
+      return {
+        ok: true,
+        body: sseChunks([
+          'data: {"choices":[{"delta":{"content":"你好"}}],"usage":null}',
+          'data: {"choices":[],"usage":{"prompt_tokens":120,"completion_tokens":30,"total_tokens":150,"prompt_tokens_details":{"cached_tokens":80}}}',
+          'data: [DONE]',
+        ]),
+        text: async () => '',
+      };
+    });
+
+    const model = new OpenAICompatibleModel({ apiKey: 'k' });
+    const res = await model.chat([{ role: 'user', content: 'hi' }]);
+
+    expect(bodies[0].stream_options).toEqual({ include_usage: true });
+    expect(res.content).toBe('你好');
+    expect(res.usage).toEqual({
+      promptTokens: 120,
+      completionTokens: 30,
+      totalTokens: 150,
+      cachedTokens: 80,
+    });
+  });
+
+  it('OpenAI：支持 DeepSeek prompt_cache_hit_tokens、无 delta 的 choices 与缺省 total_tokens 合成', async () => {
+    vi.stubGlobal('fetch', async () => ({
+      ok: true,
+      body: sseChunks([
+        'data: {"choices":[{"delta":{"content":"ok"}}]}',
+        'data: {"choices":[{}],"usage":{"prompt_tokens":100,"completion_tokens":25,"prompt_cache_hit_tokens":60}}',
+        'data: [DONE]',
+      ]),
+      text: async () => '',
+    }));
+
+    const model = new OpenAICompatibleModel({ apiKey: 'k' });
+    const res = await model.chat([{ role: 'user', content: 'hi' }]);
+
+    expect(res.usage).toEqual({
+      promptTokens: 100,
+      completionTokens: 25,
+      totalTokens: 125,
+      cachedTokens: 60,
+    });
+  });
+
+  it('OpenAI：HTTP 400 拒绝 stream_options 时自动降级去掉重试，且同实例后续请求保留降级状态', async () => {
+    const bodies: Array<Record<string, unknown>> = [];
+    let attempt = 0;
+    vi.stubGlobal('fetch', async (_url: string, init: { body: string }) => {
+      bodies.push(JSON.parse(init.body));
+      attempt += 1;
+      if (attempt === 1) {
+        return {
+          ok: false,
+          status: 400,
+          body: null,
+          text: async () =>
+            '{"error":{"message":"Unrecognized request argument supplied: stream_options"}}',
+        };
+      }
+      return {
+        ok: true,
+        body: sseChunks([
+          `data: {"choices":[{"delta":{"content":"r${attempt}"}}]}`,
+          'data: [DONE]',
+        ]),
+        text: async () => '',
+      };
+    });
+
+    const model = new OpenAICompatibleModel({ apiKey: 'k' });
+    const res1 = await model.chat([{ role: 'user', content: 'hi' }]);
+    expect(res1.content).toBe('r2');
+    expect(bodies[0].stream_options).toEqual({ include_usage: true });
+    expect('stream_options' in bodies[1]).toBe(false);
+
+    // 同实例第二次调用应直接省略 stream_options，仅发 1 次请求
+    const res2 = await model.chat([{ role: 'user', content: 'again' }]);
+    expect(res2.content).toBe('r3');
+    expect(bodies).toHaveLength(3);
+    expect('stream_options' in bodies[2]).toBe(false);
+  });
+
+  it('OpenAI：HTTP 422 提及 include_usage 时同样自动降级重试；无关 400 不触发降级重试', async () => {
+    const bodies: Array<Record<string, unknown>> = [];
+    let call = 0;
+    vi.stubGlobal('fetch', async (_url: string, init: { body: string }) => {
+      bodies.push(JSON.parse(init.body));
+      call += 1;
+      if (call === 1) {
+        return {
+          ok: false,
+          status: 422,
+          body: null,
+          text: async () => 'Extra inputs are not permitted: include_usage',
+        };
+      }
+      return {
+        ok: true,
+        body: sseChunks(['data: {"choices":[{"delta":{"content":"ok"}}]}', 'data: [DONE]']),
+        text: async () => '',
+      };
+    });
+
+    const model = new OpenAICompatibleModel({ apiKey: 'k' });
+    const res = await model.chat([{ role: 'user', content: 'hi' }]);
+    expect(res.content).toBe('ok');
+    expect(bodies).toHaveLength(2);
+    expect('stream_options' in bodies[1]).toBe(false);
+
+    // 无关 400（未提及 stream_options/include_usage）不重试
+    let unrelatedCalls = 0;
+    vi.stubGlobal('fetch', async () => {
+      unrelatedCalls += 1;
+      return {
+        ok: false,
+        status: 400,
+        body: null,
+        text: async () => '{"error":{"message":"invalid model"}}',
+      };
+    });
+    const model2 = new OpenAICompatibleModel({ apiKey: 'k' });
+    await expect(model2.chat([{ role: 'user', content: 'hi' }])).rejects.toThrow(/HTTP 400/);
+    expect(unrelatedCalls).toBe(1);
+  });
+
+  it('Anthropic：解析 message_start 与 message_delta 的真实 usage（含 cache read/creation）', async () => {
+    vi.stubGlobal('fetch', async () => ({
+      ok: true,
+      body: sseChunks([
+        'event: message_start',
+        'data: {"type":"message_start","message":{"id":"m1","content":[],"usage":{"input_tokens":120,"cache_creation_input_tokens":30,"cache_read_input_tokens":50,"output_tokens":1}}}',
+        'event: content_block_delta',
+        'data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"完成"}}',
+        'event: message_delta',
+        'data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":45}}',
+        'event: message_stop',
+        'data: {"type":"message_stop"}',
+      ]),
+      text: async () => '',
+    }));
+
+    const model = new AnthropicModel({ apiKey: 'ak' });
+    const res = await model.chat([{ role: 'user', content: 'hi' }]);
+
+    expect(res.content).toBe('完成');
+    expect(res.usage).toEqual({
+      promptTokens: 200,
+      completionTokens: 45,
+      totalTokens: 245,
+      cachedTokens: 50,
+    });
+  });
+
+  it('Anthropic：无 cache 字段时不产出 cachedTokens；无 usage 字段时不产出 result.usage', async () => {
+    vi.stubGlobal('fetch', async () => ({
+      ok: true,
+      body: sseChunks([
+        'data: {"type":"message_start","message":{"id":"m1","content":[],"usage":{"input_tokens":60,"output_tokens":1}}}',
+        'data: {"type":"message_delta","usage":{"output_tokens":15}}',
+        'data: {"type":"message_stop"}',
+      ]),
+      text: async () => '',
+    }));
+
+    const model = new AnthropicModel({ apiKey: 'ak' });
+    const res = await model.chat([{ role: 'user', content: 'hi' }]);
+    expect(res.usage).toEqual({
+      promptTokens: 60,
+      completionTokens: 15,
+      totalTokens: 75,
+    });
+    expect('cachedTokens' in (res.usage ?? {})).toBe(false);
+  });
+
+  it('FakeChatModel：支持可选 FakeTurn.usage，缺省保持 undefined', async () => {
+    const withUsage = new FakeChatModel(() => ({
+      content: 'ok',
+      usage: { promptTokens: 10, completionTokens: 5, totalTokens: 15, cachedTokens: 4 },
+    }));
+    const r1 = await withUsage.chat([]);
+    expect(r1.usage).toEqual({
+      promptTokens: 10,
+      completionTokens: 5,
+      totalTokens: 15,
+      cachedTokens: 4,
+    });
+
+    const withoutUsage = new FakeChatModel(() => ({ content: 'ok' }));
+    const r2 = await withoutUsage.chat([]);
+    expect(r2.usage).toBeUndefined();
+  });
+});

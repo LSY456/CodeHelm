@@ -57,6 +57,7 @@ export function createPanel() {
     btnCancel: $('btn-cancel'),
     composerBox: $('composer-box'),
     mentionMenu: $('mention-menu'),
+    slashMenu: $('slash-menu'),
     mentionStaging: $('mention-staging'),
     btnMention: $('btn-mention'),
     btnAttach: $('btn-attach'),
@@ -69,6 +70,7 @@ export function createPanel() {
     trajCountEl: $('traj-count'),
     btnHistory: $('btn-history'),
     historyPanel: $('history-panel'),
+    historySearch: $('history-search', HTMLInputElement),
     historyList: $('history-list'),
     btnHistoryClose: $('btn-history-close'),
     btnSettings: $('btn-settings'),
@@ -136,6 +138,8 @@ export function createPanel() {
     running: false,
     pinned: true,
     locale: 'zh',
+    currentSessionId: '',
+    historyList: [],
     trajCount: 0,
     lastTrajReasoning: null,
     /**
@@ -237,6 +241,11 @@ export function createPanel() {
     mentionItems: [],
     mentionActiveIdx: 0,
     mentionTimer: null,
+
+    // `/` 斜杠命令补全
+    slashTrigger: null,
+    slashItems: [],
+    slashActiveIdx: 0,
 
     // 设置面板服务商预设态
     activePresetId: 'deepseek',

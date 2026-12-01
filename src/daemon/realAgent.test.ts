@@ -2465,4 +2465,118 @@ describe('realAgent：长期记忆', () => {
     expect(reasonings[0].ok).toBeUndefined();
     expect(reasonings[0].durationMs).toBeUndefined();
   });
+
+  it('Spec 003：apply_patch 支持 edits 多块原子替换，某块失配时不产出半截补丁并附最接近行号', async () => {
+    const ctx = makeCtx();
+    const p = path.join(root, 'multipatch-agent.ts');
+    fs.writeFileSync(p, 'const a = 1;\nconst b = 2;\nconst c = 3;\n', 'utf8');
+
+    // 先验证第 2 块失配时原子拒绝：不触发 FilePatchPending，工具结果包含最接近行号片段
+    const model = scripted([
+      {
+        toolcall: {
+          tool: 'apply_patch',
+          input: {
+            path: p,
+            edits: [
+              { search: 'const a = 1;', replace: 'const a = 10;' },
+              { search: 'const b = 999;', replace: 'const b = 20;' },
+            ],
+          },
+        },
+      },
+      {
+        toolcall: {
+          tool: 'apply_patch',
+          input: {
+            path: p,
+            edits: [
+              { search: 'const a = 1;', replace: 'const a = 10;' },
+              { search: 'const c = 3;', replace: 'const c = 30;' },
+            ],
+          },
+        },
+      },
+      { content: '两处均已完成修改' },
+    ]);
+
+    const run = runRealAgent(
+      ctx,
+      { prompt: '多块编辑', attachments: [{ kind: 'file', path: p }] },
+      { model },
+    );
+    await waitEvent(ctx, EVENTS.FilePatchPending);
+    await waitWaiter(ctx);
+    ctx.waiters[0].resolve(true);
+    await run;
+
+    const failedExec = ctx.events.find(
+      (e) =>
+        e.method === EVENTS.ToolExecuted &&
+        e.params.tool === 'apply_patch' &&
+        e.params.ok === false,
+    );
+    expect(failedExec).toBeDefined();
+    expect(String(failedExec?.params.output)).toContain('2 | const b = 2;');
+    expect(fs.readFileSync(p, 'utf8')).toBe('const a = 10;\nconst b = 2;\nconst c = 30;\n');
+  });
+
+  it('Spec 003：bash_execute 推送 tool.output.delta 且对凭据脱敏', async () => {
+    const ctx = makeCtx();
+    ctx.isTrusted = () => true;
+    const fakeRunner = async (
+      _spec: unknown,
+      _timeout: number,
+      opts?: { onOutput?: (stream: 'stdout' | 'stderr', chunk: string) => void },
+    ) => {
+      opts?.onOutput?.('stdout', 'running step 1 key=sk-secret1234567890123456\n');
+      opts?.onOutput?.('stderr', 'warn line\n');
+      return { exitCode: 0, stdout: 'done', stderr: '' };
+    };
+    const model = scripted([
+      { toolcall: { tool: 'bash_execute', input: { command: 'npm test' } } },
+      { content: '命令已执行完毕' },
+    ]);
+
+    await runRealAgent(ctx, baseParams, { model, commandRunner: fakeRunner });
+
+    const outEvents = ctx.events.filter((e) => e.method === EVENTS.ToolOutputDelta);
+    expect(outEvents.length).toBeGreaterThanOrEqual(2);
+    const stdoutText = outEvents
+      .filter((e) => e.params.stream === 'stdout')
+      .map((e) => String(e.params.delta))
+      .join('');
+    expect(stdoutText).toContain('running step 1');
+    expect(stdoutText).not.toContain('sk-secret1234567890123456');
+    expect(stdoutText).toContain('[REDACTED]');
+    expect(
+      outEvents.some(
+        (e) => e.params.stream === 'stderr' && String(e.params.delta).includes('warn line'),
+      ),
+    ).toBe(true);
+  });
+
+  it('Spec 003：模型返回精确 usage 时轨迹记录 estimated: false 与 cached', async () => {
+    const ctx = makeCtx();
+    const model = scripted([
+      {
+        content: '已统计真实用量',
+        usage: { promptTokens: 120, completionTokens: 30, totalTokens: 150, cachedTokens: 64 },
+      },
+    ]);
+
+    await runRealAgent(ctx, baseParams, { model });
+
+    const usageTraj = ctx.events.find((e) => e.method === EVENTS.Trajectory && e.params?.tokens);
+    expect(usageTraj).toBeDefined();
+    expect(usageTraj?.params.tokens).toEqual({
+      prompt: 120,
+      completion: 30,
+      total: 150,
+      cached: 64,
+      estimated: false,
+    });
+    expect(String(usageTraj?.params.detail)).toContain('150 token');
+    expect(String(usageTraj?.params.detail)).toContain('缓存命中 64');
+  });
 });

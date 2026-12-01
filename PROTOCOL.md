@@ -259,6 +259,7 @@ VSCode 侧自动打包的结构化附件，`kind` 取值：
 | `message.delta` | 文本回答流增量 |
 | `message.done` | 回答流结束 |
 | `tool.started` / `tool.executed` | 工具执行开始/结束（含 ok/output/durationMs） |
+| `tool.output.delta` | 命令执行期间的节流实时 stdout/stderr 输出增量（tool/stream/delta，已脱敏） |
 | `approval.request` | **挂起点**：高危工具待人工审批（tool/input/risk/reason/expiresAt） |
 | `file.patch.pending` | **挂起点**：文件修改待审查（path/oldContent/newContent/description/expiresAt） |
 | `plan.request` | **挂起点**：计划模式下方案待批准（planId/plan/expiresAt） |
@@ -314,7 +315,7 @@ session.send ──> (流式事件...) ──> approval.request ──挂起─�
 | `ok` | `boolean` | 该步骤是否成功（`kind` 为 `tool` 时；非工具步骤通常不填） |
 | `durationMs` | `number` | 耗时（毫秒） |
 | `errorKind` | `string` | 失败分类，仅 `ok === false` 时有意义。取值：`policy-denied`（被命令策略拒绝）、`tool-disabled`（`allowedTools` 未包含）、`approval-denied`（用户拒绝审批/补丁/计划）、`timeout`、`exec-failed`、`internal` |
-| `tokens` | `{ prompt?, completion?, total?, estimated? }` | 模型调用的 token 用量；`estimated: true` 表示**本地估算**而非网关返回的真实用量 |
+| `tokens` | `{ prompt?, completion?, total?, cached?, estimated? }` | 模型调用的 token 用量；`estimated: false` 为模型/网关返回的真实用量，`estimated: true` 为**本地估算**；`cached` 为命中缓存 token 数 |
 
 - **向后兼容是硬要求**：`.codehelm/trajectory/*.jsonl` 是已落盘的审计数据，新增字段不得使历史记录不可解析
   （旧记录没有这些字段，消费方按"未知/不适用"处理即可）。

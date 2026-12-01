@@ -2559,3 +2559,234 @@ describe('实机 UI 体验与主题适配', () => {
     expect(css).toContain('body.vscode-high-contrast');
   });
 });
+
+describe('Spec 003：斜杠命令补全与发送拦截', () => {
+  const inputEl = () => document.getElementById('input');
+  const slashMenu = () => document.getElementById('slash-menu');
+  const mentionMenu = () => document.getElementById('mention-menu');
+
+  const setInput = (val, caret = val.length) => {
+    const el = inputEl();
+    el.value = val;
+    el.setSelectionRange(caret, caret);
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+  };
+
+  it('输入 / 触发斜杠菜单，支持过滤、方向键、Tab 填充、Esc 关闭及与 @ 菜单互斥', () => {
+    emitRaw({ kind: 'session.reset', sessionId: 'sess_slash_menu', reason: 'new' });
+
+    // 先打开 @ 菜单，输入 / 时必须互斥收起 @ 菜单
+    document.getElementById('btn-mention').click();
+    emitEvent('mention.results', {
+      query: '',
+      items: [{ id: '@git', kind: 'git', label: 'git', detail: '改动' }],
+    });
+    expect(mentionMenu().hidden).toBe(false);
+
+    setInput('/');
+    expect(mentionMenu().hidden).toBe(true);
+    expect(slashMenu().hidden).toBe(false);
+    expect(slashMenu().querySelectorAll('.slash-item')).toHaveLength(7);
+
+    // 向下选中第二项 (/dev)，按 Tab 填充
+    inputEl().dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    expect(slashMenu().querySelectorAll('.slash-item')[1].classList.contains('active')).toBe(true);
+    inputEl().dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
+    expect(inputEl().value).toBe('/dev ');
+    expect(slashMenu().hidden).toBe(true);
+
+    // 再输入 /cl，按 Esc 关闭菜单
+    setInput('/cl');
+    expect(slashMenu().hidden).toBe(false);
+    expect(slashMenu().querySelectorAll('.slash-item')).toHaveLength(1);
+    inputEl().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(slashMenu().hidden).toBe(true);
+
+    // 输入 /cl 后直接按 Enter 执行 /clear
+    setInput('/cl');
+    const beforeClear = posted.filter((m) => m.kind === 'session.new').length;
+    inputEl().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    expect(posted.filter((m) => m.kind === 'session.new').length).toBe(beforeClear + 1);
+    expect(inputEl().value).toBe('');
+    expect(slashMenu().hidden).toBe(true);
+  });
+
+  it('发送拦截：/clear、/rollback、/rules、/compact、/export 发送对应协议消息', () => {
+    emitRaw({ kind: 'session.reset', sessionId: 'sess_slash_cmd', reason: 'new' });
+
+    const submitText = (val) => {
+      inputEl().value = val;
+      document.getElementById('btn-send').click();
+    };
+
+    const newBefore = posted.filter((m) => m.kind === 'session.new').length;
+    submitText('/clear');
+    expect(posted.filter((m) => m.kind === 'session.new').length).toBe(newBefore + 1);
+
+    submitText('/rollback');
+    expect(lastMessageOfKind('rollback.session')).toEqual({
+      kind: 'rollback.session',
+      sessionId: 'sess_slash_cmd',
+    });
+
+    const rulesBefore = posted.filter((m) => m.kind === 'slash.rules').length;
+    submitText('/rules');
+    expect(posted.filter((m) => m.kind === 'slash.rules').length).toBe(rulesBefore + 1);
+
+    submitText('/compact');
+    expect(lastMessageOfKind('slash.compact')).toEqual({
+      kind: 'slash.compact',
+      sessionId: 'sess_slash_cmd',
+    });
+
+    submitText('/export');
+    expect(lastMessageOfKind('history.export')).toEqual({
+      kind: 'history.export',
+      sessionId: 'sess_slash_cmd',
+    });
+  });
+
+  it('发送拦截：/plan、/dev 无参数切换常驻模式并提示；带参数单轮临时覆盖且不改变常驻模式', () => {
+    emitRaw({ kind: 'session.reset', sessionId: 'sess_slash_mode', reason: 'new' });
+    const modeLabel = document.getElementById('mode-label');
+    const notice = document.getElementById('composer-notice');
+
+    // 先重置为审慎
+    document.getElementById('btn-mode-menu').click();
+    document.getElementById('mode-opt-cautious').click();
+    expect(modeLabel.textContent).toBe('审慎');
+
+    const sendBefore = posted.filter((m) => m.kind === 'send').length;
+    inputEl().value = '/plan';
+    document.getElementById('btn-send').click();
+    expect(posted.filter((m) => m.kind === 'send').length).toBe(sendBefore);
+    expect(modeLabel.textContent).toBe('计划');
+    expect(notice.hidden).toBe(false);
+    expect(notice.textContent).toContain('计划模式');
+
+    inputEl().value = '/dev';
+    document.getElementById('btn-send').click();
+    expect(modeLabel.textContent).toBe('开发');
+    expect(notice.textContent).toContain('开发模式');
+
+    // 切回审慎，再用 /plan <arg> 发送单轮临时计划模式
+    document.getElementById('btn-mode-menu').click();
+    document.getElementById('mode-opt-cautious').click();
+    expect(modeLabel.textContent).toBe('审慎');
+
+    inputEl().value = '/plan 先梳理模块依赖';
+    document.getElementById('btn-send').click();
+    expect(lastMessageOfKind('send')).toMatchObject({
+      kind: 'send',
+      prompt: '先梳理模块依赖',
+      planMode: true,
+      devMode: false,
+    });
+    expect(modeLabel.textContent).toBe('审慎');
+    emitEvent('session.ended', { reason: 'completed' });
+
+    // 再用 /dev <arg> 发送单轮临时开发模式
+    inputEl().value = '/dev 跑一下测试';
+    document.getElementById('btn-send').click();
+    expect(lastMessageOfKind('send')).toMatchObject({
+      kind: 'send',
+      prompt: '跑一下测试',
+      planMode: false,
+      devMode: true,
+    });
+    expect(modeLabel.textContent).toBe('审慎');
+    emitEvent('session.ended', { reason: 'completed' });
+  });
+});
+
+describe('Spec 003：历史搜索与导出、实时输出流与缓存命中提示', () => {
+  const css = readFileSync(path.join(repoRoot, 'media', 'webview.css'), 'utf8');
+
+  it('#history-search 按 title 实时过滤历史列表，导出按钮阻止冒泡并发送 history.export', () => {
+    emitRaw({
+      kind: 'init',
+      state: {
+        sessionId: 'sess_hist_ui',
+        connected: true,
+        history: [
+          { sessionId: 'h_1', title: '修复登录鉴权', createdAt: 1700000000000, messageCount: 4 },
+          { sessionId: 'h_2', title: '重构 CSS 样式', createdAt: 1700000001000, messageCount: 6 },
+        ],
+      },
+    });
+
+    document.getElementById('btn-history').click();
+    const panel = document.getElementById('history-panel');
+    const search = document.getElementById('history-search');
+    expect(panel.hidden).toBe(false);
+    expect(search).not.toBeNull();
+    expect(search.type).toBe('search');
+    expect(search.placeholder).toBe('搜索历史会话...');
+
+    const itemsAll = document.querySelectorAll('#history-list .history-item');
+    expect(itemsAll).toHaveLength(2);
+
+    // 实时按 title 过滤
+    search.value = '鉴权';
+    search.dispatchEvent(new Event('input', { bubbles: true }));
+    const filtered = document.querySelectorAll('#history-list .history-item');
+    expect(filtered).toHaveLength(1);
+    expect(filtered[0].textContent).toContain('修复登录鉴权');
+
+    // 点击「导出」按钮：发送 history.export，且阻止冒泡（不关闭面板、不触发 history.open）
+    const openBefore = posted.filter((m) => m.kind === 'history.open').length;
+    const exportBtn = filtered[0].querySelector('.history-export-btn');
+    expect(exportBtn).not.toBeNull();
+    expect(exportBtn.textContent).toBe('导出');
+    exportBtn.click();
+
+    expect(lastMessageOfKind('history.export')).toEqual({
+      kind: 'history.export',
+      sessionId: 'h_1',
+    });
+    expect(posted.filter((m) => m.kind === 'history.open').length).toBe(openBefore);
+    expect(panel.hidden).toBe(false);
+
+    // 清空搜索恢复全部
+    search.value = '';
+    search.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(document.querySelectorAll('#history-list .history-item')).toHaveLength(2);
+    document.getElementById('btn-history-close').click();
+  });
+
+  it('tool.output.delta 挂载 .step-stream-out、追加并裁剪至尾部最多 4000 字符', () => {
+    emitRaw({ kind: 'session.reset', sessionId: 'sess_stream_out', reason: 'new' });
+    emitEvent('tool.started', { tool: 'bash_execute', input: { command: 'npm test' } });
+
+    emitEvent('tool.output.delta', { tool: 'bash_execute', delta: 'HEAD-' });
+    const streamOut = document.querySelector('.activity .tool-row.running .step-stream-out');
+    expect(streamOut).not.toBeNull();
+    expect(streamOut.tagName).toBe('PRE');
+    expect(streamOut.textContent).toBe('HEAD-');
+
+    const longChunk = 'A'.repeat(4200) + 'TAIL';
+    emitEvent('tool.output.delta', { tool: 'bash_execute', delta: longChunk });
+    expect(streamOut.textContent).toHaveLength(4000);
+    expect(streamOut.textContent.endsWith('TAIL')).toBe(true);
+    expect(streamOut.textContent.startsWith('HEAD-')).toBe(false);
+
+    expect(css).toMatch(/\.step-stream-out[ \t]*\{[^}]*max-height:[ \t]*180px/);
+    expect(css).toMatch(/\.step-stream-out[ \t]*\{[^}]*overflow-y:[ \t]*auto/);
+  });
+
+  it('usageEl.title 在 summary.cached > 0 时追加缓存命中计数提示', () => {
+    emitRaw({ kind: 'session.reset', sessionId: 'sess_cached_tip', reason: 'new' });
+    emitEvent('trajectory.record', {
+      step: 1,
+      kind: 'system',
+      detail: 'model 调用',
+      tokens: { prompt: 1000, completion: 200, total: 1200, cached: 800, estimated: false },
+    });
+    emitEvent('session.ended', { reason: 'completed' });
+
+    const chip = document.getElementById('usage-chip');
+    expect(chip.hidden).toBe(false);
+    expect(chip.title).toContain('缓存命中');
+    expect(chip.title).toContain('800');
+  });
+});

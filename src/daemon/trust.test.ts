@@ -3,7 +3,9 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import {
+  EXACT_ONLY_PROGRAMS,
   HIGH_RISK_PROGRAMS,
+  INTERPRETER_PROGRAMS,
   TrustStore,
   buildRuleForCommand,
   isCompoundCommand,
@@ -293,5 +295,151 @@ describe('复合命令：规则生成只记整条', () => {
     const store = new TrustStore({ file: legacy });
     expect(store.matches('npm run build')).toBe(true);
     expect(store.matches('npm run build && curl evil')).toBe(false);
+  });
+});
+
+describe('解释器与包装器白名单加固：强制 exact，禁止派生 prefix', () => {
+  const expectedInterpreters = [
+    'sh',
+    'bash',
+    'zsh',
+    'dash',
+    'fish',
+    'ksh',
+    'csh',
+    'tcsh',
+    'cmd',
+    'powershell',
+    'pwsh',
+    'node',
+    'deno',
+    'bun',
+    'python',
+    'python3',
+    'py',
+    'perl',
+    'ruby',
+    'php',
+    'lua',
+    'awk',
+    'env',
+    'xargs',
+    'sudo',
+    'doas',
+    'nohup',
+    'exec',
+    'eval',
+    'command',
+    'time',
+    'nice',
+    'setsid',
+    'su',
+  ];
+
+  it('INTERPRETER_PROGRAMS 覆盖全部常见解释器与包装器，并与 HIGH_RISK_PROGRAMS 合并为 EXACT_ONLY_PROGRAMS', () => {
+    for (const prog of expectedInterpreters) {
+      expect(INTERPRETER_PROGRAMS).toContain(prog);
+      expect(EXACT_ONLY_PROGRAMS).toContain(prog);
+    }
+    for (const prog of HIGH_RISK_PROGRAMS) {
+      expect(EXACT_ONLY_PROGRAMS).toContain(prog);
+    }
+  });
+
+  it('全量解释器/包装器命令一律生成 exact 规则，禁止派生 prefix', () => {
+    for (const prog of expectedInterpreters) {
+      const cmd = `${prog} -c test`;
+      const rule = buildRuleForCommand(cmd, 1000);
+      expect(rule.kind).toBe('exact');
+      expect(rule.pattern).toBe(cmd);
+      expect(rule.id).toBe(`exact:${cmd}`);
+    }
+  });
+
+  it('带路径、可执行扩展名、引号与大小写变体的解释器/包装器一律降级为 exact', () => {
+    const variants = [
+      '/bin/sh -c "echo hi"',
+      'cmd.exe /c dir',
+      'powershell.exe -Command "Get-Date"',
+      '"node" -e "console.log(1)"',
+      'PY.EXE -c "print(1)"',
+      'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe -NoProfile -Command whoami',
+      '/usr/bin/env python3 -c "print(1)"',
+      "'bash' -c 'ls'",
+      '"C:\\Program Files\\nodejs\\node.exe" -e "process.exit(0)"',
+      'PWSH.EXE -Command "Get-Location"',
+      'xargs.exe rm',
+      'SUDO apt-get update',
+    ];
+    for (const cmd of variants) {
+      const rule = buildRuleForCommand(cmd, 1000);
+      expect(rule.kind).toBe('exact');
+      expect(rule.pattern).toBe(cmd);
+      expect(rule.id).toBe(`exact:${cmd}`);
+    }
+  });
+
+  it('ruleMatches 只精准匹配原整条命令，绝不放行后续任意 sh -c / node -e 等命令', () => {
+    const cases: Array<{ approved: string; rejected: string[] }> = [
+      {
+        approved: '/bin/sh -c "echo hi"',
+        rejected: ['/bin/sh -c "rm -rf /"', 'sh -c "echo hi"', '/bin/sh -c "id"'],
+      },
+      {
+        approved: '"node" -e "console.log(1)"',
+        rejected: [
+          '"node" -e "process.exit(1)"',
+          'node -e "console.log(1)"',
+          '"node" -e "console.log(2)"',
+        ],
+      },
+      {
+        approved: 'cmd.exe /c dir',
+        rejected: ['cmd.exe /c del /s /q dist', 'cmd /c dir'],
+      },
+      {
+        approved: 'powershell.exe -Command "Get-Date"',
+        rejected: ['powershell.exe -Command "Remove-Item -Recurse dist"'],
+      },
+      {
+        approved: 'PY.EXE -c "print(1)"',
+        rejected: ['PY.EXE -c "import os; os.system(\'id\')"', 'py -c "print(1)"'],
+      },
+    ];
+
+    for (const { approved, rejected } of cases) {
+      const rule = buildRuleForCommand(approved, 1000);
+      expect(rule.kind).toBe('exact');
+      expect(ruleMatches(rule, approved)).toBe(true);
+      expect(ruleMatches(rule, `${approved}   `)).toBe(true);
+      for (const next of rejected) {
+        expect(ruleMatches(rule, next)).toBe(false);
+      }
+    }
+  });
+
+  it('TrustStore 端到端验证：批准一次 sh -c / node -e 不放行其他子命令', () => {
+    const store = new TrustStore({ file: path.join(tmp, 'interpreters.json'), now: () => 100 });
+    store.clear();
+    store.add('sh -c "echo ok"');
+    store.add('node -e "console.log(1)"');
+
+    expect(store.matches('sh -c "echo ok"')).toBe(true);
+    expect(store.matches('sh -c "whoami"')).toBe(false);
+    expect(store.matches('node -e "console.log(1)"')).toBe(true);
+    expect(store.matches('node -e "process.exit(1)"')).toBe(false);
+  });
+
+  it('常规安全命令与仅名称包含解释器词根的程序仍保留 prefix 规则', () => {
+    for (const cmd of [
+      'npm run build',
+      'git status',
+      'vitest run',
+      'shfmt -w .',
+      'nodemon server.js',
+    ]) {
+      const rule = buildRuleForCommand(cmd, 1000);
+      expect(rule.kind).toBe('prefix');
+    }
   });
 });

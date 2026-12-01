@@ -23,6 +23,8 @@ export interface UsageSummary {
   prompt: number;
   completion: number;
   total: number;
+  /** 命中提示词缓存的 token 数（来自上游精确计数，无则 0） */
+  cached: number;
   /**
    * `true` = 这份用量是**本地估算**，不是上游计费口径。
    *
@@ -48,6 +50,7 @@ export function emptyUsageSummary(): UsageSummary {
     prompt: 0,
     completion: 0,
     total: 0,
+    cached: 0,
     estimated: false,
     tools: { calls: 0, failures: 0, avgMs: null },
     approvals: { requested: 0, denied: 0 },
@@ -80,6 +83,7 @@ export function summarizeTrajectory(records: readonly EventTrajectory[]): UsageS
       out.prompt += numberOr0(t.prompt);
       out.completion += numberOr0(t.completion);
       out.total += t.total;
+      out.cached += numberOr0((t as { cached?: unknown }).cached);
       // 只有明确写了 false 才算"上游给了精确计数"
       if (t.estimated === false) sawPrecise = true;
     }

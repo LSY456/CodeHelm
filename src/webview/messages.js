@@ -428,6 +428,43 @@ export function createMessages(ctx) {
     scrollBottom();
   }
 
+  const MAX_STREAM_OUT_CHARS = 4000;
+
+  function findActiveToolEntry(toolName) {
+    if (toolName) {
+      const q = state.toolRows.get(toolName);
+      if (q && q.length > 0) return q[q.length - 1];
+    }
+    const bashQ = state.toolRows.get('bash_execute');
+    if (bashQ && bashQ.length > 0) return bashQ[bashQ.length - 1];
+    let latest = null;
+    for (const q of state.toolRows.values()) {
+      if (q && q.length > 0) latest = q[q.length - 1];
+    }
+    return latest;
+  }
+
+  function appendToolOutputDelta(params) {
+    const delta = params && typeof params.delta === 'string' ? params.delta : '';
+    if (!delta) return;
+    const toolName = params && typeof params.tool === 'string' ? params.tool : '';
+    const entry = findActiveToolEntry(toolName);
+    if (!entry) return;
+    if (!entry.streamOut) {
+      const pre = el('pre', 'step-stream-out', '');
+      pre.addEventListener('click', (e) => e.stopPropagation());
+      entry.row.insertBefore(pre, entry.body);
+      entry.streamOut = pre;
+    }
+    const next = (entry.streamOut.textContent || '') + delta;
+    entry.streamOut.textContent =
+      next.length > MAX_STREAM_OUT_CHARS ? next.slice(-MAX_STREAM_OUT_CHARS) : next;
+    entry.streamOut.scrollTop = entry.streamOut.scrollHeight;
+    if (state.activityEl && !state.activityEl.classList.contains('collapsed')) {
+      scrollBottom();
+    }
+  }
+
   function updateToolRow(tool, executed) {
     const queue = state.toolRows.get(tool);
     if (!queue || queue.length === 0) return;
@@ -606,7 +643,14 @@ export function createMessages(ctx) {
       ),
     );
     usageSummaryEl.hidden = false;
-    api.setUsageChip(s);
+    const cachedTokens =
+      'cached' in s && typeof s.cached === 'number'
+        ? s.cached
+        : state.usageRecords.reduce((sum, r) => {
+            const c = r && r.tokens && r.tokens.cached;
+            return sum + (typeof c === 'number' && Number.isFinite(c) && c > 0 ? c : 0);
+          }, 0);
+    api.setUsageChip({ ...s, cached: cachedTokens });
   }
 
   // -------------------------------------------------------------------------
@@ -669,6 +713,7 @@ export function createMessages(ctx) {
     finishReasoning,
     resetTurn,
     addToolRow,
+    appendToolOutputDelta,
     updateToolRow,
     addTrajectory,
     renderUsage,

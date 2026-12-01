@@ -111,6 +111,45 @@ describe('summarizeTrajectory', () => {
     expect(s.calls).toBe(1);
     expect(s.prompt).toBe(0);
     expect(s.total).toBe(5);
+    expect(s.cached).toBe(0);
+  });
+
+  it('累加精确用量中的 cached 缓存命中数，并忽略非法 cached 值且兼容旧记录', () => {
+    const withCached = (
+      prompt: number,
+      completion: number,
+      total: number,
+      cached: unknown,
+      estimated = false,
+    ) =>
+      rec({
+        tokens: { prompt, completion, total, estimated, cached } as EventTrajectory['tokens'],
+      });
+
+    const s = summarizeTrajectory([
+      modelCall(100, true), // 旧记录：无 cached 字段
+      withCached(200, 30, 230, 120, false),
+      withCached(150, 20, 170, 80, false),
+      withCached(50, 10, 60, -10, false),
+      withCached(50, 10, 60, Number.NaN, false),
+      withCached(50, 10, 60, 'invalid', false),
+    ]);
+
+    expect(s.calls).toBe(6);
+    expect(s.cached).toBe(200);
+    expect(s.estimated).toBe(false);
+    expect(emptyUsageSummary().cached).toBe(0);
+  });
+
+  it('旧记录（无 estimated 与 cached 字段）保持按估算对待', () => {
+    const legacy = rec({
+      tokens: { prompt: 80, completion: 20, total: 100 },
+    });
+    const s = summarizeTrajectory([legacy]);
+    expect(s.calls).toBe(1);
+    expect(s.total).toBe(100);
+    expect(s.cached).toBe(0);
+    expect(s.estimated).toBe(true);
   });
 });
 

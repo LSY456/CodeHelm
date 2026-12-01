@@ -86,6 +86,14 @@ export interface ToolDefinition {
   parameters: Record<string, unknown>;
 }
 
+/** 单次模型调用返回的真实 token 用量（上游流式 usage 字段归一化）。 */
+export interface ModelUsage {
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+  cachedTokens?: number;
+}
+
 export interface ChatCompletionResult {
   /** 思维链文本（可为空） */
   reasoning: string;
@@ -93,6 +101,8 @@ export interface ChatCompletionResult {
   content: string;
   /** 原生工具调用（模型以 function calling / tool_use 发起时） */
   toolCalls?: ToolCall[];
+  /** 上游返回真实计数时的 token 用量（缺省表示未提供） */
+  usage?: ModelUsage;
 }
 
 export interface ChatStreamOptions {
@@ -366,6 +376,8 @@ export class OpenAICompatibleModel implements ChatModel {
   private readonly baseURL: string;
   private readonly apiKey: string;
   private readonly model: string;
+  /** 端点是否支持 `stream_options.include_usage`；遇到 400/422 拒收时自动降级并记住 */
+  private supportsStreamOptions = true;
 
   constructor(opts: OpenAIModelOptions) {
     this.baseURL = (opts.baseURL || DEFAULT_BASE_URL).replace(/\/+$/, '');
@@ -376,7 +388,6 @@ export class OpenAICompatibleModel implements ChatModel {
   async chat(messages: ChatMessage[], opts: ChatStreamOptions = {}): Promise<ChatCompletionResult> {
     const idle = withIdleTimeout(opts.signal, opts.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS);
     try {
-      let res: Response;
       const headers: Record<string, string> = {
         'content-type': 'application/json',
       };
@@ -384,26 +395,42 @@ export class OpenAICompatibleModel implements ChatModel {
       if (this.apiKey) {
         headers.authorization = `Bearer ${this.apiKey}`;
       }
-      try {
-        res = await fetch(`${this.baseURL}/chat/completions`, {
-          method: 'POST',
-          headers,
-          body: JSON.stringify(toOpenAIBody(this.model, messages, opts)),
-          signal: idle.signal,
-        });
-      } catch (err) {
-        throw describeFetchError(err, idle);
-      }
+      const userOnChunk = opts.onChunk ?? (() => {});
+      let streamed = false;
 
+      const send = async (includeStreamOptions: boolean): Promise<Response> => {
+        try {
+          return await fetch(`${this.baseURL}/chat/completions`, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify(toOpenAIBody(this.model, messages, opts, includeStreamOptions)),
+            signal: idle.signal,
+          });
+        } catch (err) {
+          throw describeFetchError(err, idle);
+        }
+      };
+
+      let res = await send(this.supportsStreamOptions);
       if (!res.ok || !res.body) {
         const body = await res.text().catch(() => '');
-        throw describeHttpError(res.status, body);
+        if (shouldDowngradeStreamOptions(this.supportsStreamOptions, streamed, res.status, body)) {
+          this.supportsStreamOptions = false;
+          res = await send(false);
+          if (!res.ok || !res.body) {
+            const retryBody = await res.text().catch(() => '');
+            throw describeHttpError(res.status, retryBody);
+          }
+        } else {
+          throw describeHttpError(res.status, body);
+        }
       }
-      const userOnChunk = opts.onChunk ?? (() => {});
+
       try {
         return await parseSSE(
           res.body as unknown as AsyncIterable<Uint8Array>,
           (c) => {
+            streamed = true;
             idle.onActivity(); // 每个增量重置空闲计时
             userOnChunk(c);
           },
@@ -567,7 +594,7 @@ function toAnthropicMessages(messages: ChatMessage[]): {
   return { system, messages: out };
 }
 
-/** 解析 Anthropic SSE 流，累积 thinking_delta（reasoning）、text_delta（content）与 tool_use 块并回调增量。 */
+/** 解析 Anthropic SSE 流，累积 thinking_delta（reasoning）、text_delta（content）、tool_use 块与真实 usage 并回调增量。 */
 async function parseAnthropicSSE(
   stream: AsyncIterable<Uint8Array>,
   onChunk: (chunk: StreamChunk) => void,
@@ -578,6 +605,7 @@ async function parseAnthropicSSE(
   let reasoning = '';
   let content = '';
   const toolUses = new Map<number, ToolCallAccumulator>();
+  const anthropicUsage: AnthropicUsageAccumulator = {};
 
   for await (const value of stream) {
     if (signal?.aborted) break; // P0-3：中断后立即停止消费
@@ -594,10 +622,16 @@ async function parseAnthropicSSE(
         const obj = JSON.parse(data) as {
           type?: string;
           index?: number;
+          message?: { usage?: unknown };
+          usage?: unknown;
           content_block?: { type?: string; id?: string; name?: string };
           delta?: { type?: string; text?: string; thinking?: string; partial_json?: string };
         };
-        if (obj.type === 'content_block_start' && obj.content_block?.type === 'tool_use') {
+        if (obj.type === 'message_start') {
+          collectAnthropicUsage(anthropicUsage, obj.message?.usage);
+        } else if (obj.type === 'message_delta') {
+          collectAnthropicUsage(anthropicUsage, obj.usage);
+        } else if (obj.type === 'content_block_start' && obj.content_block?.type === 'tool_use') {
           toolUses.set(obj.index ?? 0, {
             id: obj.content_block.id ?? '',
             name: obj.content_block.name ?? '',
@@ -635,6 +669,8 @@ async function parseAnthropicSSE(
   const result: ChatCompletionResult = { reasoning, content };
   const nativeCalls = assembleToolCalls(toolUses);
   if (nativeCalls) result.toolCalls = nativeCalls;
+  const usage = buildAnthropicUsage(anthropicUsage);
+  if (usage) result.usage = usage;
   return result;
 }
 
@@ -683,16 +719,32 @@ export function createModel(opts: ProviderModelOptions): ChatModel {
   return new OpenAICompatibleModel({ baseURL, apiKey: opts.apiKey, model: opts.model });
 }
 
+/** 判定 OpenAI 兼容端点是否因不支持 `stream_options.include_usage` 而返回 400/422，需要降级重试。 */
+function shouldDowngradeStreamOptions(
+  supportsStreamOptions: boolean,
+  streamed: boolean,
+  status: number,
+  rawBody: string,
+): boolean {
+  return (
+    supportsStreamOptions &&
+    !streamed &&
+    (status === 400 || status === 422) &&
+    /stream_options|include_usage/i.test(rawBody)
+  );
+}
+
 /** 构建 OpenAI 兼容 chat/completions 请求体（含原生 tools）。 */
 function toOpenAIBody(
   model: string,
   messages: ChatMessage[],
   opts: ChatStreamOptions,
+  includeStreamOptions = true,
 ): Record<string, unknown> {
   const body: Record<string, unknown> = {
     model,
     stream: true,
-    stream_options: { include_usage: false },
+    ...(includeStreamOptions ? { stream_options: { include_usage: true } } : {}),
     messages: toOpenAIMessages(messages),
     temperature: opts.temperature ?? DEFAULT_TEMPERATURE,
   };
@@ -809,7 +861,88 @@ function assembleToolCalls(accs: Map<number, ToolCallAccumulator>): ToolCall[] |
     .map(([, acc]) => ({ tool: acc.name, input: parseArgsJson(acc.args), id: acc.id }));
 }
 
-/** 解析 OpenAI 兼容 SSE 流，累积 reasoning_content、content 与 tool_calls 增量并回调。 */
+function toNonNegativeNumber(v: unknown): number | undefined {
+  return typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : undefined;
+}
+
+interface OpenAIRawUsage {
+  prompt_tokens?: unknown;
+  completion_tokens?: unknown;
+  total_tokens?: unknown;
+  prompt_tokens_details?: { cached_tokens?: unknown } | null;
+  prompt_cache_hit_tokens?: unknown;
+}
+
+function parseOpenAIUsage(raw: unknown): ModelUsage | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const u = raw as OpenAIRawUsage;
+  const prompt = toNonNegativeNumber(u.prompt_tokens);
+  const completion = toNonNegativeNumber(u.completion_tokens);
+  const total = toNonNegativeNumber(u.total_tokens);
+  if (prompt === undefined && completion === undefined && total === undefined) return undefined;
+  const promptTokens = prompt ?? 0;
+  const completionTokens = completion ?? 0;
+  const totalTokens = total ?? promptTokens + completionTokens;
+  const cachedTokens =
+    toNonNegativeNumber(u.prompt_tokens_details?.cached_tokens) ??
+    toNonNegativeNumber(u.prompt_cache_hit_tokens);
+  return cachedTokens !== undefined
+    ? { promptTokens, completionTokens, totalTokens, cachedTokens }
+    : { promptTokens, completionTokens, totalTokens };
+}
+
+interface AnthropicUsageAccumulator {
+  inputTokens?: number;
+  outputTokens?: number;
+  cacheReadTokens?: number;
+  cacheCreationTokens?: number;
+}
+
+function collectAnthropicUsage(acc: AnthropicUsageAccumulator, raw: unknown): void {
+  if (!raw || typeof raw !== 'object') return;
+  const u = raw as {
+    input_tokens?: unknown;
+    output_tokens?: unknown;
+    cache_read_input_tokens?: unknown;
+    cache_creation_input_tokens?: unknown;
+  };
+  const input = toNonNegativeNumber(u.input_tokens);
+  const output = toNonNegativeNumber(u.output_tokens);
+  const cacheRead = toNonNegativeNumber(u.cache_read_input_tokens);
+  const cacheCreation = toNonNegativeNumber(u.cache_creation_input_tokens);
+  if (input !== undefined) acc.inputTokens = input;
+  if (output !== undefined) acc.outputTokens = output;
+  if (cacheRead !== undefined) acc.cacheReadTokens = cacheRead;
+  if (cacheCreation !== undefined) acc.cacheCreationTokens = cacheCreation;
+}
+
+function buildAnthropicUsage(acc: AnthropicUsageAccumulator): ModelUsage | undefined {
+  if (
+    acc.inputTokens === undefined &&
+    acc.outputTokens === undefined &&
+    acc.cacheReadTokens === undefined &&
+    acc.cacheCreationTokens === undefined
+  ) {
+    return undefined;
+  }
+  const promptTokens =
+    (acc.inputTokens ?? 0) + (acc.cacheReadTokens ?? 0) + (acc.cacheCreationTokens ?? 0);
+  const completionTokens = acc.outputTokens ?? 0;
+  return acc.cacheReadTokens !== undefined
+    ? {
+        promptTokens,
+        completionTokens,
+        totalTokens: promptTokens + completionTokens,
+        cachedTokens: acc.cacheReadTokens,
+      }
+    : {
+        promptTokens,
+        completionTokens,
+        totalTokens: promptTokens + completionTokens,
+      };
+}
+
+/** 解析 OpenAI 兼容 SSE 流，累积 reasoning_content、content、tool_calls 增量与真实 usage 并回调。 */
 async function parseSSE(
   stream: AsyncIterable<Uint8Array>,
   onChunk: (chunk: StreamChunk) => void,
@@ -820,6 +953,7 @@ async function parseSSE(
   let reasoning = '';
   let content = '';
   const toolCalls = new Map<number, ToolCallAccumulator>();
+  let usage: ModelUsage | undefined;
 
   for await (const value of stream) {
     // P0-3：被中断（取消 / 空闲超时）时立即停止消费，不再解析后续增量
@@ -845,7 +979,11 @@ async function parseSSE(
               }>;
             };
           }>;
+          usage?: unknown;
         };
+        // OpenAI 流式末帧（仅含 usage）中 choices 可能为空数组或无 delta，必须在跳过 delta 前解析
+        const parsedUsage = parseOpenAIUsage(obj.usage);
+        if (parsedUsage) usage = parsedUsage;
         const delta = obj.choices?.[0]?.delta;
         if (!delta) continue;
         const r = typeof delta.reasoning_content === 'string' ? delta.reasoning_content : '';
@@ -879,6 +1017,7 @@ async function parseSSE(
   const result: ChatCompletionResult = { reasoning, content };
   const nativeCalls = assembleToolCalls(toolCalls);
   if (nativeCalls) result.toolCalls = nativeCalls;
+  if (usage) result.usage = usage;
   return result;
 }
 
@@ -894,6 +1033,8 @@ export interface FakeTurn {
   toolcall?: { tool: string; input: Record<string, unknown> };
   /** 原生工具调用（function calling / tool_use，带 id） */
   toolCalls?: ToolCall[];
+  /** 可选：模拟上游返回真实 token 用量 */
+  usage?: ModelUsage;
 }
 
 export type FakeResponder = (messages: ChatMessage[]) => FakeTurn;
@@ -921,7 +1062,9 @@ export class FakeChatModel implements ChatModel {
       if (opts.signal?.aborted) break;
       opts.onChunk?.({ type: 'content', text: ch });
     }
-    return { reasoning, content, toolCalls: turn.toolCalls };
+    const result: ChatCompletionResult = { reasoning, content, toolCalls: turn.toolCalls };
+    if (turn.usage) result.usage = turn.usage;
+    return result;
   }
 }
 

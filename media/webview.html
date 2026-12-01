@@ -225,6 +225,8 @@
         aria-label="引用上下文"
         hidden
       ></div>
+      <!-- `/` 斜杠命令补全浮层：紧贴输入框上方，与 `@` 菜单互斥 -->
+      <div id="slash-menu" class="slash-menu" role="listbox" aria-label="斜杠命令" hidden></div>
       <!-- 对话模式浮层：固定挂在输入框左下角模式按钮上方 -->
       <div id="mode-popover" class="mode-popover" role="menu" aria-label="选择对话模式" hidden>
         <button
@@ -534,6 +536,16 @@
           </button>
         </div>
         <div class="sheet-body">
+          <div class="history-search-wrap">
+            <input
+              id="history-search"
+              class="history-search"
+              type="search"
+              placeholder="搜索历史会话..."
+              aria-label="搜索历史会话"
+              spellcheck="false"
+            />
+          </div>
           <div id="history-list"></div>
         </div>
       </div>

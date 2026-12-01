@@ -18,6 +18,7 @@ import {
   extractMentionTrigger,
   stripMentionTrigger,
 } from '../mentionSupport.ts';
+import { extractSlashTrigger, filterSlashCommands, parseSlashInput } from './slashCommands.js';
 
 /**
  * 处理前的源文件上限。它**不是**协议限额，只是"别把一张 80MB 的原图读进内存再解码"的护栏；
@@ -43,6 +44,7 @@ export function createComposer(ctx) {
     btnWorktreeMode,
     composerHint,
     mentionMenu,
+    slashMenu,
     mentionStaging,
   } = dom;
 
@@ -277,12 +279,121 @@ export function createComposer(ctx) {
     renderStaging();
   }
 
-  /** 会话级重置时清空图片与 `@` 引用现场。 */
+  /** 会话级重置时清空图片与 `@` / `/` 引用现场。 */
   function clearComposer() {
     clearStagedImages();
     state.sentImagePreviews.clear();
     clearStagedMentions();
     closeMentionMenu();
+    closeSlashMenu();
+  }
+
+  // -------------------------------------------------------------------------
+  // `/` 斜杠命令补全
+  // -------------------------------------------------------------------------
+
+  function closeSlashMenu() {
+    state.slashTrigger = null;
+    state.slashItems = [];
+    state.slashActiveIdx = 0;
+    if (slashMenu) {
+      slashMenu.hidden = true;
+      slashMenu.textContent = '';
+    }
+  }
+
+  function isSlashMenuOpen() {
+    return !!(slashMenu && !slashMenu.hidden && state.slashItems.length > 0);
+  }
+
+  function renderSlashResults(items) {
+    if (!slashMenu || !state.slashTrigger) return;
+    const list = Array.isArray(items) ? items : [];
+    state.slashItems = list;
+    state.slashActiveIdx = 0;
+    slashMenu.textContent = '';
+    if (list.length === 0) {
+      slashMenu.hidden = true;
+      return;
+    }
+    list.forEach((item, idx) => {
+      const row = el('button', 'slash-item' + (idx === 0 ? ' active' : ''));
+      row.type = 'button';
+      row.setAttribute('role', 'option');
+      row.setAttribute('aria-selected', idx === 0 ? 'true' : 'false');
+      row.dataset.command = item.name;
+      row.appendChild(el('span', 'slash-item-name', item.name));
+      if (item.argHint) row.appendChild(el('span', 'slash-item-hint', item.argHint));
+      row.appendChild(el('span', 'slash-item-desc', item.description));
+      row.addEventListener('mousedown', (e) => {
+        e.preventDefault();
+        selectSlashItem(item, { execute: true });
+      });
+      slashMenu.appendChild(row);
+    });
+    slashMenu.hidden = false;
+  }
+
+  function updateSlashActive(delta) {
+    if (!isSlashMenuOpen() || !slashMenu) return;
+    const count = state.slashItems.length;
+    state.slashActiveIdx = (state.slashActiveIdx + delta + count) % count;
+    const rows = slashMenu.querySelectorAll('.slash-item');
+    rows.forEach((r, i) => {
+      const active = i === state.slashActiveIdx;
+      r.classList.toggle('active', active);
+      r.setAttribute('aria-selected', active ? 'true' : 'false');
+      if (active && typeof r.scrollIntoView === 'function') {
+        r.scrollIntoView({ block: 'nearest' });
+      }
+    });
+  }
+
+  function selectSlashItem(item, opts) {
+    if (!item) return;
+    const shouldExecute =
+      !!(opts && opts.execute) &&
+      (!item.argHint || inputEl.value.trim().toLowerCase() === item.name);
+    if (shouldExecute) {
+      tryHandleSlashCommand(item.name);
+      inputEl.focus();
+      return;
+    }
+    const filled = item.name + (item.argHint ? ' ' : '');
+    inputEl.value = filled;
+    if (typeof inputEl.setSelectionRange === 'function') {
+      inputEl.setSelectionRange(filled.length, filled.length);
+    }
+    autosizeInput();
+    closeSlashMenu();
+    inputEl.focus();
+  }
+
+  function handleSlashKeydown(e) {
+    if (!slashMenu || slashMenu.hidden) return false;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      closeSlashMenu();
+      return true;
+    }
+    if (!isSlashMenuOpen()) return false;
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      updateSlashActive(1);
+      return true;
+    }
+    if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      updateSlashActive(-1);
+      return true;
+    }
+    if ((e.key === 'Enter' || e.key === 'Tab') && !e.isComposing) {
+      e.preventDefault();
+      selectSlashItem(state.slashItems[state.slashActiveIdx], { execute: e.key === 'Enter' });
+      return true;
+    }
+    return false;
   }
 
   // -------------------------------------------------------------------------
@@ -374,6 +485,7 @@ export function createComposer(ctx) {
 
   function renderMentionResults(params) {
     if (!mentionMenu || !state.mentionTrigger) return;
+    closeSlashMenu();
     const items = Array.isArray(params && params.items) ? params.items : [];
     state.mentionItems = items;
     state.mentionActiveIdx = 0;
@@ -431,6 +543,14 @@ export function createComposer(ctx) {
     autosizeInput();
     const caret =
       typeof inputEl.selectionStart === 'number' ? inputEl.selectionStart : inputEl.value.length;
+    const slashTrigger = extractSlashTrigger(inputEl.value, caret);
+    if (slashTrigger) {
+      closeMentionMenu();
+      state.slashTrigger = slashTrigger;
+      renderSlashResults(filterSlashCommands(slashTrigger.query));
+      return;
+    }
+    closeSlashMenu();
     const trigger = extractMentionTrigger(inputEl.value, caret);
     if (!trigger) {
       closeMentionMenu();
@@ -474,6 +594,7 @@ export function createComposer(ctx) {
 
   /** 工具栏 `@` 按钮：在光标处插入 `@` 并立即弹出引用菜单。 */
   function triggerMentionFromButton() {
+    closeSlashMenu();
     if (mentionMenu && !mentionMenu.hidden) {
       closeMentionMenu();
       inputEl.focus();
@@ -496,14 +617,12 @@ export function createComposer(ctx) {
   // 发送 / 取消 / 计划开关
   // -------------------------------------------------------------------------
 
-  function send() {
-    closeMentionMenu();
-    const text = inputEl.value.trim();
+  function dispatchPrompt(promptText, modeFlags) {
     const images = collectStagedImages();
     const mentions = state.stagedMentions.slice();
     // 允许"只发图不写字"：粘一张报错截图然后直接回车是很常见的用法，
     // 要求必须凑一句文字只会让人把图存下来再翻回去贴。
-    if ((!text && images.length === 0) || state.running) {
+    if ((!promptText && images.length === 0) || state.running) {
       state.inFlightImageIds = [];
       return;
     }
@@ -514,12 +633,76 @@ export function createComposer(ctx) {
     // 不在本地回显：扩展侧会带上下文 chip 回发 user.message，避免出现两条重复消息
     vscode.postMessage({
       kind: 'send',
-      prompt: text,
-      planMode: state.planModeEnabled,
-      ...(state.devModeEnabled ? { devMode: true } : {}),
+      prompt: promptText,
+      ...modeFlags,
       ...(state.worktreeModeEnabled ? { worktree: true } : {}),
       images,
       ...(mentions.length ? { mentions } : {}),
+    });
+  }
+
+  function tryHandleSlashCommand(rawText) {
+    const parsed = parseSlashInput(rawText);
+    if (!parsed) return false;
+    const { command, args } = parsed;
+    if (command === '/plan' || command === '/dev') {
+      if (!args) {
+        const mode = command === '/plan' ? 'plan' : 'dev';
+        setComposerMode(mode);
+        inputEl.value = '';
+        autosizeInput();
+        closeSlashMenu();
+        showComposerNotice(
+          mode === 'plan'
+            ? '已切换到计划模式：先出方案、批准后执行'
+            : '已切换到开发模式：只读与测试命令自动放行',
+        );
+        return true;
+      }
+      closeSlashMenu();
+      dispatchPrompt(args, {
+        planMode: command === '/plan',
+        devMode: command === '/dev',
+      });
+      return true;
+    }
+
+    inputEl.value = '';
+    autosizeInput();
+    closeSlashMenu();
+    switch (command) {
+      case '/clear':
+        vscode.postMessage({ kind: 'session.new' });
+        return true;
+      case '/rollback':
+        vscode.postMessage({ kind: 'rollback.session', sessionId: state.currentSessionId });
+        return true;
+      case '/rules':
+        vscode.postMessage({ kind: 'slash.rules' });
+        return true;
+      case '/compact':
+        vscode.postMessage({ kind: 'slash.compact', sessionId: state.currentSessionId });
+        return true;
+      case '/export':
+        vscode.postMessage({ kind: 'history.export', sessionId: state.currentSessionId });
+        return true;
+      default:
+        return false;
+    }
+  }
+
+  function send() {
+    closeMentionMenu();
+    closeSlashMenu();
+    const text = inputEl.value.trim();
+    if (state.running) {
+      state.inFlightImageIds = [];
+      return;
+    }
+    if (text && tryHandleSlashCommand(text)) return;
+    dispatchPrompt(text, {
+      planMode: state.planModeEnabled,
+      ...(state.devModeEnabled ? { devMode: true } : {}),
     });
   }
 
@@ -560,6 +743,7 @@ export function createComposer(ctx) {
     if (!modePopover) return;
     const willOpen = modePopover.hidden;
     api.closeMentionMenu();
+    closeSlashMenu();
     if (api.closeModelPopover) api.closeModelPopover();
     modePopover.hidden = !willOpen;
     if (btnModeMenu) btnModeMenu.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
@@ -652,9 +836,12 @@ export function createComposer(ctx) {
     clearComposer,
     renderMentionResults,
     handleComposerInput,
+    handleSlashKeydown,
     handleMentionKeydown,
     triggerMentionFromButton,
     closeMentionMenu,
+    closeSlashMenu,
+    tryHandleSlashCommand,
     send,
     cancel,
     setComposerMode,
