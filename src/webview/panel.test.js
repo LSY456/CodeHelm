@@ -2534,6 +2534,21 @@ describe('实机 UI 体验与主题适配', () => {
     expect(css).toMatch(/button[ \t]*\{[^}]*white-space:[ \t]*nowrap/);
   });
 
+  it('输入框空态清掉内联高度，交回 CSS 单行高度', () => {
+    const input = document.getElementById('input');
+    // 模拟上一次量高留下的内联高度：空输入重排时必须清掉，
+    // 否则面板重建 / 度量滞后时 input 会停在 180px 上限，输入区占到半个屏。
+    input.style.height = '180px';
+    input.value = '';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(input.style.height).toBe('');
+
+    // 有内容时仍按内容量高（jsdom 没有布局，scrollHeight 恒 0，这里只验证会写回像素值）
+    input.value = '一行内容';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(input.style.height).toMatch(/^\d+px$/);
+  });
+
   it('连续无元信息 reasoning 迹线在前端自动合并为单行，不再刷爆滚动条', () => {
     emitRaw({ kind: 'session.reset', sessionId: 'sess_traj_merge', reason: 'new' });
     emitEvent('trajectory.record', { step: 1, kind: 'system', detail: 'start' });
