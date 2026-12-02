@@ -503,7 +503,7 @@
     "vscode:prepublish": "npm run build"
   },
   "dependencies": {
-    "ws": "^8.18.0"
+    "ws": "^8.23.1"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

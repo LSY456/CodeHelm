@@ -134,7 +134,10 @@ describe('webBridge 端到端集成测试', () => {
     for (const h of bridgeHandles) h.close();
     await new Promise<void>((resolve) => wss.close(() => resolve()));
     await daemon.close();
-    fs.rmSync(tmpDir, { recursive: true, force: true });
+    // Windows 上 daemon 侧仍有异步落盘（`.codehelm/` 下的轨迹与会话记录），
+    // 删目录时可能刚好有文件被创建 → rmdir 抛 ENOTEMPTY。Node 的 rmSync 对
+    // ENOTEMPTY/EPERM/EBUSY 会按 maxRetries 重试，这里留 10 次 × 50ms 的余量。
+    fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   });
 
   async function connectClient(): Promise<TestBrowserClient> {
