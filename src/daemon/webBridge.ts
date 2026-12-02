@@ -212,14 +212,18 @@ function sanitizeSettingsPatch(
   return out;
 }
 
-export function attachWebBridge(clientWs: WebSocket, opts: WebBridgeOptions): { close(): void } {
+export function attachWebBridge(
+  clientWs: WebSocket,
+  opts: WebBridgeOptions,
+): { close(): Promise<void> } {
   let activeWorkspaceRoot = opts.workspaceRoot;
   let recentWorkspaces = opts.recentWorkspaces ? [...opts.recentWorkspaces] : [];
   const roots = opts.workspaceRoots?.length ? [...opts.workspaceRoots] : [opts.workspaceRoot];
   const configStore = opts.configStore ?? createMemoryConfigStore();
-  const history = new SessionHistoryStore(
-    new FileMemento(path.join(opts.workspaceRoot, '.codehelm', 'history.json')),
+  const historyMemento = new FileMemento(
+    path.join(opts.workspaceRoot, '.codehelm', 'history.json'),
   );
+  const history = new SessionHistoryStore(historyMemento);
   const pendingPatches = new Map<string, EventFilePatchPending>();
   let pendingCompactSummary: { sessionId: string; summary: string } | undefined;
   let catalogCache: ModelCatalogCache | undefined;
@@ -1612,16 +1616,19 @@ export function attachWebBridge(clientWs: WebSocket, opts: WebBridgeOptions): { 
     });
   });
 
-  function close(): void {
+  async function close(): Promise<void> {
     if (closed) return;
     closed = true;
     rejectAllRpc(new Error('桥接已关闭'));
     if (daemonWs.readyState === WebSocket.OPEN || daemonWs.readyState === WebSocket.CONNECTING) {
       daemonWs.close();
     }
+    // 历史索引是「先写 .tmp 再 rename」的异步串行队列：调用方的下一步往往就是删工作区目录，
+    // 不等队列排空就会撞车 —— Windows 上表现为 ENOTEMPTY（目录刚被写入又立刻 rmdir）。
+    await historyMemento.flush();
   }
 
-  clientWs.on('close', close);
+  clientWs.on('close', () => void close());
 
   return { close };
 }

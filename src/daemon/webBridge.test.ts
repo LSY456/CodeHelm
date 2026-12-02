@@ -131,12 +131,12 @@ describe('webBridge 端到端集成测试', () => {
   });
 
   afterEach(async () => {
-    for (const h of bridgeHandles) h.close();
+    // close() 现在会等历史写队列落定，必须等它全部完成再删目录
+    await Promise.all(bridgeHandles.map((h) => h.close()));
     await new Promise<void>((resolve) => wss.close(() => resolve()));
     await daemon.close();
-    // Windows 上 daemon 侧仍有异步落盘（`.codehelm/` 下的轨迹与会话记录），
-    // 删目录时可能刚好有文件被创建 → rmdir 抛 ENOTEMPTY。Node 的 rmSync 对
-    // ENOTEMPTY/EPERM/EBUSY 会按 maxRetries 重试，这里留 10 次 × 50ms 的余量。
+    // 兜底：Windows 上删目录仍可能与深处的落盘撞车，rmSync 对 ENOTEMPTY/EPERM/EBUSY 会按
+    // maxRetries 重试（10 次 × 50ms）。
     fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   });
 
@@ -469,5 +469,18 @@ describe('webBridge 端到端集成测试', () => {
       await client.close();
       fs.rmSync(altDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     }
+  });
+
+  it('close() 返回可等待的 Promise，重复调用幂等', async () => {
+    const client = await connectClient();
+    await client.close();
+    const handle = bridgeHandles[bridgeHandles.length - 1];
+    expect(handle).toBeTruthy();
+
+    const closing = handle.close();
+    // 关桥接要等历史写队列落定才算结束，调用方必须能 await（否则删目录时撞车）
+    expect(closing).toBeInstanceOf(Promise);
+    await expect(closing).resolves.toBeUndefined();
+    await expect(handle.close()).resolves.toBeUndefined();
   });
 });
