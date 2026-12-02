@@ -20,6 +20,7 @@ import { createCards } from '../src/webview/cards.js';
 import { createHistory } from '../src/webview/history.js';
 import { createComposer } from '../src/webview/composer.js';
 import { createEvents } from '../src/webview/events.js';
+import { createWebDiff } from '../src/webview/webDiff.js';
 
 (function () {
   'use strict';
@@ -35,6 +36,7 @@ import { createEvents } from '../src/webview/events.js';
   Object.assign(api, createHistory(ctx));
   Object.assign(api, createComposer(ctx));
   Object.assign(api, createEvents(ctx));
+  Object.assign(api, createWebDiff(ctx));
 
   const { vscode, dom } = ctx;
   const {
@@ -304,9 +306,13 @@ import { createEvents } from '../src/webview/events.js';
     );
   }
 
-  // Esc：优先关闭浮层（/ 菜单 / @ 菜单 / 模型切换 / 覆盖面板），其次停止正在进行的会话
+  // Esc：优先关闭浮层（Diff 审阅浮层 / 斜杠菜单 / @ 菜单 / 模型切换 / 覆盖面板），其次停止正在进行的会话
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
+    if (api.isWebDiffOpen && api.isWebDiffOpen()) {
+      api.closeWebDiff();
+      return;
+    }
     if (dom.slashMenu && !dom.slashMenu.hidden) {
       api.closeSlashMenu();
       return;

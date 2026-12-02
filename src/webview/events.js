@@ -182,6 +182,12 @@ export function createEvents(ctx) {
       case 'worktree.list':
         api.renderWorktreeOrphans(params && params.worktrees);
         break;
+      case 'web.diff.open':
+        api.openWebDiff?.(params);
+        break;
+      case 'history.exported':
+        api.downloadExportedMarkdown?.(params);
+        break;
       case 'error':
         api.setRunning(false);
         api.addError(params.message);
@@ -193,44 +199,57 @@ export function createEvents(ctx) {
     }
   }
 
+  function handleMessage(rawMsg) {
+    const msg = rawMsg || {};
+    switch (msg.kind) {
+      case 'status':
+        api.setStatus(msg.status, msg.detail);
+        break;
+      case 'init':
+        if (msg.state && msg.state.locale) api.setLocale(msg.state.locale);
+        api.setSession(msg.state && msg.state.sessionId);
+        api.setAgentInfo(msg.state);
+        api.setTrustGate(msg.state && msg.state.trust);
+        if (msg.state && typeof msg.state.worktreeDefault === 'boolean') {
+          api.setWorktreeMode(msg.state.worktreeDefault);
+        }
+        api.setWorktreeInfo(msg.state && msg.state.worktree ? msg.state.worktree : null);
+        if (msg.state && msg.state.connected) api.setStatus('connected', '');
+        api.renderHistory(msg.state && msg.state.history);
+        restorePending(msg.state && msg.state.pending);
+        break;
+      case 'session.reset':
+        resetForSession(msg.sessionId, msg.reason);
+        if (msg.worktree) api.setWorktreeInfo(msg.worktree);
+        break;
+      case 'event':
+        // 单条事件抛错**绝不能静默吞掉**：此前异常直接冒泡出 message 回调，被浏览器丢掉，
+        // 表现是"某条事件之后界面就没反应了"——协议漂移被掩盖成"UI 坏了"，无从归因。
+        // 这里兜住并把方法名 + 错误回报扩展侧（落 OutputChannel），排障才有线索。
+        try {
+          handleEvent(msg.method, msg.params);
+        } catch (err) {
+          reportDiag('warn', msg.method, err && err.message ? String(err.message) : String(err));
+        }
+        break;
+      default:
+        break;
+    }
+  }
+
   function installEventBridge() {
-    window.addEventListener('message', (e) => {
-      const msg = e.data || {};
-      switch (msg.kind) {
-        case 'status':
-          api.setStatus(msg.status, msg.detail);
-          break;
-        case 'init':
-          if (msg.state && msg.state.locale) api.setLocale(msg.state.locale);
-          api.setSession(msg.state && msg.state.sessionId);
-          api.setAgentInfo(msg.state);
-          api.setTrustGate(msg.state && msg.state.trust);
-          if (msg.state && typeof msg.state.worktreeDefault === 'boolean') {
-            api.setWorktreeMode(msg.state.worktreeDefault);
-          }
-          api.setWorktreeInfo(msg.state && msg.state.worktree ? msg.state.worktree : null);
-          if (msg.state && msg.state.connected) api.setStatus('connected', '');
-          api.renderHistory(msg.state && msg.state.history);
-          restorePending(msg.state && msg.state.pending);
-          break;
-        case 'session.reset':
-          resetForSession(msg.sessionId, msg.reason);
-          if (msg.worktree) api.setWorktreeInfo(msg.worktree);
-          break;
-        case 'event':
-          // 单条事件抛错**绝不能静默吞掉**：此前异常直接冒泡出 message 回调，被浏览器丢掉，
-          // 表现是"某条事件之后界面就没反应了"——协议漂移被掩盖成"UI 坏了"，无从归因。
-          // 这里兜住并把方法名 + 错误回报扩展侧（落 OutputChannel），排障才有线索。
-          try {
-            handleEvent(msg.method, msg.params);
-          } catch (err) {
-            reportDiag('warn', msg.method, err && err.message ? String(err.message) : String(err));
-          }
-          break;
-        default:
-          break;
-      }
-    });
+    if (ctx.transport && typeof ctx.transport.subscribe === 'function') {
+      return ctx.transport.subscribe((msg) => {
+        handleMessage(msg);
+      });
+    }
+    const listener = (e) => {
+      handleMessage(e && e.data ? e.data : {});
+    };
+    window.addEventListener('message', listener);
+    return () => {
+      window.removeEventListener('message', listener);
+    };
   }
 
   return { handleEvent, installEventBridge, clearMessages, resetForSession, restorePending };

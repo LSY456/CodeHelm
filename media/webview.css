@@ -2614,3 +2614,246 @@ button.icon-btn.has-badge {
   background: var(--codehelm-hover);
   color: var(--codehelm-fg);
 }
+
+/* =======================================================================
+ * Spec 004：独立浏览器工作台主题兜底、宽屏自适应与轻量行级 Diff 审阅器
+ * ===================================================================== */
+
+/* 独立浏览器宿主深色默认变量兜底（仅作用域在 body.codehelm-web，绝不覆盖 VS Code 主题变量） */
+body.codehelm-web {
+  color-scheme: dark;
+  --codehelm-bg: #16181d;
+  --codehelm-bg-raised: #1e2128;
+  --codehelm-bg-sunken: #111317;
+  --codehelm-fg: #e4e7ec;
+  --codehelm-fg-dim: #9aa3b2;
+  --codehelm-line: rgba(255, 255, 255, 0.12);
+  --codehelm-line-soft: rgba(255, 255, 255, 0.08);
+  --codehelm-hover: rgba(255, 255, 255, 0.08);
+  --codehelm-field-bg: #111317;
+  --codehelm-field-line: rgba(255, 255, 255, 0.16);
+  --codehelm-accent: #2f81f7;
+  --codehelm-accent-fg: #ffffff;
+  --codehelm-link: #58a6ff;
+  --codehelm-ok: #3fb950;
+  --codehelm-warn: #d29922;
+  --codehelm-err: #f85149;
+  --codehelm-focus: #58a6ff;
+  --codehelm-user-bubble: rgba(47, 129, 247, 0.18);
+  --codehelm-user-bubble-line: rgba(88, 166, 255, 0.35);
+  --codehelm-badge-bg: rgba(255, 255, 255, 0.14);
+  --codehelm-badge-fg: #e4e7ec;
+  --codehelm-ok-bg: rgba(63, 185, 80, 0.15);
+  --codehelm-warn-bg: rgba(210, 153, 34, 0.15);
+  --codehelm-err-bg: rgba(248, 81, 73, 0.14);
+  --codehelm-state-tag-fg: #111317;
+  --codehelm-backdrop: rgba(0, 0, 0, 0.48);
+  font-family:
+    system-ui,
+    -apple-system,
+    'Segoe UI',
+    'Microsoft YaHei',
+    sans-serif;
+  font-size: 13px;
+}
+
+@media (prefers-color-scheme: light) {
+  body.codehelm-web {
+    color-scheme: light;
+    --codehelm-bg: #f6f8fa;
+    --codehelm-bg-raised: #ffffff;
+    --codehelm-bg-sunken: #eef1f5;
+    --codehelm-fg: #1f2328;
+    --codehelm-fg-dim: #59636e;
+    --codehelm-line: rgba(31, 35, 40, 0.14);
+    --codehelm-line-soft: rgba(31, 35, 40, 0.08);
+    --codehelm-hover: rgba(31, 35, 40, 0.06);
+    --codehelm-field-bg: #ffffff;
+    --codehelm-field-line: rgba(31, 35, 40, 0.18);
+    --codehelm-accent: #0969da;
+    --codehelm-accent-fg: #ffffff;
+    --codehelm-link: #0969da;
+    --codehelm-ok: #1a7f37;
+    --codehelm-warn: #9a6700;
+    --codehelm-err: #cf222e;
+    --codehelm-focus: #0969da;
+    --codehelm-user-bubble: rgba(9, 105, 218, 0.1);
+    --codehelm-user-bubble-line: rgba(9, 105, 218, 0.28);
+    --codehelm-badge-bg: rgba(31, 35, 40, 0.08);
+    --codehelm-badge-fg: #1f2328;
+    --codehelm-ok-bg: rgba(26, 127, 55, 0.12);
+    --codehelm-warn-bg: rgba(154, 103, 0, 0.12);
+    --codehelm-err-bg: rgba(207, 34, 46, 0.1);
+    --codehelm-state-tag-fg: #ffffff;
+    --codehelm-backdrop: rgba(31, 35, 40, 0.24);
+    --codehelm-shadow-sm: 0 2px 8px rgba(31, 35, 40, 0.1);
+    --codehelm-shadow-md: 0 4px 14px rgba(31, 35, 40, 0.14);
+    --codehelm-shadow-lg: 0 8px 24px rgba(31, 35, 40, 0.18);
+  }
+}
+
+/* 轻量行级 Diff 审阅浮层 */
+.web-diff-modal {
+  z-index: 30;
+  align-items: center;
+  justify-content: center;
+  padding: var(--codehelm-sp-3);
+}
+.web-diff-card {
+  position: relative;
+  z-index: 1;
+  width: min(860px, 100%);
+  max-height: 90%;
+  display: flex;
+  flex-direction: column;
+  background: var(--codehelm-bg);
+  border: 1px solid var(--codehelm-line);
+  border-radius: var(--codehelm-r);
+  box-shadow: var(--codehelm-shadow-lg);
+  overflow: hidden;
+}
+.web-diff-head {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--codehelm-sp-2);
+  padding: var(--codehelm-sp-2) var(--codehelm-sp-3);
+  border-bottom: 1px solid var(--codehelm-line);
+  background: var(--codehelm-bg-raised);
+  flex-wrap: wrap;
+}
+.web-diff-meta {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--codehelm-sp-2);
+}
+.web-diff-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--codehelm-fs-md);
+  font-weight: 600;
+  color: var(--codehelm-fg);
+}
+.web-diff-stats {
+  flex: 0 0 auto;
+  font-size: var(--codehelm-fs-xs);
+  white-space: nowrap;
+}
+.web-diff-actions {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: var(--codehelm-sp-1);
+}
+.web-diff-desc {
+  flex: 0 0 auto;
+  padding: 6px var(--codehelm-sp-3);
+  border-bottom: 1px solid var(--codehelm-line-soft);
+  background: var(--codehelm-bg-sunken);
+  color: var(--codehelm-fg-dim);
+  font-size: var(--codehelm-fs-sm);
+}
+.web-diff-body {
+  flex: 1 1 auto;
+  overflow: auto;
+  background: var(--codehelm-bg-sunken);
+  font-family: var(--codehelm-mono);
+  font-size: var(--codehelm-fs-sm);
+  line-height: 1.45;
+}
+.web-diff-body::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+.web-diff-body::-webkit-scrollbar-thumb {
+  background: var(--vscode-scrollbarSlider-background, rgba(128, 128, 128, 0.35));
+  border-radius: 5px;
+}
+.web-diff-empty {
+  padding: var(--codehelm-sp-4);
+  text-align: center;
+  font-family: inherit;
+}
+.web-diff-row {
+  display: grid;
+  grid-template-columns: 3.4em 3.4em 1.4em minmax(0, 1fr);
+  align-items: baseline;
+  min-width: max-content;
+}
+.web-diff-row-ctx {
+  color: var(--codehelm-fg);
+}
+.web-diff-row-add {
+  background: var(--codehelm-ok-bg);
+  color: var(--codehelm-fg);
+}
+.web-diff-row-del {
+  background: var(--codehelm-err-bg);
+  color: var(--codehelm-fg);
+}
+.web-diff-ln {
+  padding: 0 6px;
+  text-align: right;
+  user-select: none;
+  color: var(--codehelm-fg-dim);
+  border-right: 1px solid var(--codehelm-line-soft);
+  font-variant-numeric: tabular-nums;
+}
+.web-diff-sign {
+  text-align: center;
+  user-select: none;
+  font-weight: 600;
+}
+.web-diff-row-add .web-diff-sign {
+  color: var(--codehelm-ok);
+}
+.web-diff-row-del .web-diff-sign {
+  color: var(--codehelm-err);
+}
+.web-diff-code {
+  padding: 0 var(--codehelm-sp-2) 0 4px;
+  white-space: pre;
+}
+
+body.vscode-high-contrast .web-diff-row-add,
+body.vscode-high-contrast-light .web-diff-row-add {
+  outline: 1px solid var(--codehelm-ok);
+  outline-offset: -1px;
+}
+body.vscode-high-contrast .web-diff-row-del,
+body.vscode-high-contrast-light .web-diff-row-del {
+  outline: 1px solid var(--codehelm-err);
+  outline-offset: -1px;
+}
+
+/* 宽屏工作台自适应（仅作用于独立浏览器 body.codehelm-web，确保 350px VS Code 侧边栏零回归） */
+@media (min-width: 960px) {
+  body.codehelm-web #messages,
+  body.codehelm-web #empty,
+  body.codehelm-web .state-banner,
+  body.codehelm-web .patch-queue,
+  body.codehelm-web .worktree-orphans,
+  body.codehelm-web .worktree-bar,
+  body.codehelm-web .pending-bar,
+  body.codehelm-web .composer-box {
+    width: 100%;
+    max-width: 980px;
+    margin-left: auto;
+    margin-right: auto;
+  }
+  body.codehelm-web .card {
+    max-width: 920px;
+  }
+  body.codehelm-web .sheet-card {
+    width: min(520px, 100%);
+  }
+  body.codehelm-web .web-diff-card {
+    width: min(1040px, calc(100vw - 64px));
+    max-height: calc(100vh - 64px);
+  }
+}

@@ -702,6 +702,51 @@
       </div>
     </nav>
 
+    <!-- 轻量行级 Diff 审阅浮层（Spec 004：独立浏览器工作台原生 Diff 替代） -->
+    <div
+      id="web-diff-modal"
+      class="sheet web-diff-modal"
+      role="dialog"
+      aria-modal="true"
+      aria-label="文件改动审阅"
+      hidden
+    >
+      <div id="web-diff-backdrop" class="sheet-backdrop"></div>
+      <div class="web-diff-card">
+        <div class="web-diff-head">
+          <div class="web-diff-meta">
+            <span id="web-diff-title" class="web-diff-title mono"></span>
+            <span id="web-diff-stats" class="web-diff-stats mono"></span>
+          </div>
+          <div class="web-diff-actions">
+            <button id="btn-web-diff-accept" class="btn-sm primary" type="button">
+              应用此补丁
+            </button>
+            <button id="btn-web-diff-reject" class="btn-sm danger" type="button">拒绝此补丁</button>
+            <button
+              id="btn-web-diff-close"
+              class="icon-btn"
+              type="button"
+              title="关闭（Esc）"
+              aria-label="关闭 Diff 审阅"
+            >
+              <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false">
+                <path
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.5"
+                  stroke-linecap="round"
+                  d="M4.3 4.3l7.4 7.4M11.7 4.3l-7.4 7.4"
+                />
+              </svg>
+            </button>
+          </div>
+        </div>
+        <div id="web-diff-desc" class="web-diff-desc" hidden></div>
+        <div id="web-diff-body" class="web-diff-body"></div>
+      </div>
+    </div>
+
     <script nonce="__NONCE__" src="__JS_URI__"></script>
   </body>
 </html>

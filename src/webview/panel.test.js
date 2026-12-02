@@ -2534,6 +2534,21 @@ describe('实机 UI 体验与主题适配', () => {
     expect(css).toMatch(/button[ \t]*\{[^}]*white-space:[ \t]*nowrap/);
   });
 
+  it('输入框空态清掉内联高度，交回 CSS 单行高度', () => {
+    const input = document.getElementById('input');
+    // 模拟上一次量高留下的内联高度：空输入重排时必须清掉，
+    // 否则面板重建 / 度量滞后时 input 会停在 180px 上限，输入区占到半个屏。
+    input.style.height = '180px';
+    input.value = '';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(input.style.height).toBe('');
+
+    // 有内容时仍按内容量高（jsdom 没有布局，scrollHeight 恒 0，这里只验证会写回像素值）
+    input.value = '一行内容';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(input.style.height).toMatch(/^\d+px$/);
+  });
+
   it('连续无元信息 reasoning 迹线在前端自动合并为单行，不再刷爆滚动条', () => {
     emitRaw({ kind: 'session.reset', sessionId: 'sess_traj_merge', reason: 'new' });
     emitEvent('trajectory.record', { step: 1, kind: 'system', detail: 'start' });
@@ -2788,5 +2803,40 @@ describe('Spec 003：历史搜索与导出、实时输出流与缓存命中提�
     expect(chip.hidden).toBe(false);
     expect(chip.title).toContain('缓存命中');
     expect(chip.title).toContain('800');
+  });
+});
+
+describe('Spec 004：轻量 Diff 审阅浮层与浏览器宽屏主题契约', () => {
+  const css = readFileSync(path.join(repoRoot, 'media', 'webview.css'), 'utf8');
+
+  it('#web-diff-modal 默认隐藏并包含标题、统计、Diff 容器与操作按钮，Esc 键优先关闭', () => {
+    const modal = document.getElementById('web-diff-modal');
+    expect(modal).not.toBeNull();
+    expect(modal.hidden).toBe(true);
+    expect(document.getElementById('web-diff-title')).not.toBeNull();
+    expect(document.getElementById('web-diff-stats')).not.toBeNull();
+    expect(document.getElementById('web-diff-body')).not.toBeNull();
+    expect(document.getElementById('btn-web-diff-accept')?.textContent?.trim()).toBe('应用此补丁');
+    expect(document.getElementById('btn-web-diff-reject')?.textContent?.trim()).toBe('拒绝此补丁');
+    expect(document.getElementById('btn-web-diff-close')).not.toBeNull();
+
+    // 打开浮层后按 Escape 优先关闭浮层
+    modal.hidden = false;
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(modal.hidden).toBe(true);
+  });
+
+  it('样式表声明 body.codehelm-web 深浅色兜底、960px 宽屏自适应与 .web-diff-* 样式且保留 VS Code 主题', () => {
+    expect(css).toContain('body.codehelm-web');
+    expect(css).toContain('@media (prefers-color-scheme: light)');
+    expect(css).toContain('@media (min-width: 960px)');
+    expect(css).toContain('max-width: 980px');
+    expect(css).toContain('.web-diff-modal');
+    expect(css).toContain('.web-diff-row-add');
+    expect(css).toContain('.web-diff-row-del');
+    // 既有 VS Code 主题适配不被破坏
+    expect(css).toContain('body.vscode-dark');
+    expect(css).toContain('body.vscode-light');
+    expect(css).toContain('body.vscode-high-contrast');
   });
 });

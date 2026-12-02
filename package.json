@@ -496,6 +496,7 @@
     "check:package": "node scripts/checkPackage.js",
     "check:workflows": "node scripts/checkWorkflows.js",
     "package": "node scripts/packageVsix.js",
+    "web": "node esbuild.js && node out/daemon/index.js --web",
     "publish:marketplace": "vsce publish",
     "publish:openvsx": "npx ovsx publish",
     "vscode:prepublish": "npm run build"

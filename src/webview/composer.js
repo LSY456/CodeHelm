@@ -805,6 +805,13 @@ export function createComposer(ctx) {
   }
 
   function autosizeInput() {
+    // 空输入不参与测高：此时拿不到可信的 scrollHeight（实测截图里空输入被停在 180px
+    // 上限，整块输入区占半个屏），而"空"本来就只需要一行的高度。清掉内联高度交回
+    // CSS 的 min-height，等真有内容再按内容量。
+    if (!inputEl.value) {
+      inputEl.style.height = '';
+      return;
+    }
     inputEl.style.height = 'auto';
     const h = Math.min(inputEl.scrollHeight, 180);
     inputEl.style.height = h + 'px';
