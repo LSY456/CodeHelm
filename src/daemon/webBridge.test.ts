@@ -4,7 +4,7 @@ import * as path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { WebSocket, WebSocketServer } from 'ws';
 import { startDaemonServer, type DaemonServerHandle } from './server';
-import { attachWebBridge } from './webBridge';
+import { attachWebBridge, type WebBridgeConfig, type WebBridgeConfigStore } from './webBridge';
 
 interface BridgeMsg {
   kind: string;
@@ -73,6 +73,8 @@ describe('webBridge 端到端集成测试', () => {
   let wss: WebSocketServer;
   let wssPort: number;
   let bridgeHandles: Array<{ close(): void }> = [];
+  let savedConfig: WebBridgeConfig;
+  let configStore: WebBridgeConfigStore;
 
   beforeEach(async () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'codehelm-webbridge-'));
@@ -82,6 +84,32 @@ describe('webBridge 端到端集成测试', () => {
       'utf8',
     );
     fs.writeFileSync(path.join(tmpDir, 'hello.ts'), 'export const greeting = "hi";\n', 'utf8');
+    fs.mkdirSync(path.join(tmpDir, 'src'), { recursive: true });
+    fs.writeFileSync(path.join(tmpDir, 'src', 'app.ts'), 'export const app = 1;\n', 'utf8');
+    fs.mkdirSync(path.join(tmpDir, 'node_modules', 'pkg'), { recursive: true });
+    fs.mkdirSync(path.join(tmpDir, '.git'), { recursive: true });
+
+    savedConfig = {};
+    configStore = {
+      load: () => ({ ...savedConfig }),
+      save: (patch) => {
+        const next: WebBridgeConfig = { ...savedConfig };
+        if (patch.clearApiKey) {
+          delete next.apiKey;
+        } else if (patch.apiKey !== undefined) {
+          next.apiKey = patch.apiKey;
+        }
+        if (patch.model !== undefined) next.model = patch.model;
+        if (patch.baseURL !== undefined) next.baseURL = patch.baseURL;
+        if (patch.provider !== undefined) next.provider = patch.provider;
+        if (patch.preset !== undefined) next.preset = patch.preset;
+        if (patch.maxToolRounds !== undefined) next.maxToolRounds = patch.maxToolRounds;
+        if (patch.temperature !== undefined) next.temperature = patch.temperature;
+        if (patch.theme !== undefined) next.theme = patch.theme;
+        savedConfig = next;
+        return { ...savedConfig };
+      },
+    };
 
     daemon = await startDaemonServer({ token, workspaceRoot: tmpDir, agent: 'mock' });
     bridgeHandles = [];
@@ -95,16 +123,21 @@ describe('webBridge 端到端集成测试', () => {
           daemonToken: token,
           workspaceRoot: tmpDir,
           locale: 'zh-cn',
+          configStore,
+          recentWorkspaces: [{ path: tmpDir, name: path.basename(tmpDir), lastUsedAt: 1000 }],
         }),
       );
     });
   });
 
   afterEach(async () => {
-    for (const h of bridgeHandles) h.close();
+    // close() 现在会等历史写队列落定，必须等它全部完成再删目录
+    await Promise.all(bridgeHandles.map((h) => h.close()));
     await new Promise<void>((resolve) => wss.close(() => resolve()));
     await daemon.close();
-    fs.rmSync(tmpDir, { recursive: true, force: true });
+    // 兜底：Windows 上删目录仍可能与深处的落盘撞车，rmSync 对 ENOTEMPTY/EPERM/EBUSY 会按
+    // maxRetries 重试（10 次 × 50ms）。
+    fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   });
 
   async function connectClient(): Promise<TestBrowserClient> {
@@ -127,6 +160,10 @@ describe('webBridge 端到端集成测试', () => {
       expect((init.state?.sessionId as string).length).toBeGreaterThan(0);
       expect(init.state?.locale).toBe('zh-cn');
       expect(init.state?.worktreeDefault).toBe(false);
+      expect(init.state?.workspaceRoot).toBe(tmpDir);
+      expect(init.state?.workspaceName).toBe(path.basename(tmpDir));
+      expect(init.state?.isWebWorkbench).toBe(true);
+      expect(Array.isArray(init.state?.workspaces)).toBe(true);
     } finally {
       await client.close();
     }
@@ -228,5 +265,222 @@ describe('webBridge 端到端集成测试', () => {
     } finally {
       await client.close();
     }
+  });
+
+  it('settings.get / settings.apply 持久化配置、脱敏回显并推送 agent.info', async () => {
+    const client = await connectClient();
+    try {
+      client.send({ kind: 'ready' });
+      await client.waitFor((m) => m.kind === 'init');
+
+      client.send({ kind: 'settings.get' });
+      const loaded1 = await client.waitFor(
+        (m) => m.kind === 'event' && m.method === 'settings.loaded',
+      );
+      expect(loaded1.params?.hasApiKey).toBe(false);
+      expect(Array.isArray(loaded1.params?.models)).toBe(true);
+      expect((loaded1.params?.models as unknown[]).length).toBeGreaterThan(0);
+
+      client.send({
+        kind: 'settings.apply',
+        settings: {
+          model: 'deepseek-v4-pro',
+          apiKey: 'sk-test-secret-key',
+          baseURL: 'https://api.deepseek.com/v1',
+          provider: 'openai',
+          maxToolRounds: 12,
+          temperature: 0.4,
+        },
+      });
+
+      const applied = await client.waitFor(
+        (m) => m.kind === 'event' && m.method === 'settings.applied',
+      );
+      expect(applied.params?.restartNeeded).toBe(false);
+
+      const agentInfo = await client.waitFor(
+        (m) => m.kind === 'event' && m.method === 'agent.info',
+      );
+      expect(agentInfo.params?.model).toBe('deepseek-v4-pro');
+
+      expect(savedConfig.model).toBe('deepseek-v4-pro');
+      expect(savedConfig.apiKey).toBe('sk-test-secret-key');
+      expect(savedConfig.maxToolRounds).toBe(12);
+      expect(savedConfig.temperature).toBe(0.4);
+
+      const prevCount = client.messages.length;
+      client.send({ kind: 'settings.get' });
+      const loaded2 = await client.waitFor(
+        (m) =>
+          client.messages.indexOf(m) >= prevCount &&
+          m.kind === 'event' &&
+          m.method === 'settings.loaded',
+      );
+      expect(loaded2.params?.hasApiKey).toBe(true);
+      const cfg = loaded2.params?.config as Record<string, unknown>;
+      expect(cfg.model).toBe('deepseek-v4-pro');
+      expect(cfg.apiKey).toBeUndefined();
+
+      client.send({ kind: 'models.quickList' });
+      const quickList = await client.waitFor(
+        (m) => m.kind === 'event' && m.method === 'models.quickList',
+      );
+      expect(quickList.params?.current).toBe('deepseek-v4-pro');
+      expect(Array.isArray(quickList.params?.models)).toBe(true);
+    } finally {
+      await client.close();
+    }
+  });
+
+  it('web.fs.list 过滤敏感目录且目录优先，web.fs.read 正常读取文本/图片并拒绝越界路径', async () => {
+    const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    fs.writeFileSync(path.join(tmpDir, 'pixel.png'), pngBytes);
+
+    const client = await connectClient();
+    try {
+      client.send({ kind: 'ready' });
+      await client.waitFor((m) => m.kind === 'init');
+
+      client.send({ kind: 'web.fs.list', dir: '' });
+      const listed = await client.waitFor(
+        (m) => m.kind === 'event' && m.method === 'web.fs.listed',
+      );
+      expect(listed.params?.dir).toBe('');
+      const entries = listed.params?.entries as Array<{ name: string; kind: string; path: string }>;
+      expect(entries[0]).toMatchObject({ name: 'src', kind: 'dir', path: 'src' });
+      expect(entries.some((e) => e.name === 'node_modules' || e.name === '.git')).toBe(false);
+      expect(entries.some((e) => e.name === 'hello.ts' && e.kind === 'file')).toBe(true);
+
+      client.send({ kind: 'web.fs.read', path: 'hello.ts' });
+      const textContent = await client.waitFor(
+        (m) => m.kind === 'event' && m.method === 'web.fs.content' && m.params?.path === 'hello.ts',
+      );
+      expect(textContent.params?.content).toContain('export const greeting = "hi";');
+      expect(textContent.params?.truncated).toBe(false);
+      expect(textContent.params?.isImage).toBeUndefined();
+
+      client.send({ kind: 'web.fs.read', path: 'pixel.png' });
+      const imgContent = await client.waitFor(
+        (m) =>
+          m.kind === 'event' && m.method === 'web.fs.content' && m.params?.path === 'pixel.png',
+      );
+      expect(imgContent.params?.isImage).toBe(true);
+      expect(imgContent.params?.mimeType).toBe('image/png');
+      expect(imgContent.params?.content).toBe(pngBytes.toString('base64'));
+
+      client.send({ kind: 'web.fs.read', path: '../outside-secret.txt' });
+      const rejectNotice = await client.waitFor(
+        (m) =>
+          m.kind === 'event' &&
+          m.method === 'notice' &&
+          String(m.params?.text ?? '').includes('无法读取文件'),
+      );
+      expect(String(rejectNotice.params?.text)).toContain('越界');
+    } finally {
+      await client.close();
+    }
+  });
+
+  it('web.git.status、web.git.diff 与 web.trajectory.summary 安全降级与正常返回', async () => {
+    const client = await connectClient();
+    try {
+      client.send({ kind: 'ready' });
+      const init = await client.waitFor((m) => m.kind === 'init');
+      const sid = init.state?.sessionId as string;
+
+      // tmpDir 内只有空 .git 目录，非合法 git 仓库 → 安全降级 available: false
+      client.send({ kind: 'web.git.status' });
+      const gitStatus = await client.waitFor(
+        (m) => m.kind === 'event' && m.method === 'web.git.status',
+      );
+      expect(gitStatus.params?.available).toBe(false);
+      expect(gitStatus.params?.branch).toBe('');
+      expect(gitStatus.params?.files).toEqual([]);
+
+      // 拒绝以 "-" 开头的路径参数（防 git 参数注入）
+      client.send({ kind: 'web.git.diff', path: '--cached' });
+      const badDiffNotice = await client.waitFor(
+        (m) =>
+          m.kind === 'event' &&
+          m.method === 'notice' &&
+          String(m.params?.text ?? '').includes('不能以 "-" 开头'),
+      );
+      expect(badDiffNotice).toBeTruthy();
+
+      // 未跟踪/无 diff 文件回落读取工作区内容构造预览
+      client.send({ kind: 'web.git.diff', path: 'hello.ts' });
+      const gitDiff = await client.waitFor(
+        (m) => m.kind === 'event' && m.method === 'web.git.diff',
+      );
+      expect(gitDiff.params?.path).toBe('hello.ts');
+      expect(String(gitDiff.params?.diff ?? '')).toContain('+export const greeting = "hi";');
+      expect(gitDiff.params?.newContent).toContain('export const greeting = "hi";');
+
+      // 轨迹汇总
+      client.send({ kind: 'web.trajectory.summary', sessionId: sid });
+      const trajSummary = await client.waitFor(
+        (m) => m.kind === 'event' && m.method === 'web.trajectory.summary',
+      );
+      const summary = trajSummary.params?.summary as Record<string, unknown>;
+      expect(typeof summary?.calls).toBe('number');
+      expect(typeof summary?.total).toBe('number');
+    } finally {
+      await client.close();
+    }
+  });
+
+  it('web.workspace.select 支持切换有效目录并自动刷新文件树，拒绝不存在目录', async () => {
+    const altDir = fs.mkdtempSync(path.join(os.tmpdir(), 'codehelm-wb-alt-'));
+    fs.writeFileSync(path.join(altDir, 'alt-marker.txt'), 'hello alt', 'utf8');
+    const client = await connectClient();
+    try {
+      client.send({ kind: 'ready' });
+      await client.waitFor((m) => m.kind === 'init');
+
+      client.send({ kind: 'web.workspace.select', path: path.join(altDir, 'does-not-exist') });
+      const badNotice = await client.waitFor(
+        (m) =>
+          m.kind === 'event' &&
+          m.method === 'notice' &&
+          String(m.params?.text ?? '').includes('不存在'),
+      );
+      expect(badNotice).toBeTruthy();
+
+      client.send({ kind: 'web.workspace.select', path: altDir });
+      const changed = await client.waitFor(
+        (m) => m.kind === 'event' && m.method === 'web.workspace.changed',
+      );
+      expect(changed.params?.workspaceName).toBe(path.basename(altDir));
+
+      const listed = await client.waitFor(
+        (m) =>
+          m.kind === 'event' &&
+          m.method === 'web.fs.listed' &&
+          Array.isArray(m.params?.entries) &&
+          (m.params.entries as Array<{ name: string }>).some((e) => e.name === 'alt-marker.txt'),
+      );
+      expect(listed).toBeTruthy();
+
+      const gitUpdated = await client.waitFor(
+        (m) => m.kind === 'event' && m.method === 'web.git.status',
+      );
+      expect(gitUpdated.params?.available).toBe(false);
+    } finally {
+      await client.close();
+      fs.rmSync(altDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    }
+  });
+
+  it('close() 返回可等待的 Promise，重复调用幂等', async () => {
+    const client = await connectClient();
+    await client.close();
+    const handle = bridgeHandles[bridgeHandles.length - 1];
+    expect(handle).toBeTruthy();
+
+    const closing = handle.close();
+    // 关桥接要等历史写队列落定才算结束，调用方必须能 await（否则删目录时撞车）
+    expect(closing).toBeInstanceOf(Promise);
+    await expect(closing).resolves.toBeUndefined();
+    await expect(handle.close()).resolves.toBeUndefined();
   });
 });

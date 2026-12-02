@@ -5,9 +5,13 @@
  * CodeHelm Daemon 的 JSON-RPC 2.0 WebSocket，并复用扩展侧的会话历史、项目规范、
  * 图片校验与用量聚合逻辑，使浏览器端与 VSCode Webview 共享同一套消息契约。
  */
+import { execFile } from 'child_process';
+import * as fs from 'fs';
 import * as path from 'path';
+import { promisify } from 'util';
 import { WebSocket, type RawData } from 'ws';
 import {
+  DEFAULT_MAX_TOOL_ROUNDS,
   ERROR_CODES,
   EVENTS,
   METHODS,
@@ -38,10 +42,43 @@ import {
 import { sanitizeImageAttachments, type ImageAttachmentInput } from '../../shared/imageAttachment';
 import { FileMemento, SessionHistoryStore } from '../sessionHistory';
 import { loadProjectRulesSection } from './projectRules';
-import { formatTokens, summarizeTrajectory } from '../usageSummary';
+import { emptyUsageSummary, formatTokens, summarizeTrajectory } from '../usageSummary';
 import { formatRollbackReport } from '../rollbackReport';
-import { assertPathInside, assertPathInsideAny } from './paths';
+import { assertPathInside, assertPathInsideAny, canonicalize } from './paths';
 import { globFiles, readTextCapped } from './tools';
+import { detectModelPreset, getModelPreset } from '../modelPresets';
+import {
+  buildModelCatalog,
+  endpointHostOf,
+  isModelCatalogCacheFresh,
+  isOfficialDeepSeekEndpoint,
+  modelEndpointCandidates,
+  normalizeModelBaseUrl,
+  shouldAttemptModelFetch,
+  type ModelCatalogCache,
+  type ModelCatalogMeta,
+  type ModelFetchFailure,
+  type ModelOption,
+} from '../modelCatalog';
+import { fetchModelIds } from '../modelCatalogFetch';
+
+const execFileAsync = promisify(execFile);
+
+export interface WebBridgeConfig {
+  apiKey?: string;
+  model?: string;
+  baseURL?: string;
+  provider?: 'auto' | 'openai' | 'anthropic';
+  preset?: string;
+  maxToolRounds?: number;
+  temperature?: number;
+  theme?: 'dark' | 'light' | 'system';
+}
+
+export interface WebBridgeConfigStore {
+  load(): WebBridgeConfig;
+  save(patch: Partial<WebBridgeConfig> & { clearApiKey?: boolean }): WebBridgeConfig;
+}
 
 export interface WebBridgeOptions {
   daemonPort: number;
@@ -49,6 +86,16 @@ export interface WebBridgeOptions {
   workspaceRoot: string;
   workspaceRoots?: string[];
   locale?: string;
+  configStore?: WebBridgeConfigStore;
+  recentWorkspaces?: Array<{ path: string; name: string; lastUsedAt: number }>;
+  /** 独立 Web 模式动态添加/切换工作区时回调，用于同步 daemon 根边界与持久化最近列表。 */
+  onWorkspaceSelect?: (dir: string) => {
+    workspaceRoot: string;
+    workspaceRoots: string[];
+    recentWorkspaces: Array<{ path: string; name: string; lastUsedAt: number }>;
+  };
+  /** 覆盖系统文件夹选择弹窗（测试注入用）。 */
+  pickWorkspaceDir?: () => Promise<string | null>;
 }
 
 interface BrowserMessage {
@@ -72,19 +119,115 @@ interface BrowserMessage {
   memoryText?: string;
   strategy?: WorktreeMergeStrategy;
   model?: string;
+  dir?: string;
+  path?: string;
+  probe?: {
+    baseURL?: string;
+    apiKey?: string;
+    provider?: string;
+    currentModel?: string;
+  };
+  settings?: Partial<WebBridgeConfig> & { clearApiKey?: boolean };
 }
 
 const RPC_TIMEOUT_MS = 15_000;
 const MAX_MENTION_FILE_BYTES = 200_000;
 const MAX_MENTION_RESULTS = 20;
+const MAX_FS_LIST_ENTRIES = 300;
+const MAX_FS_READ_BYTES = 200_000;
+const MAX_FS_IMAGE_BYTES = 2 * 1024 * 1024;
+const MAX_GIT_BUFFER_BYTES = 2 * 1024 * 1024;
+const MAX_GIT_DIFF_CHARS = 200_000;
+const FS_IGNORED_NAMES = new Set(['.git', 'node_modules', 'dist', 'out', '.codehelm']);
+const IMAGE_EXT_MIME: Record<string, string> = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+};
 
-export function attachWebBridge(clientWs: WebSocket, opts: WebBridgeOptions): { close(): void } {
-  const roots = opts.workspaceRoots?.length ? opts.workspaceRoots : [opts.workspaceRoot];
-  const history = new SessionHistoryStore(
-    new FileMemento(path.join(opts.workspaceRoot, '.codehelm', 'history.json')),
+function createMemoryConfigStore(): WebBridgeConfigStore {
+  let state: WebBridgeConfig = {};
+  return {
+    load: () => ({ ...state }),
+    save: (patch) => {
+      const next: WebBridgeConfig = { ...state };
+      if (patch.clearApiKey) {
+        delete next.apiKey;
+      } else if (typeof patch.apiKey === 'string' && patch.apiKey.trim()) {
+        next.apiKey = patch.apiKey.trim();
+      }
+      if (patch.model !== undefined) next.model = patch.model;
+      if (patch.baseURL !== undefined) next.baseURL = patch.baseURL;
+      if (patch.provider !== undefined) next.provider = patch.provider;
+      if (patch.preset !== undefined) next.preset = patch.preset;
+      if (patch.maxToolRounds !== undefined) next.maxToolRounds = patch.maxToolRounds;
+      if (patch.temperature !== undefined) next.temperature = patch.temperature;
+      if (patch.theme !== undefined) next.theme = patch.theme;
+      state = next;
+      return { ...state };
+    },
+  };
+}
+
+function toPublicConfig(cfg: WebBridgeConfig, fallbackModel?: string) {
+  const baseURL = cfg.baseURL ?? '';
+  const provider = cfg.provider ?? 'auto';
+  return {
+    baseURL,
+    model: cfg.model || fallbackModel || '',
+    provider,
+    preset: cfg.preset || detectModelPreset(baseURL, provider),
+    maxToolRounds: cfg.maxToolRounds ?? DEFAULT_MAX_TOOL_ROUNDS,
+    temperature: cfg.temperature ?? null,
+    theme: cfg.theme ?? 'system',
+  };
+}
+
+function sanitizeSettingsPatch(
+  raw: Partial<WebBridgeConfig> & { clearApiKey?: boolean },
+): Partial<WebBridgeConfig> & { clearApiKey?: boolean } {
+  const out: Partial<WebBridgeConfig> & { clearApiKey?: boolean } = {};
+  if (raw.clearApiKey === true) {
+    out.clearApiKey = true;
+  } else if (typeof raw.apiKey === 'string' && raw.apiKey.trim()) {
+    out.apiKey = raw.apiKey.trim();
+  }
+  if (typeof raw.model === 'string') out.model = raw.model.trim();
+  if (typeof raw.baseURL === 'string') out.baseURL = raw.baseURL.trim();
+  if (raw.provider === 'auto' || raw.provider === 'openai' || raw.provider === 'anthropic') {
+    out.provider = raw.provider;
+  }
+  if (typeof raw.preset === 'string') out.preset = raw.preset.trim();
+  if (typeof raw.maxToolRounds === 'number' && Number.isFinite(raw.maxToolRounds)) {
+    out.maxToolRounds = raw.maxToolRounds;
+  }
+  if (typeof raw.temperature === 'number' && Number.isFinite(raw.temperature)) {
+    out.temperature = raw.temperature;
+  }
+  if (raw.theme === 'dark' || raw.theme === 'light' || raw.theme === 'system') {
+    out.theme = raw.theme;
+  }
+  return out;
+}
+
+export function attachWebBridge(
+  clientWs: WebSocket,
+  opts: WebBridgeOptions,
+): { close(): Promise<void> } {
+  let activeWorkspaceRoot = opts.workspaceRoot;
+  let recentWorkspaces = opts.recentWorkspaces ? [...opts.recentWorkspaces] : [];
+  const roots = opts.workspaceRoots?.length ? [...opts.workspaceRoots] : [opts.workspaceRoot];
+  const configStore = opts.configStore ?? createMemoryConfigStore();
+  const historyMemento = new FileMemento(
+    path.join(opts.workspaceRoot, '.codehelm', 'history.json'),
   );
+  const history = new SessionHistoryStore(historyMemento);
   const pendingPatches = new Map<string, EventFilePatchPending>();
   let pendingCompactSummary: { sessionId: string; summary: string } | undefined;
+  let catalogCache: ModelCatalogCache | undefined;
+  let catalogRefresh: Promise<void> | undefined;
   let currentSessionId = '';
   let currentWorktree: WorktreeInfo | null = null;
   let agent: 'mock' | 'real' | undefined;
@@ -183,9 +326,28 @@ export function attachWebBridge(clientWs: WebSocket, opts: WebBridgeOptions): { 
   daemonWs.on('open', () => {
     void (async () => {
       try {
+        const saved = configStore.load();
+        const savedModel =
+          saved.baseURL ||
+          saved.model ||
+          saved.provider ||
+          saved.temperature !== undefined ||
+          saved.maxToolRounds !== undefined
+            ? {
+                ...(saved.baseURL ? { baseURL: saved.baseURL } : {}),
+                ...(saved.model ? { model: saved.model } : {}),
+                ...(saved.provider ? { provider: saved.provider } : {}),
+                ...(saved.temperature !== undefined ? { temperature: saved.temperature } : {}),
+                ...(saved.maxToolRounds !== undefined
+                  ? { maxToolRounds: saved.maxToolRounds }
+                  : {}),
+              }
+            : undefined;
         const initRes = await request<InitializeResult & { model?: string }>(METHODS.Initialize, {
           workspaceRoot: opts.workspaceRoot,
           ...(opts.workspaceRoots?.length ? { workspaceRoots: opts.workspaceRoots } : {}),
+          ...(saved.apiKey ? { apiKey: saved.apiKey } : {}),
+          ...(savedModel ? { model: savedModel } : {}),
           client: { name: 'codehelm-web', version: '1.0' },
         });
         agent = initRes.agent;
@@ -356,9 +518,9 @@ export function attachWebBridge(clientWs: WebSocket, opts: WebBridgeOptions): { 
       if (!m || m.kind !== 'file' || typeof m.path !== 'string' || !m.path.trim()) continue;
       try {
         const resolved =
-          roots.length > 1
+          path.isAbsolute(m.path) && roots.length > 1
             ? assertPathInsideAny(roots, m.path).resolved
-            : assertPathInside(opts.workspaceRoot, m.path);
+            : assertPathInside(activeWorkspaceRoot, m.path);
         const key = process.platform === 'win32' ? resolved.toLowerCase() : resolved;
         if (seen.has(key)) continue;
         seen.add(key);
@@ -375,6 +537,272 @@ export function attachWebBridge(clientWs: WebSocket, opts: WebBridgeOptions): { 
       }
     }
     return out;
+  }
+
+  // ---------------------------------------------------------------------------
+  // 独立模型配置与在线/本地模型探测（Spec 005）
+  // ---------------------------------------------------------------------------
+  function fallbackModelsFor(baseURL?: string, provider?: string) {
+    const preset = getModelPreset(detectModelPreset(baseURL, provider));
+    return preset?.fallbackModels;
+  }
+
+  function buildCatalogPayload(
+    currentModel: string,
+    live: string[] | undefined,
+    meta: ModelCatalogMeta,
+    fallbackModels?: readonly { id: string; label: string }[],
+  ): { models: ModelOption[]; modelsHint: string } {
+    const { models, hint } = buildModelCatalog({
+      current: currentModel,
+      live,
+      fallbackModels,
+      meta,
+    });
+    return { models, modelsHint: hint };
+  }
+
+  function modelCatalogPayload(
+    currentModel: string,
+    baseURL: string,
+    hasApiKey: boolean,
+    provider?: string,
+  ): { models: ModelOption[]; modelsHint: string } {
+    const endpoints = modelEndpointCandidates(baseURL);
+    const fresh = isModelCatalogCacheFresh(catalogCache, baseURL, Date.now());
+    const canFetch = shouldAttemptModelFetch({
+      hasApiKey,
+      officialBase: isOfficialDeepSeekEndpoint(baseURL),
+    });
+    return buildCatalogPayload(
+      currentModel,
+      fresh ? catalogCache?.models : undefined,
+      {
+        source: fresh ? 'cache' : 'builtin',
+        endpointHost: endpointHostOf(endpoints[0]),
+        fetchedAt: catalogCache?.fetchedAt,
+        hasApiKey,
+        failure: !fresh && !canFetch ? 'no-key' : undefined,
+      },
+      fallbackModelsFor(baseURL, provider),
+    );
+  }
+
+  function pushCatalog(
+    currentModel: string,
+    live: string[] | undefined,
+    meta: ModelCatalogMeta,
+    fallbackModels?: readonly { id: string; label: string }[],
+  ): void {
+    if (closed) return;
+    sendClient({
+      kind: 'event',
+      method: 'settings.models',
+      params: buildCatalogPayload(currentModel, live, meta, fallbackModels),
+    });
+  }
+
+  async function probeModelCatalog(probe: {
+    baseURL?: string;
+    apiKey?: string;
+    provider?: string;
+    currentModel?: string;
+  }): Promise<void> {
+    const stored = configStore.load();
+    const baseURL = normalizeModelBaseUrl(probe.baseURL ?? stored.baseURL);
+    const provider = probe.provider ?? stored.provider;
+    const fallback = fallbackModelsFor(baseURL, provider);
+    const apiKey = (probe.apiKey ?? '').trim() || (stored.apiKey ?? '').trim();
+    const hasApiKey = Boolean(apiKey);
+    const candidates = modelEndpointCandidates(baseURL);
+    const endpointHost = endpointHostOf(candidates[0]);
+    const currentModel = (probe.currentModel ?? stored.model ?? model ?? '').trim();
+
+    if (
+      !shouldAttemptModelFetch({ hasApiKey, officialBase: isOfficialDeepSeekEndpoint(baseURL) })
+    ) {
+      pushCatalog(
+        currentModel,
+        undefined,
+        {
+          source: 'builtin',
+          endpointHost,
+          hasApiKey,
+          failure: 'no-key',
+        },
+        fallback,
+      );
+      return;
+    }
+
+    const result = await fetchModelIds({ candidates, apiKey: apiKey || undefined });
+    if (closed) return;
+    const host = endpointHostOf(result.endpoint ?? candidates[0]);
+    if (result.ok) {
+      const fetchedAt = Date.now();
+      catalogCache = {
+        baseURL,
+        fetchedAt,
+        models: result.ids,
+        endpoint: result.endpoint,
+      };
+      pushCatalog(
+        currentModel,
+        result.ids,
+        {
+          source: 'live',
+          endpointHost: host,
+          fetchedAt,
+          hasApiKey,
+        },
+        fallback,
+      );
+      return;
+    }
+
+    const failure: ModelFetchFailure = result.failure ?? 'network';
+    pushCatalog(
+      currentModel,
+      undefined,
+      {
+        source: 'builtin',
+        endpointHost: host || endpointHost,
+        hasApiKey,
+        failure,
+        failureDetail: result.detail,
+      },
+      fallback,
+    );
+  }
+
+  function refreshModelCatalog(cfg: WebBridgeConfig, force = false): Promise<void> {
+    if (closed) return Promise.resolve();
+    if (!force && catalogRefresh) return catalogRefresh;
+    const baseURL = normalizeModelBaseUrl(cfg.baseURL);
+    if (!force && isModelCatalogCacheFresh(catalogCache, baseURL, Date.now())) {
+      return Promise.resolve();
+    }
+    const task = probeModelCatalog({
+      baseURL: cfg.baseURL,
+      apiKey: cfg.apiKey,
+      provider: cfg.provider,
+      currentModel: cfg.model || model,
+    }).finally(() => {
+      if (catalogRefresh === task) catalogRefresh = undefined;
+    });
+    catalogRefresh = task;
+    return task;
+  }
+
+  // ---------------------------------------------------------------------------
+  // 工程工作台路径与 Git 工具（Spec 005）
+  // ---------------------------------------------------------------------------
+  function resolveSafePath(targetPath: string): { root: string; resolved: string } {
+    if (path.isAbsolute(targetPath) && roots.length > 1) {
+      return assertPathInsideAny(roots, targetPath);
+    }
+    const resolved = assertPathInside(activeWorkspaceRoot, targetPath);
+    return { root: canonicalize(activeWorkspaceRoot), resolved };
+  }
+
+  function toRelPosix(rootPath: string, absPath: string): string {
+    const rel = path.relative(rootPath, absPath).replace(/\\/g, '/');
+    return rel === '.' ? '' : rel;
+  }
+
+  function emitFileListFor(rawDir: string): void {
+    let resolved: string;
+    let root: string;
+    try {
+      ({ root, resolved } = resolveSafePath(rawDir));
+    } catch (err) {
+      sendNotice(`无法列出目录：${err instanceof Error ? err.message : String(err)}`);
+      return;
+    }
+    let dirents: fs.Dirent[];
+    try {
+      const st = fs.statSync(resolved);
+      if (!st.isDirectory()) {
+        sendNotice(`目标不是目录：${rawDir}`);
+        return;
+      }
+      dirents = fs.readdirSync(resolved, { withFileTypes: true });
+    } catch (err) {
+      sendNotice(`无法读取目录：${err instanceof Error ? err.message : String(err)}`);
+      return;
+    }
+    const relDir = toRelPosix(root, resolved);
+    const entries: Array<{
+      name: string;
+      path: string;
+      kind: 'dir' | 'file';
+      size?: number;
+    }> = [];
+    for (const d of dirents) {
+      if (FS_IGNORED_NAMES.has(d.name)) continue;
+      const full = path.join(resolved, d.name);
+      let kind: 'dir' | 'file';
+      let size: number | undefined;
+      if (d.isDirectory()) {
+        kind = 'dir';
+      } else if (d.isFile()) {
+        kind = 'file';
+        try {
+          size = fs.statSync(full).size;
+        } catch {
+          /* 忽略单文件 stat 失败 */
+        }
+      } else if (d.isSymbolicLink()) {
+        try {
+          resolveSafePath(full);
+          const st = fs.statSync(full);
+          kind = st.isDirectory() ? 'dir' : 'file';
+          if (kind === 'file') size = st.size;
+        } catch {
+          continue;
+        }
+      } else {
+        continue;
+      }
+      const relPath = relDir ? `${relDir}/${d.name}` : d.name;
+      entries.push({
+        name: d.name,
+        path: relPath,
+        kind,
+        ...(size !== undefined ? { size } : {}),
+      });
+    }
+    entries.sort((a, b) => {
+      if (a.kind !== b.kind) return a.kind === 'dir' ? -1 : 1;
+      return a.name.localeCompare(b.name);
+    });
+    sendClient({
+      kind: 'event',
+      method: 'web.fs.listed',
+      params: { dir: relDir, entries: entries.slice(0, MAX_FS_LIST_ENTRIES) },
+    });
+  }
+
+  async function emitGitStatus(): Promise<void> {
+    try {
+      const { stdout } = await execFileAsync('git', ['status', '--porcelain=v1', '-b'], {
+        cwd: activeWorkspaceRoot,
+        windowsHide: true,
+        maxBuffer: MAX_GIT_BUFFER_BYTES,
+      });
+      const parsed = parseGitStatusPorcelain(stdout);
+      sendClient({
+        kind: 'event',
+        method: 'web.git.status',
+        params: { available: true, branch: parsed.branch, files: parsed.files },
+      });
+    } catch {
+      sendClient({
+        kind: 'event',
+        method: 'web.git.status',
+        params: { available: false, branch: '', files: [] },
+      });
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -398,6 +826,10 @@ export function attachWebBridge(clientWs: WebSocket, opts: WebBridgeOptions): { 
             worktreeDefault: false,
             worktree: currentWorktree,
             locale: opts.locale || 'zh-cn',
+            workspaceRoot: activeWorkspaceRoot,
+            workspaceName: path.basename(activeWorkspaceRoot),
+            workspaces: recentWorkspaces,
+            isWebWorkbench: true,
           },
         });
         return;
@@ -543,7 +975,7 @@ export function attachWebBridge(clientWs: WebSocket, opts: WebBridgeOptions): { 
       case 'mention.query': {
         const query = typeof msg.query === 'string' ? msg.query : '';
         const q = query.trim().toLowerCase();
-        const found = await globFiles(opts.workspaceRoot, [], '*', { maxResults: 200 });
+        const found = await globFiles(activeWorkspaceRoot, [], '*', { maxResults: 200 });
         const items: Array<{
           id: string;
           kind: 'file';
@@ -552,7 +984,7 @@ export function attachWebBridge(clientWs: WebSocket, opts: WebBridgeOptions): { 
           path: string;
         }> = [];
         for (const abs of found.files) {
-          const rel = path.relative(opts.workspaceRoot, abs).replace(/\\/g, '/');
+          const rel = path.relative(activeWorkspaceRoot, abs).replace(/\\/g, '/');
           const label = path.basename(abs) || rel;
           if (q && !label.toLowerCase().includes(q) && !rel.toLowerCase().includes(q)) continue;
           items.push({ id: rel, kind: 'file', label, detail: rel, path: abs });
@@ -597,7 +1029,8 @@ export function attachWebBridge(clientWs: WebSocket, opts: WebBridgeOptions): { 
               if (s.calls > 0 || s.tools.calls > 0) {
                 const cachedNote = s.cached > 0 ? `（缓存命中 ${s.cached}）` : '';
                 lines.push(
-                  `- **用量汇总**: ${s.estimated ? '约 ' : ''}${formatTokens(s.total)} token${cachedNote} · ${s.calls} 次模型调用 · ${s.tools.calls} 次工具执行`,
+                  `- **用量汇总**: ${s.estimated ? '约 ' : ''}${formatTokens(s.total)} token${cachedNote} · ` +
+                    `${s.calls} 次模型调用 · ${s.tools.calls} 次工具执行`,
                 );
               }
             }
@@ -620,7 +1053,7 @@ export function attachWebBridge(clientWs: WebSocket, opts: WebBridgeOptions): { 
       }
 
       case 'slash.rules': {
-        const rules = loadProjectRulesSection(opts.workspaceRoot);
+        const rules = loadProjectRulesSection(activeWorkspaceRoot);
         if (!rules) {
           sendNotice(
             '当前工作区暂未配置项目规范。\n可在工作区根目录创建 `AGENTS.md` 或 `.codehelm/rules.md`。',
@@ -628,7 +1061,8 @@ export function attachWebBridge(clientWs: WebSocket, opts: WebBridgeOptions): { 
           return;
         }
         sendNotice(
-          `当前已加载项目规范（来源：${rules.sources.join('、')}，共 ${rules.chars} 字符${rules.truncated ? '，已截断' : ''}）：\n\n${rules.section}`,
+          `当前已加载项目规范（来源：${rules.sources.join('、')}，共 ${rules.chars} 字符` +
+            `${rules.truncated ? '，已截断' : ''}）：\n\n${rules.section}`,
         );
         return;
       }
@@ -671,7 +1105,7 @@ export function attachWebBridge(clientWs: WebSocket, opts: WebBridgeOptions): { 
         const report = await request<SessionRollbackResult>(METHODS.SessionRollback, {
           sessionId: sid,
         });
-        const summary = formatRollbackReport(report, { workspaceRoot: opts.workspaceRoot });
+        const summary = formatRollbackReport(report, { workspaceRoot: activeWorkspaceRoot });
         sendNotice(summary.detail ? `${summary.headline}\n${summary.detail}` : summary.headline);
         return;
       }
@@ -720,7 +1154,8 @@ export function attachWebBridge(clientWs: WebSocket, opts: WebBridgeOptions): { 
         const res = await request<WorktreeDiffResult>(METHODS.WorktreeDiff, { sessionId: sid });
         const summary =
           res.files.length > 0
-            ? `隔离分支 ${res.branch} 相对 ${res.baseCommit.slice(0, 8)} 共有 ${res.files.length} 个改动文件（+${res.totalAdditions} / -${res.totalDeletions}）：\n` +
+            ? `隔离分支 ${res.branch} 相对 ${res.baseCommit.slice(0, 8)} 共有 ` +
+              `${res.files.length} 个改动文件（+${res.totalAdditions} / -${res.totalDeletions}）：\n` +
               res.files
                 .map((f) => `- [${f.status}] ${f.path} (+${f.additions}/-${f.deletions})`)
                 .join('\n')
@@ -782,6 +1217,7 @@ export function attachWebBridge(clientWs: WebSocket, opts: WebBridgeOptions): { 
       case 'model.quickSwitch': {
         const target = typeof msg.model === 'string' ? msg.model.trim() : '';
         if (!target) return;
+        configStore.save({ model: target });
         const res = await request<ModelUpdateResult>(METHODS.ModelUpdate, { model: target });
         model = res.model;
         agent = res.agent;
@@ -791,6 +1227,372 @@ export function attachWebBridge(clientWs: WebSocket, opts: WebBridgeOptions): { 
           method: 'agent.info',
           params: { agent, agentReason, model, daemonVersion, worktreeSupported },
         });
+        return;
+      }
+
+      case 'settings.get': {
+        const cfg = configStore.load();
+        const hasApiKey = Boolean(cfg.apiKey && cfg.apiKey.trim());
+        const publicCfg = toPublicConfig(cfg, model);
+        sendClient({
+          kind: 'event',
+          method: 'settings.loaded',
+          params: {
+            config: publicCfg,
+            hasApiKey,
+            ...modelCatalogPayload(
+              publicCfg.model,
+              publicCfg.baseURL,
+              hasApiKey,
+              publicCfg.provider,
+            ),
+          },
+        });
+        void refreshModelCatalog(cfg);
+        return;
+      }
+
+      case 'settings.probeModels': {
+        await probeModelCatalog(msg.probe ?? {});
+        return;
+      }
+
+      case 'settings.apply': {
+        await readyPromise;
+        const raw = msg.settings ?? {};
+        const patch = sanitizeSettingsPatch(raw);
+        const next = configStore.save(patch);
+        const targetModel = (next.model ?? '').trim() || model || 'deepseek-flash';
+        const res = await request<ModelUpdateResult>(METHODS.ModelUpdate, {
+          model: targetModel,
+          apiKey: next.apiKey,
+          baseURL: next.baseURL,
+          provider: next.provider,
+          temperature: next.temperature,
+          maxToolRounds: next.maxToolRounds,
+        });
+        if (res && typeof res === 'object') {
+          model = typeof res.model === 'string' && res.model ? res.model : targetModel;
+          if (res.agent === 'real' || res.agent === 'mock') agent = res.agent;
+          agentReason = res.agentReason;
+        } else {
+          model = targetModel;
+        }
+        if (
+          raw.baseURL !== undefined ||
+          raw.apiKey !== undefined ||
+          raw.clearApiKey === true ||
+          raw.provider !== undefined
+        ) {
+          catalogCache = undefined;
+          void refreshModelCatalog(next, true);
+        }
+        sendClient({
+          kind: 'event',
+          method: 'settings.applied',
+          params: { restartNeeded: false },
+        });
+        sendClient({
+          kind: 'event',
+          method: 'agent.info',
+          params: { agent, agentReason, model, daemonVersion, worktreeSupported },
+        });
+        return;
+      }
+
+      case 'models.quickList': {
+        const cfg = configStore.load();
+        const hasApiKey = Boolean(cfg.apiKey && cfg.apiKey.trim());
+        const publicCfg = toPublicConfig(cfg, model);
+        const preset = getModelPreset(detectModelPreset(publicCfg.baseURL, publicCfg.provider));
+        sendClient({
+          kind: 'event',
+          method: 'models.quickList',
+          params: {
+            current: publicCfg.model || model || '',
+            providerLabel: preset?.label || '自定义',
+            ...modelCatalogPayload(
+              publicCfg.model,
+              publicCfg.baseURL,
+              hasApiKey,
+              publicCfg.provider,
+            ),
+          },
+        });
+        void refreshModelCatalog(cfg);
+        return;
+      }
+
+      case 'web.workspace.pick': {
+        try {
+          const picked = opts.pickWorkspaceDir
+            ? await opts.pickWorkspaceDir()
+            : await pickLocalDirectory();
+          sendClient({
+            kind: 'event',
+            method: 'web.workspace.picked',
+            params: picked ? { path: picked } : { cancelled: true },
+          });
+        } catch (err) {
+          sendClient({
+            kind: 'event',
+            method: 'web.workspace.picked',
+            params: {
+              cancelled: true,
+              error: err instanceof Error ? err.message : String(err),
+            },
+          });
+        }
+        return;
+      }
+
+      case 'web.workspace.select': {
+        const rawPath = typeof msg.path === 'string' ? msg.path.trim() : '';
+        if (!rawPath) {
+          sendNotice('请输入有效的工作区文件夹路径');
+          return;
+        }
+        const candidate = path.resolve(rawPath);
+        try {
+          const st = fs.statSync(candidate);
+          if (!st.isDirectory()) {
+            sendNotice(`目标路径不是文件夹：${rawPath}`);
+            return;
+          }
+        } catch {
+          sendNotice(`工作区路径不存在或无法访问：${rawPath}`);
+          return;
+        }
+        const resolved = canonicalize(candidate);
+        if (opts.onWorkspaceSelect) {
+          const updated = opts.onWorkspaceSelect(resolved);
+          activeWorkspaceRoot = updated.workspaceRoot;
+          roots.length = 0;
+          roots.push(...updated.workspaceRoots);
+          recentWorkspaces = updated.recentWorkspaces;
+        } else {
+          activeWorkspaceRoot = resolved;
+          if (!roots.some((r) => canonicalize(r) === resolved)) {
+            roots.push(resolved);
+          }
+          const name = path.basename(resolved) || resolved;
+          recentWorkspaces = [
+            { path: resolved, name, lastUsedAt: Date.now() },
+            ...recentWorkspaces.filter((w) => w.path !== resolved),
+          ].slice(0, 10);
+        }
+        sendClient({
+          kind: 'event',
+          method: 'web.workspace.changed',
+          params: {
+            workspaceRoot: activeWorkspaceRoot,
+            workspaceName: path.basename(activeWorkspaceRoot) || activeWorkspaceRoot,
+            workspaces: recentWorkspaces,
+          },
+        });
+        emitFileListFor('.');
+        await emitGitStatus();
+        return;
+      }
+
+      case 'web.fs.list': {
+        const rawDir = typeof msg.dir === 'string' && msg.dir.trim() ? msg.dir.trim() : '.';
+        emitFileListFor(rawDir);
+        return;
+      }
+
+      case 'web.fs.read': {
+        const rawPath = typeof msg.path === 'string' ? msg.path.trim() : '';
+        if (!rawPath) {
+          sendNotice('缺少文件路径');
+          return;
+        }
+        let resolved: string;
+        let root: string;
+        try {
+          ({ root, resolved } = resolveSafePath(rawPath));
+        } catch (err) {
+          sendNotice(`无法读取文件：${err instanceof Error ? err.message : String(err)}`);
+          return;
+        }
+        let st: fs.Stats;
+        try {
+          st = fs.statSync(resolved);
+          if (!st.isFile()) {
+            sendNotice(`目标不是普通文件：${rawPath}`);
+            return;
+          }
+        } catch (err) {
+          sendNotice(`无法读取文件：${err instanceof Error ? err.message : String(err)}`);
+          return;
+        }
+        const relPath = toRelPosix(root, resolved) || path.basename(resolved);
+        const ext = path.extname(resolved).toLowerCase();
+        const mimeType = IMAGE_EXT_MIME[ext];
+        if (mimeType) {
+          if (st.size > MAX_FS_IMAGE_BYTES) {
+            sendNotice(`图片文件超过 2MB 预览上限，无法直接预览：${relPath}`);
+            return;
+          }
+          try {
+            const content = fs.readFileSync(resolved).toString('base64');
+            sendClient({
+              kind: 'event',
+              method: 'web.fs.content',
+              params: {
+                path: relPath,
+                content,
+                truncated: false,
+                isImage: true,
+                mimeType,
+              },
+            });
+          } catch (err) {
+            sendNotice(`无法读取图片：${err instanceof Error ? err.message : String(err)}`);
+          }
+          return;
+        }
+        try {
+          const read = readTextCapped(resolved, MAX_FS_READ_BYTES);
+          sendClient({
+            kind: 'event',
+            method: 'web.fs.content',
+            params: {
+              path: relPath,
+              content: read.content,
+              truncated: read.truncated,
+            },
+          });
+        } catch (err) {
+          sendNotice(`无法读取文件：${err instanceof Error ? err.message : String(err)}`);
+        }
+        return;
+      }
+
+      case 'web.git.status': {
+        await emitGitStatus();
+        return;
+      }
+
+      case 'web.git.diff': {
+        const rawPath = typeof msg.path === 'string' ? msg.path.trim() : '';
+        if (!rawPath) {
+          try {
+            const { stdout } = await execFileAsync('git', ['diff'], {
+              cwd: activeWorkspaceRoot,
+              windowsHide: true,
+              maxBuffer: MAX_GIT_BUFFER_BYTES,
+            });
+            const diff =
+              stdout.length > MAX_GIT_DIFF_CHARS ? stdout.slice(0, MAX_GIT_DIFF_CHARS) : stdout;
+            sendClient({
+              kind: 'event',
+              method: 'web.git.diff',
+              params: { path: '', diff },
+            });
+          } catch {
+            sendClient({
+              kind: 'event',
+              method: 'web.git.diff',
+              params: { path: '', diff: '' },
+            });
+          }
+          return;
+        }
+        if (rawPath.startsWith('-')) {
+          sendNotice('无效的文件路径：路径不能以 "-" 开头');
+          return;
+        }
+        let resolved: string;
+        let root: string;
+        try {
+          ({ root, resolved } = resolveSafePath(rawPath));
+        } catch (err) {
+          sendNotice(`无法获取 Diff：${err instanceof Error ? err.message : String(err)}`);
+          return;
+        }
+        const relPath = toRelPosix(root, resolved);
+        if (!relPath || relPath.startsWith('-') || relPath.startsWith('..')) {
+          sendNotice('无效的 Diff 目标路径');
+          return;
+        }
+        let diff: string;
+        try {
+          const res = await execFileAsync('git', ['diff', '--', relPath], {
+            cwd: activeWorkspaceRoot,
+            windowsHide: true,
+            maxBuffer: MAX_GIT_BUFFER_BYTES,
+          });
+          diff = res.stdout;
+          if (!diff) {
+            const staged = await execFileAsync('git', ['diff', '--cached', '--', relPath], {
+              cwd: activeWorkspaceRoot,
+              windowsHide: true,
+              maxBuffer: MAX_GIT_BUFFER_BYTES,
+            });
+            diff = staged.stdout;
+          }
+        } catch {
+          diff = '';
+        }
+        let oldContent: string | undefined;
+        let newContent: string | undefined;
+        if (!diff) {
+          try {
+            const st = fs.statSync(resolved);
+            if (st.isFile()) {
+              const read = readTextCapped(resolved, MAX_FS_READ_BYTES);
+              oldContent = '';
+              newContent = read.content;
+              diff = buildUntrackedDiff(relPath, read.content);
+            }
+          } catch {
+            /* 文件可能已删除或不可读 */
+          }
+        }
+        if (diff.length > MAX_GIT_DIFF_CHARS) {
+          diff = diff.slice(0, MAX_GIT_DIFF_CHARS);
+        }
+        sendClient({
+          kind: 'event',
+          method: 'web.git.diff',
+          params: {
+            path: relPath,
+            diff,
+            ...(oldContent !== undefined ? { oldContent } : {}),
+            ...(newContent !== undefined ? { newContent } : {}),
+          },
+        });
+        return;
+      }
+
+      case 'web.trajectory.summary': {
+        const sid = (typeof msg.sessionId === 'string' && msg.sessionId.trim()) || currentSessionId;
+        if (!sid || !isDaemonOpen()) {
+          sendClient({
+            kind: 'event',
+            method: 'web.trajectory.summary',
+            params: { summary: emptyUsageSummary() },
+          });
+          return;
+        }
+        try {
+          const traj = await request<TrajectoryListResult>(METHODS.TrajectoryList, {
+            sessionId: sid,
+          });
+          const summary = summarizeTrajectory(traj?.records ?? []);
+          sendClient({
+            kind: 'event',
+            method: 'web.trajectory.summary',
+            params: { summary },
+          });
+        } catch {
+          sendClient({
+            kind: 'event',
+            method: 'web.trajectory.summary',
+            params: { summary: emptyUsageSummary() },
+          });
+        }
         return;
       }
 
@@ -814,16 +1616,19 @@ export function attachWebBridge(clientWs: WebSocket, opts: WebBridgeOptions): { 
     });
   });
 
-  function close(): void {
+  async function close(): Promise<void> {
     if (closed) return;
     closed = true;
     rejectAllRpc(new Error('桥接已关闭'));
     if (daemonWs.readyState === WebSocket.OPEN || daemonWs.readyState === WebSocket.CONNECTING) {
       daemonWs.close();
     }
+    // 历史索引是「先写 .tmp 再 rename」的异步串行队列：调用方的下一步往往就是删工作区目录，
+    // 不等队列排空就会撞车 —— Windows 上表现为 ENOTEMPTY（目录刚被写入又立刻 rmdir）。
+    await historyMemento.flush();
   }
 
-  clientWs.on('close', close);
+  clientWs.on('close', () => void close());
 
   return { close };
 }
@@ -843,4 +1648,84 @@ function summarizeAttachments(attachments: Attachment[]): { label: string; image
     }
   }
   return chips.length > 6 ? [...chips.slice(0, 5), { label: `+${chips.length - 5}` }] : chips;
+}
+
+function parseGitStatusPorcelain(stdout: string): {
+  branch: string;
+  files: Array<{ status: string; path: string }>;
+} {
+  let branch = '';
+  const files: Array<{ status: string; path: string }> = [];
+  for (const rawLine of stdout.split(/\r?\n/)) {
+    if (!rawLine) continue;
+    if (rawLine.startsWith('## ')) {
+      const rest = rawLine.slice(3).trim();
+      const noCommits =
+        /^No commits yet on (.+)$/.exec(rest) ?? /^Initial commit on (.+)$/.exec(rest);
+      if (noCommits) {
+        branch = noCommits[1].trim();
+      } else if (rest.startsWith('HEAD (')) {
+        branch = 'HEAD';
+      } else {
+        branch = rest.split('...')[0].split(' ')[0].trim();
+      }
+      continue;
+    }
+    if (rawLine.length < 4) continue;
+    const status = rawLine.slice(0, 2).trim() || rawLine.slice(0, 2);
+    let filePath = rawLine.slice(3).trim();
+    const arrowIdx = filePath.indexOf(' -> ');
+    if (arrowIdx >= 0) {
+      filePath = filePath.slice(arrowIdx + 4).trim();
+    }
+    if (filePath.startsWith('"') && filePath.endsWith('"') && filePath.length >= 2) {
+      filePath = filePath.slice(1, -1);
+    }
+    if (filePath) {
+      files.push({ status, path: filePath });
+    }
+  }
+  return { branch, files };
+}
+
+function buildUntrackedDiff(relPath: string, content: string): string {
+  const lines = content.split(/\r?\n/);
+  const body = lines.map((l) => `+${l}`).join('\n');
+  return `--- /dev/null\n+++ b/${relPath}\n@@ -0,0 +1,${lines.length} @@\n${body}`;
+}
+
+async function pickLocalDirectory(): Promise<string | null> {
+  const timeout = 120_000;
+  if (process.platform === 'win32') {
+    const ps = [
+      'Add-Type -AssemblyName System.Windows.Forms',
+      '$f = New-Object System.Windows.Forms.FolderBrowserDialog',
+      "$f.Description = 'Select CodeHelm Workspace Folder'",
+      '$f.ShowNewFolderButton = $true',
+      'if ($f.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Out.Write($f.SelectedPath) }',
+    ].join('; ');
+    const { stdout } = await execFileAsync(
+      'powershell.exe',
+      ['-NoProfile', '-STA', '-Command', ps],
+      { timeout, windowsHide: true },
+    );
+    const trimmed = stdout.trim();
+    return trimmed || null;
+  }
+  if (process.platform === 'darwin') {
+    const { stdout } = await execFileAsync(
+      'osascript',
+      ['-e', 'POSIX path of (choose folder with prompt "Select CodeHelm Workspace Folder")'],
+      { timeout },
+    );
+    const trimmed = stdout.trim();
+    return trimmed || null;
+  }
+  const { stdout } = await execFileAsync(
+    'zenity',
+    ['--file-selection', '--directory', '--title=Select CodeHelm Workspace Folder'],
+    { timeout },
+  );
+  const trimmed = stdout.trim();
+  return trimmed || null;
 }

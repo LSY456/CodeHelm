@@ -188,9 +188,15 @@ export async function startWebGateway(opts: WebGatewayOptions): Promise<WebGatew
       }
 
       try {
+        const hasWorkbench =
+          fs.existsSync(path.join(opts.mediaDir, 'index.html')) &&
+          fs.existsSync(path.join(opts.mediaDir, 'workbench.css'));
+        const htmlFile = hasWorkbench ? 'index.html' : 'webview.html';
+        const cssFile = hasWorkbench ? 'workbench.css' : 'webview.css';
+        const jsUri = hasWorkbench ? '/workbench.js' : '/webview.js';
         const [template, css] = await Promise.all([
-          fs.promises.readFile(path.join(opts.mediaDir, 'webview.html'), 'utf8'),
-          fs.promises.readFile(path.join(opts.mediaDir, 'webview.css'), 'utf8'),
+          fs.promises.readFile(path.join(opts.mediaDir, htmlFile), 'utf8'),
+          fs.promises.readFile(path.join(opts.mediaDir, cssFile), 'utf8'),
         ]);
         const nonce = crypto.randomBytes(16).toString('hex');
         const csp = buildWebCsp(nonce, actualPort);
@@ -198,7 +204,7 @@ export async function startWebGateway(opts: WebGatewayOptions): Promise<WebGatew
           nonce,
           css,
           cspSource: `http://127.0.0.1:${actualPort}`,
-          jsUri: '/webview.js',
+          jsUri,
         });
         html = html.replace(
           /<meta\s+[^>]*http-equiv=["']Content-Security-Policy["'][^>]*>/i,
@@ -221,14 +227,15 @@ export async function startWebGateway(opts: WebGatewayOptions): Promise<WebGatew
       return;
     }
 
-    if (parsedUrl.pathname === '/webview.js') {
+    if (parsedUrl.pathname === '/webview.js' || parsedUrl.pathname === '/workbench.js') {
       if (!hasValidCookie(req)) {
         res.writeHead(401, { 'Cache-Control': 'no-store' });
         res.end();
         return;
       }
       try {
-        const js = await fs.promises.readFile(path.join(opts.mediaDir, 'webview.js'), 'utf8');
+        const scriptName = parsedUrl.pathname === '/workbench.js' ? 'workbench.js' : 'webview.js';
+        const js = await fs.promises.readFile(path.join(opts.mediaDir, scriptName), 'utf8');
         res.writeHead(200, {
           'Content-Type': 'application/javascript; charset=utf-8',
           'X-Content-Type-Options': 'nosniff',

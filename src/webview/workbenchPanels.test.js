@@ -1,0 +1,497 @@
+// @vitest-environment jsdom
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { createWorkbenchPanels, formatCacheHitRate } from './workbenchPanels.js';
+
+function buildWorkbenchDom() {
+  document.body.className = '';
+  document.body.innerHTML = `
+    <div id="wb-app">
+      <aside id="wb-sidebar-left">
+        <span id="wb-workspace-name"></span>
+        <span id="wb-workspace-path"></span>
+        <button id="btn-theme-toggle" type="button">主题</button>
+      </aside>
+      <main id="wb-main-center">
+        <button id="btn-toggle-left" type="button">左栏</button>
+        <span id="wb-git-branch" hidden></span>
+        <button id="btn-toggle-right" type="button">右栏</button>
+        <div id="mention-staging" hidden></div>
+        <button id="btn-add-workspace" type="button" aria-expanded="false">添加工作区</button>
+        <div id="workspace-popover" hidden>
+          <button id="wb-btn-workspace-browse" type="button">浏览</button>
+          <input id="wb-workspace-input" type="text" />
+          <button id="wb-btn-workspace-confirm" type="button">切换</button>
+          <div id="wb-workspace-recent-wrap" hidden>
+            <div id="wb-workspace-recent"></div>
+          </div>
+        </div>
+        <textarea id="input"></textarea>
+        <button id="wb-inline-metrics" type="button"></button>
+      </main>
+      <div id="wb-resizer-right"></div>
+      <aside id="wb-sidebar-right" style="width: 420px;">
+        <div class="wb-tabs">
+          <button class="wb-tab-btn active" data-tab="files" type="button">文件</button>
+          <button class="wb-tab-btn" data-tab="changes" type="button">变更</button>
+          <button class="wb-tab-btn" data-tab="trace" type="button">迹线</button>
+        </div>
+        <section id="wb-pane-files">
+          <button id="wb-btn-fs-refresh" type="button">刷新</button>
+          <div id="wb-file-tree"></div>
+          <div id="wb-file-preview" hidden>
+            <span id="wb-file-preview-title"></span>
+            <button id="wb-btn-mention-file" type="button">@ 引用</button>
+            <div id="wb-file-preview-body"></div>
+          </div>
+        </section>
+        <section id="wb-pane-changes" hidden>
+          <button id="wb-btn-git-refresh" type="button">刷新 Git</button>
+          <div id="wb-git-files"></div>
+          <div id="wb-inline-diff" hidden>
+            <span id="wb-inline-diff-title"></span>
+            <span id="wb-inline-diff-stats"></span>
+            <div id="wb-inline-diff-actions" hidden></div>
+            <div id="wb-inline-diff-body"></div>
+          </div>
+        </section>
+        <section id="wb-pane-trace" hidden>
+          <div id="wb-cost-cards"></div>
+        </section>
+      </aside>
+    </div>
+  `;
+}
+
+function makeCtx(extraState = {}) {
+  const posted = [];
+  const ctx = {
+    vscode: {
+      postMessage: vi.fn((msg) => posted.push(msg)),
+    },
+    dom: {
+      mentionStaging: document.getElementById('mention-staging'),
+      inputEl: document.getElementById('input'),
+    },
+    state: {
+      stagedMentions: [],
+      usageRecords: [],
+      ...extraState,
+    },
+    api: {},
+  };
+  return { ctx, posted };
+}
+
+beforeEach(() => {
+  localStorage.clear();
+  buildWorkbenchDom();
+});
+
+describe('formatCacheHitRate', () => {
+  it('prompt 为 0 或非法值时返回 —', () => {
+    expect(formatCacheHitRate(0, 0)).toBe('—');
+    expect(formatCacheHitRate(-10, 5)).toBe('—');
+    expect(formatCacheHitRate(Number.NaN, 10)).toBe('—');
+  });
+
+  it('cached 为 0 或非法值时返回 0%', () => {
+    expect(formatCacheHitRate(1000, 0)).toBe('0%');
+    expect(formatCacheHitRate(1000, -5)).toBe('0%');
+    expect(formatCacheHitRate(1000, Number.NaN)).toBe('0%');
+  });
+
+  it('正确计算百分比并在 100% 封顶', () => {
+    expect(formatCacheHitRate(1000, 500)).toBe('50%');
+    expect(formatCacheHitRate(300, 100)).toBe('33.3%');
+    expect(formatCacheHitRate(1000, 1500)).toBe('100%');
+  });
+});
+
+describe('主题切换与三栏折叠/拖拽/Tab 切换', () => {
+  it('默认暗色，点击 #btn-theme-toggle 切换浅色并持久化到 localStorage', () => {
+    const { ctx } = makeCtx();
+    createWorkbenchPanels(ctx);
+
+    expect(document.body.classList.contains('wb-light')).toBe(false);
+
+    const btn = document.getElementById('btn-theme-toggle');
+    btn.click();
+    expect(document.body.classList.contains('wb-light')).toBe(true);
+    expect(localStorage.getItem('codehelm.web.theme')).toBe('light');
+
+    btn.click();
+    expect(document.body.classList.contains('wb-light')).toBe(false);
+    expect(localStorage.getItem('codehelm.web.theme')).toBe('dark');
+  });
+
+  it('初始化时自动恢复 localStorage 中保存的浅色主题', () => {
+    localStorage.setItem('codehelm.web.theme', 'light');
+    const { ctx } = makeCtx();
+    createWorkbenchPanels(ctx);
+
+    expect(document.body.classList.contains('wb-light')).toBe(true);
+  });
+
+  it('左右栏折叠、右栏拖拽调宽（280–720px）与 3 个 Tab 切换正常', () => {
+    const { ctx } = makeCtx();
+    createWorkbenchPanels(ctx);
+
+    const left = document.getElementById('wb-sidebar-left');
+    const right = document.getElementById('wb-sidebar-right');
+    document.getElementById('btn-toggle-left').click();
+    expect(left.classList.contains('collapsed')).toBe(true);
+    document.getElementById('btn-toggle-right').click();
+    expect(right.classList.contains('collapsed')).toBe(true);
+
+    // 拖拽右栏调宽
+    const resizer = document.getElementById('wb-resizer-right');
+    resizer.dispatchEvent(new MouseEvent('mousedown', { clientX: 600, bubbles: true }));
+    // 向左拖 100px => 420 + 100 = 520px
+    window.dispatchEvent(new MouseEvent('mousemove', { clientX: 500 }));
+    expect(right.style.width).toBe('520px');
+    // 超出上限夹紧到 720px
+    window.dispatchEvent(new MouseEvent('mousemove', { clientX: 100 }));
+    expect(right.style.width).toBe('720px');
+    // 超出下限夹紧到 280px
+    window.dispatchEvent(new MouseEvent('mousemove', { clientX: 1000 }));
+    expect(right.style.width).toBe('280px');
+    window.dispatchEvent(new MouseEvent('mouseup'));
+
+    // Tab 切换
+    const changesTab = document.querySelector('.wb-tab-btn[data-tab="changes"]');
+    changesTab.click();
+    expect(document.getElementById('wb-pane-files').hidden).toBe(true);
+    expect(document.getElementById('wb-pane-changes').hidden).toBe(false);
+    expect(document.getElementById('wb-pane-trace').hidden).toBe(true);
+
+    const traceTab = document.querySelector('.wb-tab-btn[data-tab="trace"]');
+    traceTab.click();
+    expect(document.getElementById('wb-pane-trace').hidden).toBe(false);
+  });
+});
+
+describe('工作区初始化、文件浏览器与一键 @ 引用', () => {
+  it('applyWorkbenchInit 更新工作区名称/路径并自动请求根目录与 Git 状态', () => {
+    const { ctx, posted } = makeCtx();
+    const panels = createWorkbenchPanels(ctx);
+
+    panels.applyWorkbenchInit({
+      workspaceName: 'codehelm',
+      workspaceRoot: 'D:\\repo\\codehelm',
+    });
+
+    expect(document.getElementById('wb-workspace-name').textContent).toBe('codehelm');
+    expect(document.getElementById('wb-workspace-path').textContent).toBe('D:\\repo\\codehelm');
+    expect(posted).toEqual([{ kind: 'web.fs.list', dir: '' }, { kind: 'web.git.status' }]);
+  });
+
+  it('文件树支持目录懒加载展开/折叠、点击文件读取与根目录刷新', () => {
+    const { ctx, posted } = makeCtx();
+    const panels = createWorkbenchPanels(ctx);
+
+    panels.handleWorkbenchEvent('web.fs.listed', {
+      dir: '',
+      entries: [
+        { name: 'src', path: 'src', kind: 'dir' },
+        { name: 'README.md', path: 'README.md', kind: 'file' },
+      ],
+    });
+
+    const dirBtn = document.querySelector('.wb-tree-dir[data-path="src"]');
+    expect(dirBtn).not.toBeNull();
+    dirBtn.click();
+    expect(posted).toContainEqual({ kind: 'web.fs.list', dir: 'src' });
+
+    // 后端返回子目录内容后自动渲染子节点
+    panels.handleWorkbenchEvent('web.fs.listed', {
+      dir: 'src',
+      entries: [{ name: 'index.ts', path: 'src/index.ts', kind: 'file' }],
+    });
+
+    const childFile = document.querySelector('.wb-tree-file[data-path="src/index.ts"]');
+    expect(childFile).not.toBeNull();
+    childFile.click();
+    expect(posted).toContainEqual({ kind: 'web.fs.read', path: 'src/index.ts' });
+
+    // 再次点击目录应折叠且不重复请求
+    const countBefore = posted.length;
+    document.querySelector('.wb-tree-dir[data-path="src"]').click();
+    expect(document.querySelector('.wb-tree-file[data-path="src/index.ts"]')).toBeNull();
+    expect(posted.length).toBe(countBefore);
+
+    // 刷新按钮重新请求根目录
+    document.getElementById('wb-btn-fs-refresh').click();
+    expect(posted[posted.length - 1]).toEqual({ kind: 'web.fs.list', dir: '' });
+  });
+
+  it('文件预览支持文本截断/图片预览，且一键 @ 引用去重写入 stagedMentions 并聚焦输入框', () => {
+    const { ctx } = makeCtx();
+    const panels = createWorkbenchPanels(ctx);
+    const inputEl = document.getElementById('input');
+    const focusSpy = vi.spyOn(inputEl, 'focus');
+
+    panels.handleWorkbenchEvent('web.fs.content', {
+      path: 'src/app.ts',
+      content: 'export const x = 1;',
+      truncated: true,
+    });
+
+    expect(document.getElementById('wb-file-preview').hidden).toBe(false);
+    expect(document.getElementById('wb-file-preview-title').textContent).toBe('src/app.ts');
+    expect(document.getElementById('wb-file-preview-body').textContent).toContain(
+      'export const x = 1;',
+    );
+    expect(document.getElementById('wb-file-preview-body').textContent).toContain('截断');
+
+    const btnMention = document.getElementById('wb-btn-mention-file');
+    btnMention.click();
+    btnMention.click(); // 重复点击应去重
+
+    expect(ctx.state.stagedMentions).toHaveLength(1);
+    expect(ctx.state.stagedMentions[0]).toMatchObject({
+      kind: 'file',
+      label: 'app.ts',
+      detail: 'src/app.ts',
+      path: 'src/app.ts',
+    });
+    expect(document.getElementById('mention-staging').hidden).toBe(false);
+    expect(document.getElementById('mention-staging').textContent).toContain('app.ts');
+    expect(focusSpy).toHaveBeenCalled();
+
+    // 图片预览分支
+    panels.handleWorkbenchEvent('web.fs.content', {
+      path: 'assets/logo.png',
+      content: 'AAAA',
+      isImage: true,
+      mimeType: 'image/png',
+    });
+    const img = document.querySelector('#wb-file-preview-body img');
+    expect(img).not.toBeNull();
+    expect(img.getAttribute('src')).toBe('data:image/png;base64,AAAA');
+  });
+});
+
+describe('Git 状态/Diff 与内联补丁审阅', () => {
+  it('renderGitStatus 更新分支徽标与变更列表，点击文件发送 web.git.diff', () => {
+    const { ctx, posted } = makeCtx();
+    const panels = createWorkbenchPanels(ctx);
+
+    panels.handleWorkbenchEvent('web.git.status', {
+      available: true,
+      branch: 'feat/v1.5-spec005-web-harness',
+      files: [
+        { status: ' M', path: 'src/index.ts' },
+        { status: '??', path: 'web/workbench.js' },
+        { status: 'D ', path: 'old.txt' },
+      ],
+    });
+
+    const branchEl = document.getElementById('wb-git-branch');
+    expect(branchEl.hidden).toBe(false);
+    expect(branchEl.textContent).toBe('feat/v1.5-spec005-web-harness');
+
+    const items = document.querySelectorAll('.wb-git-file-item');
+    expect(items).toHaveLength(3);
+    expect(items[0].querySelector('.wb-git-status-badge').textContent).toBe('M');
+    expect(items[1].querySelector('.wb-git-status-badge').textContent).toBe('?');
+    expect(items[2].querySelector('.wb-git-status-badge').textContent).toBe('D');
+
+    items[0].click();
+    expect(posted).toContainEqual({ kind: 'web.git.diff', path: 'src/index.ts' });
+  });
+
+  it('renderGitDiff 支持 oldContent/newContent 与 unified diff 两种渲染模式', () => {
+    const { ctx } = makeCtx();
+    const panels = createWorkbenchPanels(ctx);
+
+    panels.handleWorkbenchEvent('web.git.diff', {
+      path: 'src/a.ts',
+      oldContent: 'const a = 1;\nconst b = 2;',
+      newContent: 'const a = 1;\nconst b = 3;',
+    });
+    expect(document.getElementById('wb-inline-diff-stats').textContent).toContain('+1');
+    expect(document.getElementById('wb-inline-diff-stats').textContent).toContain('-1');
+    expect(document.querySelectorAll('#wb-inline-diff-body .web-diff-row-add')).toHaveLength(1);
+    expect(document.querySelectorAll('#wb-inline-diff-body .web-diff-row-del')).toHaveLength(1);
+
+    // unified diff 回落模式
+    panels.handleWorkbenchEvent('web.git.diff', {
+      path: 'src/b.ts',
+      diff: '@@ -1,2 +1,2 @@\n-oldLine\n+newLine\n ctxLine',
+    });
+    expect(document.querySelectorAll('#wb-inline-diff-body .web-diff-row-hunk')).toHaveLength(1);
+    expect(document.querySelectorAll('#wb-inline-diff-body .web-diff-row-add')).toHaveLength(1);
+    expect(document.querySelectorAll('#wb-inline-diff-body .web-diff-row-del')).toHaveLength(1);
+  });
+
+  it('openInlinePatchDiff 自动展开右栏并切到 changes Tab，支持应用与拒绝补丁', () => {
+    const { ctx, posted } = makeCtx();
+    const panels = createWorkbenchPanels(ctx);
+
+    // 先折叠右栏并停在 files Tab
+    panels.setRightCollapsed(true);
+    panels.activateTab('files');
+
+    const handled = panels.openInlinePatchDiff({
+      patchId: 'patch_1',
+      path: 'src/demo.ts',
+      oldContent: 'hello',
+      newContent: 'hello world',
+    });
+    expect(handled).toBe(true);
+    expect(document.getElementById('wb-sidebar-right').classList.contains('collapsed')).toBe(false);
+    expect(document.getElementById('wb-pane-changes').hidden).toBe(false);
+
+    const acceptBtn = document.querySelector('#wb-inline-diff-actions .wb-patch-accept');
+    const rejectBtn = document.querySelector('#wb-inline-diff-actions .wb-patch-reject');
+    expect(acceptBtn.textContent).toBe('应用此补丁');
+    expect(rejectBtn.textContent).toBe('拒绝此补丁');
+
+    acceptBtn.click();
+    expect(posted).toContainEqual({ kind: 'patch.accept', patchId: 'patch_1' });
+    expect(acceptBtn.disabled).toBe(true);
+    expect(rejectBtn.disabled).toBe(true);
+
+    // 再次打开另一补丁并点击拒绝
+    panels.openInlinePatchDiff({
+      patchId: 'patch_2',
+      path: 'src/demo2.ts',
+      oldContent: 'a',
+      newContent: 'b',
+    });
+    document.querySelector('#wb-inline-diff-actions .wb-patch-reject').click();
+    expect(posted).toContainEqual({ kind: 'patch.reject', patchId: 'patch_2' });
+  });
+
+  it('右栏容器不存在时 openInlinePatchDiff 返回 false 以便回落弹窗', () => {
+    document.body.innerHTML = '<div></div>';
+    const { ctx } = makeCtx();
+    const panels = createWorkbenchPanels(ctx);
+
+    expect(
+      panels.openInlinePatchDiff({
+        patchId: 'patch_fallback',
+        path: 'a.ts',
+        oldContent: '1',
+        newContent: '2',
+      }),
+    ).toBe(false);
+  });
+});
+
+describe('成本 & 迹线看板', () => {
+  it('renderCostCards 正确聚合 trajectoryRecords（精确/估算 Token、缓存命中率、调用次数、工具成功率）', () => {
+    const { ctx } = makeCtx({
+      trajectoryRecords: [
+        {
+          step: 1,
+          kind: 'model',
+          tokens: { prompt: 2000, completion: 500, total: 2500, cached: 1000, estimated: false },
+        },
+        { step: 2, kind: 'tool', ok: true, durationMs: 120 },
+        { step: 3, kind: 'tool', ok: false, durationMs: 280 },
+      ],
+    });
+    const panels = createWorkbenchPanels(ctx);
+    panels.renderCostCards();
+
+    const cards = document.querySelectorAll('#wb-cost-cards .wb-cost-card');
+    expect(cards).toHaveLength(4);
+    expect(cards[0].querySelector('.wb-cost-value').textContent).toBe('2.5k');
+    expect(cards[0].querySelector('.wb-cost-sub').textContent).toContain('精确计数');
+    expect(cards[1].querySelector('.wb-cost-value').textContent).toBe('50%');
+    expect(cards[2].querySelector('.wb-cost-value').textContent).toBe('1 次');
+    expect(cards[3].querySelector('.wb-cost-value').textContent).toBe('50%');
+    expect(cards[3].querySelector('.wb-cost-sub').textContent).toContain('200ms');
+  });
+
+  it('支持后端推送 web.trajectory.summary 并对估算 Token 显示 ≈ 前缀', () => {
+    const { ctx } = makeCtx();
+    const panels = createWorkbenchPanels(ctx);
+
+    const handled = panels.handleWorkbenchEvent('web.trajectory.summary', {
+      summary: {
+        calls: 3,
+        prompt: 1200,
+        completion: 300,
+        total: 1500,
+        cached: 0,
+        estimated: true,
+        tools: { calls: 4, failures: 0, avgMs: 1500 },
+      },
+    });
+    expect(handled).toBe(true);
+
+    const tokenCard = document.querySelector('#wb-cost-cards .wb-cost-card[data-metric="tokens"]');
+    expect(tokenCard.querySelector('.wb-cost-value').textContent).toBe('≈1.5k');
+    expect(tokenCard.querySelector('.wb-cost-sub').textContent).toContain('本地估算');
+
+    const toolCard = document.querySelector('#wb-cost-cards .wb-cost-card[data-metric="tools"]');
+    expect(toolCard.querySelector('.wb-cost-value').textContent).toBe('100%');
+    expect(toolCard.querySelector('.wb-cost-sub').textContent).toContain('1.5s');
+
+    expect(panels.handleWorkbenchEvent('web.unknown', {})).toBe(false);
+  });
+
+  it('将紧凑成本指标同步渲染到 #wb-inline-metrics，点击后展开右栏并切到 trace Tab', () => {
+    const { ctx } = makeCtx();
+    const panels = createWorkbenchPanels(ctx);
+    panels.setRightCollapsed(true);
+
+    panels.handleWorkbenchEvent('web.trajectory.summary', {
+      summary: {
+        calls: 2,
+        prompt: 1000,
+        completion: 200,
+        total: 1200,
+        cached: 600,
+        estimated: false,
+        tools: { calls: 2, failures: 0, avgMs: 80 },
+      },
+    });
+
+    const inlineBtn = document.getElementById('wb-inline-metrics');
+    expect(inlineBtn.textContent).toContain('1.2k');
+    expect(inlineBtn.textContent).toContain('60%');
+
+    inlineBtn.click();
+    expect(document.getElementById('wb-sidebar-right').classList.contains('collapsed')).toBe(false);
+    expect(panels.getActiveTab()).toBe('trace');
+  });
+
+  it('点击添加工作区按钮打开浮层、支持浏览/手动切换并响应 web.workspace.changed', () => {
+    const { ctx, posted } = makeCtx();
+    const panels = createWorkbenchPanels(ctx);
+
+    panels.applyWorkbenchInit({
+      workspaceRoot: '/proj/alpha',
+      workspaceName: 'alpha',
+      workspaces: [{ path: '/proj/alpha', name: 'alpha', lastUsedAt: 1 }],
+    });
+
+    document.getElementById('btn-add-workspace').click();
+    const popover = document.getElementById('workspace-popover');
+    expect(popover.hidden).toBe(false);
+
+    document.getElementById('wb-btn-workspace-browse').click();
+    expect(posted).toContainEqual({ kind: 'web.workspace.pick' });
+
+    const inp = /** @type {HTMLInputElement} */ (document.getElementById('wb-workspace-input'));
+    inp.value = '/proj/beta';
+    document.getElementById('wb-btn-workspace-confirm').click();
+    expect(posted).toContainEqual({ kind: 'web.workspace.select', path: '/proj/beta' });
+
+    const handled = panels.handleWorkbenchEvent('web.workspace.changed', {
+      workspaceRoot: '/proj/beta',
+      workspaceName: 'beta',
+      workspaces: [
+        { path: '/proj/beta', name: 'beta', lastUsedAt: 2 },
+        { path: '/proj/alpha', name: 'alpha', lastUsedAt: 1 },
+      ],
+    });
+    expect(handled).toBe(true);
+    expect(popover.hidden).toBe(true);
+    expect(document.getElementById('wb-workspace-name').textContent).toBe('beta');
+    expect(document.getElementById('wb-workspace-path').textContent).toBe('/proj/beta');
+  });
+});

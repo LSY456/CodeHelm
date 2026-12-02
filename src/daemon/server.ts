@@ -18,6 +18,7 @@
  *  - 写盘 / 改编辑器之前留影子快照（`.codehelm/snapshots/<会话>/`），`session.rollback` 一键还原
  *  - 运行中的会话拒绝回滚；编辑器里有未保存改动的文件一律跳过并如实回报
  */
+import * as fs from 'fs';
 import * as http from 'http';
 import * as path from 'path';
 import { WebSocket, WebSocketServer, RawData } from 'ws';
@@ -59,6 +60,7 @@ import {
 import { RealAgentConfig, runRealAgent } from './realAgent';
 import { RepoMapIndex } from './repoMap';
 import { DEFAULT_APPROVAL_TTL_MS, Session, SessionManager } from './sessionManager';
+import { canonicalize } from './paths';
 import {
   defaultCapabilities,
   normalizeDeclaration,
@@ -111,6 +113,8 @@ export interface DaemonServerOptions {
 
 export interface DaemonServerHandle {
   port: number;
+  /** 仅限同进程本地 Web 模式调用：动态新增并切换当前主工作区根。 */
+  addWorkspaceRoot?(dir: string): string;
   close(): Promise<void>;
 }
 
@@ -247,7 +251,8 @@ export function createConnectionRuntime(opts: DaemonServerOptions): ConnectionRu
 export async function startDaemonServer(opts: DaemonServerOptions): Promise<DaemonServerHandle> {
   // 根列表只在这一处归一：下游各取所需 —— 存储拿主根，边界判定拿全部根。
   // 空数组按"未声明"处理，避免一个坏输入把整个 daemon 的读写全部判成越界。
-  const roots = opts.workspaceRoots?.length ? opts.workspaceRoots : [opts.workspaceRoot];
+  let primaryRoot = opts.workspaceRoot;
+  const roots = opts.workspaceRoots?.length ? [...opts.workspaceRoots] : [opts.workspaceRoot];
   const sessions = new SessionManager(opts.workspaceRoot);
   const trajectoryStore = new TrajectoryStore(
     path.join(opts.workspaceRoot, '.codehelm', 'trajectory'),
@@ -614,7 +619,7 @@ export async function startDaemonServer(opts: DaemonServerOptions): Promise<Daem
             );
             return;
           }
-          const effectiveRoot = isIsolated ? activeWt.path : opts.workspaceRoot;
+          const effectiveRoot = isIsolated ? activeWt.path : primaryRoot;
           const effectiveRoots = isIsolated ? [activeWt.path] : roots;
           const effectiveCaps = isIsolated
             ? { allowedTools: conn.capabilities.allowedTools, allowedDirs: [] as string[] }
@@ -947,13 +952,33 @@ export async function startDaemonServer(opts: DaemonServerOptions): Promise<Daem
           return;
         }
         case METHODS.ModelUpdate: {
-          const p = req.params as { model?: unknown } | undefined;
+          const p = req.params as
+            | {
+                model?: unknown;
+                apiKey?: unknown;
+                baseURL?: unknown;
+                provider?: unknown;
+                temperature?: unknown;
+                maxToolRounds?: unknown;
+              }
+            | undefined;
           const model = typeof p?.model === 'string' ? p.model.trim() : '';
           if (!model) {
             sendError(conn.ws, req.id, ERROR_CODES.InvalidParams, 'model.update 需要非空 model');
             return;
           }
           conn.runtime.model = model;
+          if (typeof p?.apiKey === 'string') conn.runtime.apiKey = p.apiKey.trim();
+          if (typeof p?.baseURL === 'string') conn.runtime.baseURL = p.baseURL.trim();
+          if (p?.provider === 'openai' || p?.provider === 'anthropic' || p?.provider === 'auto') {
+            conn.runtime.provider = p.provider;
+          }
+          if (typeof p?.temperature === 'number' && Number.isFinite(p.temperature)) {
+            conn.runtime.temperature = Math.min(2, Math.max(0, p.temperature));
+          }
+          if (typeof p?.maxToolRounds === 'number' && Number.isFinite(p.maxToolRounds)) {
+            conn.runtime.maxToolRounds = Math.min(50, Math.max(1, Math.round(p.maxToolRounds)));
+          }
           const decision = resolveAgentDecision(conn.runtime);
           sendResult(conn.ws, req.id, {
             model: conn.runtime.model,
@@ -1200,6 +1225,18 @@ export async function startDaemonServer(opts: DaemonServerOptions): Promise<Daem
 
   return {
     port,
+    addWorkspaceRoot: (dir: string) => {
+      const resolved = canonicalize(path.resolve(dir));
+      const st = fs.statSync(resolved);
+      if (!st.isDirectory()) {
+        throw new Error(`目标路径不是目录：${dir}`);
+      }
+      if (!roots.some((r) => canonicalize(r) === resolved)) {
+        roots.push(resolved);
+      }
+      primaryRoot = resolved;
+      return resolved;
+    },
     close: () =>
       new Promise<void>((resolve) => {
         for (const c of connections) {

@@ -521,6 +521,11 @@ export interface SessionSendParams {
 /** 快捷切换当前连接使用的模型名（无需重启 daemon 或中断现有会话）。 */
 export interface ModelUpdateParams {
   model: string;
+  apiKey?: string;
+  baseURL?: string;
+  provider?: 'openai' | 'anthropic' | 'auto';
+  temperature?: number;
+  maxToolRounds?: number;
 }
 
 export interface ModelUpdateResult {

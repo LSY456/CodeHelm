@@ -32,6 +32,7 @@
   },
   "include": [
     "media/webview.js",
+    "web/**/*.js",
     "src/webview/**/*.js",
     "src/webview/**/*.d.ts",
     "scripts/**/*.js",

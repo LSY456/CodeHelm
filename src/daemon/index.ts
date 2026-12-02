@@ -13,6 +13,7 @@
  * Token 优先取环境变量 CODEHELM_DAEMON_TOKEN，其次 --token 参数。
  * 端口就绪后向 stdout 输出一行 `CODEHELM_DAEMON_PORT=<port>`，便于父进程捕获。
  */
+import * as cp from 'child_process';
 import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -21,6 +22,12 @@ import { attachStreamLog } from './logFile';
 import { codehelmDirPath, ensureCodeHelmDir } from '../../shared/codehelmDir';
 import { startWebGateway, WebGatewayHandle } from './webGateway';
 import { attachWebBridge } from './webBridge';
+import {
+  loadRecentWorkspaces,
+  loadUserConfig,
+  recordRecentWorkspace,
+  saveUserConfig,
+} from './userConfig';
 
 interface CliArgs {
   port: number;
@@ -44,8 +51,10 @@ interface CliArgs {
   web: boolean;
   /** Spec 004：本地 Web 工作台端口（默认 0 随机） */
   webPort: number;
-  /** Spec 004：自定义静态资源目录（默认相对产物 ../media） */
+  /** Spec 004：自定义静态资源目录（默认优先 ../web，回落 ../media） */
   webMediaDir?: string;
+  /** Spec 005：启动本地 Web 工作台后自动打开系统默认浏览器 */
+  openBrowser: boolean;
 }
 
 function parseArgs(argv: string[]): CliArgs {
@@ -60,6 +69,7 @@ function parseArgs(argv: string[]): CliArgs {
     logFile: '',
     web: false,
     webPort: 0,
+    openBrowser: false,
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -105,9 +115,35 @@ function parseArgs(argv: string[]): CliArgs {
       case '--web-media-dir':
         args.webMediaDir = next();
         break;
+      case '--open':
+        args.openBrowser = true;
+        break;
     }
   }
   return args;
+}
+
+function openExternalUrl(url: string): void {
+  try {
+    if (process.platform === 'win32') {
+      const child = cp.spawn('cmd', ['/c', 'start', '', url], {
+        detached: true,
+        stdio: 'ignore',
+        windowsHide: true,
+      });
+      child.unref();
+    } else if (process.platform === 'darwin') {
+      const child = cp.spawn('open', [url], { detached: true, stdio: 'ignore' });
+      child.unref();
+    } else {
+      const child = cp.spawn('xdg-open', [url], { detached: true, stdio: 'ignore' });
+      child.unref();
+    }
+  } catch (err) {
+    console.warn(
+      `[codehelm-web] 自动打开浏览器失败: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
 }
 
 async function main(): Promise<void> {
@@ -174,7 +210,18 @@ async function main(): Promise<void> {
 
   let webHandle: WebGatewayHandle | undefined;
   if (args.web) {
-    const mediaDir = args.webMediaDir || path.resolve(__dirname, '../media');
+    const webOutDir = path.resolve(__dirname, '../web');
+    const mediaOutDir = path.resolve(__dirname, '../media');
+    const mediaDir =
+      args.webMediaDir ||
+      (fs.existsSync(path.join(webOutDir, 'index.html')) ? webOutDir : mediaOutDir);
+    let activeWorkspace = primary;
+    const activeWorkspaces = [...args.workspaces];
+    let recentWorkspaces = recordRecentWorkspace(primary);
+    const configStore = {
+      load: () => loadUserConfig(),
+      save: (patch: Parameters<typeof saveUserConfig>[0]) => saveUserConfig(patch),
+    };
     webHandle = await startWebGateway({
       port: args.webPort,
       mediaDir,
@@ -182,8 +229,25 @@ async function main(): Promise<void> {
         attachWebBridge(ws, {
           daemonPort: handle.port,
           daemonToken: args.token,
-          workspaceRoot: primary,
-          workspaceRoots: args.workspaces,
+          workspaceRoot: activeWorkspace,
+          workspaceRoots: activeWorkspaces,
+          configStore,
+          recentWorkspaces: recentWorkspaces.length ? recentWorkspaces : loadRecentWorkspaces(),
+          onWorkspaceSelect: (dir) => {
+            const resolved = handle.addWorkspaceRoot
+              ? handle.addWorkspaceRoot(dir)
+              : path.resolve(dir);
+            activeWorkspace = resolved;
+            if (!activeWorkspaces.includes(resolved)) {
+              activeWorkspaces.push(resolved);
+            }
+            recentWorkspaces = recordRecentWorkspace(resolved);
+            return {
+              workspaceRoot: resolved,
+              workspaceRoots: [...activeWorkspaces],
+              recentWorkspaces,
+            };
+          },
         });
       },
     });
@@ -191,6 +255,9 @@ async function main(): Promise<void> {
     console.log(
       `[codehelm-web] 本地 Web 工作台已就绪（一次性登录链接）：${webHandle.bootstrapUrl}`,
     );
+    if (args.openBrowser) {
+      openExternalUrl(webHandle.bootstrapUrl);
+    }
   }
 
   const shutdown = async (signal: string) => {
