@@ -132,8 +132,9 @@ npm run smoke:protocol      # 协议「第二实现」：用 Python 参考 daemo
 #    SecretStorage 并清除，不再落盘 settings.json）
 
 # 6. 在 VSCode 中按 F5 启动 Extension Development Host
-#    或者独立启动本地浏览器 Web 工作台原型（仅绑定 127.0.0.1，一次性票据换 HttpOnly Cookie）：
-npm run web
+#    或者独立启动本地三栏浏览器 Web 工作台（仅绑定 127.0.0.1，配置持久化至 ~/.codehelm/config.json）：
+npm run web                 # 打印一次性登录链接
+npm run web:open            # 启动并自动打开系统默认浏览器
 ```
 
 启动后：

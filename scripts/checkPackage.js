@@ -38,6 +38,8 @@ const FORBIDDEN = [
   ['.github/', 'CI 配置'],
   ['.vscode/', '编辑器调试配置'],
   ['out/test/', '集成测试产物'],
+  ['web/', '独立本地 Web 工作台源码，不入 VSIX'],
+  ['out/web/', '独立本地 Web 工作台产物，不入 VSIX'],
   // 开发期专用产物：只给 scripts/smokeReal.js 用（scripts/** 不入包），运行期的
   // out/daemon/index.js 已把 model / toolcall 完整 bundle 进去。曾在包里存了两遍（9.9 KB）。
   ['out/daemon/model.js', '开发期产物（已被 daemon/index.js bundle）'],

@@ -947,13 +947,33 @@ export async function startDaemonServer(opts: DaemonServerOptions): Promise<Daem
           return;
         }
         case METHODS.ModelUpdate: {
-          const p = req.params as { model?: unknown } | undefined;
+          const p = req.params as
+            | {
+                model?: unknown;
+                apiKey?: unknown;
+                baseURL?: unknown;
+                provider?: unknown;
+                temperature?: unknown;
+                maxToolRounds?: unknown;
+              }
+            | undefined;
           const model = typeof p?.model === 'string' ? p.model.trim() : '';
           if (!model) {
             sendError(conn.ws, req.id, ERROR_CODES.InvalidParams, 'model.update 需要非空 model');
             return;
           }
           conn.runtime.model = model;
+          if (typeof p?.apiKey === 'string') conn.runtime.apiKey = p.apiKey.trim();
+          if (typeof p?.baseURL === 'string') conn.runtime.baseURL = p.baseURL.trim();
+          if (p?.provider === 'openai' || p?.provider === 'anthropic' || p?.provider === 'auto') {
+            conn.runtime.provider = p.provider;
+          }
+          if (typeof p?.temperature === 'number' && Number.isFinite(p.temperature)) {
+            conn.runtime.temperature = Math.min(2, Math.max(0, p.temperature));
+          }
+          if (typeof p?.maxToolRounds === 'number' && Number.isFinite(p.maxToolRounds)) {
+            conn.runtime.maxToolRounds = Math.min(50, Math.max(1, Math.round(p.maxToolRounds)));
+          }
           const decision = resolveAgentDecision(conn.runtime);
           sendResult(conn.ws, req.id, {
             model: conn.runtime.model,

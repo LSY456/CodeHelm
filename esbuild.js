@@ -80,6 +80,35 @@ async function copyMedia() {
   console.log('[esbuild] media -> out/media (webview.js excluded, css & html minified)');
 }
 
+async function copyWebWorkbench() {
+  const srcDir = path.join(__dirname, 'web');
+  if (!fs.existsSync(srcDir)) return;
+  const outDir = path.join(__dirname, 'out', 'web');
+  fs.mkdirSync(outDir, { recursive: true });
+  for (const name of fs.readdirSync(srcDir)) {
+    if (name.endsWith('.css')) {
+      const css = fs.readFileSync(path.join(srcDir, name), 'utf8');
+      const minified = await esbuild.transform(css, {
+        loader: 'css',
+        minify: true,
+        charset: 'utf8',
+      });
+      fs.writeFileSync(path.join(outDir, name), minified.code);
+    } else if (name.endsWith('.html')) {
+      const html = fs.readFileSync(path.join(srcDir, name), 'utf8');
+      const compacted = html
+        .replace(/<!--[\s\S]*?-->/g, '')
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter(Boolean)
+        .join('\n')
+        .replace(/>\n</g, '><');
+      fs.writeFileSync(path.join(outDir, name), compacted, 'utf8');
+    }
+  }
+  console.log('[esbuild] web -> out/web (independent workbench, excluded from VSIX)');
+}
+
 async function main() {
   // 构建指纹：每次构建生成随机 buildId 落盘 out/buildId.json。
   // daemon 握手时上报，扩展比对发现不一致即复用到了旧构建 daemon，自动回收重启。
@@ -146,20 +175,44 @@ async function main() {
     outdir: 'out/media',
   });
 
+  // 独立本地 Web 三栏工作台（排除出 VSIX，不占用扩展包体积预算）
+  const hasWorkbench = fs.existsSync(path.join(__dirname, 'web', 'workbench.js'));
+  const workbenchCtx = hasWorkbench
+    ? await esbuild.context({
+        bundle: true,
+        sourcemap: true,
+        platform: 'browser',
+        format: 'iife',
+        target: 'es2020',
+        logLevel: 'info',
+        legalComments: 'none',
+        minify: true,
+        charset: 'utf8',
+        entryPoints: { workbench: 'web/workbench.js' },
+        outdir: 'out/web',
+      })
+    : null;
+
   if (watch) {
     await nodeCtx.watch();
     await testCtx.watch();
     await webCtx.watch();
+    if (workbenchCtx) await workbenchCtx.watch();
     await copyMedia();
+    await copyWebWorkbench();
     console.log('[esbuild] watching...');
     // watch 模式下保持进程存活
     setInterval(() => {}, 1 << 30);
   } else {
-    await Promise.all([nodeCtx.rebuild(), testCtx.rebuild(), webCtx.rebuild()]);
+    const tasks = [nodeCtx.rebuild(), testCtx.rebuild(), webCtx.rebuild()];
+    if (workbenchCtx) tasks.push(workbenchCtx.rebuild());
+    await Promise.all(tasks);
     await nodeCtx.dispose();
     await testCtx.dispose();
     await webCtx.dispose();
+    if (workbenchCtx) await workbenchCtx.dispose();
     await copyMedia();
+    await copyWebWorkbench();
   }
 }
 

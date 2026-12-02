@@ -1,0 +1,1041 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; style-src 'nonce-__NONCE__' __CSP_SOURCE__; script-src 'nonce-__NONCE__'; img-src data:;"
+    />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <style nonce="__NONCE__">
+      __CSS__
+    </style>
+    <title>CodeHelm Workbench</title>
+  </head>
+  <body class="codehelm-web">
+    <div id="wb-shell" class="wb-shell">
+      <!-- =================================================================
+           左栏：品牌、工作区、新建会话、常驻历史搜索与列表、底部工具条
+           ================================================================= -->
+      <aside id="wb-sidebar-left" class="wb-sidebar-left" aria-label="会话与工作区导航">
+        <div class="wb-left-head">
+          <div class="wb-brand-row">
+            <span class="brand-mark" aria-hidden="true">
+              <svg viewBox="0 0 16 16" width="18" height="18" focusable="false">
+                <circle
+                  cx="8"
+                  cy="8"
+                  r="4.6"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.35"
+                />
+                <circle
+                  cx="8"
+                  cy="8"
+                  r="1.5"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.35"
+                />
+                <path
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.35"
+                  stroke-linecap="round"
+                  d="M8 1.4v5.1M8 9.5v5.1M1.4 8h5.1M9.5 8h5.1M3.4 3.4l3.5 3.5M9.1 9.1l3.5 3.5M12.6 3.4L9.1 6.9M6.9 9.1l-3.5 3.5"
+                />
+              </svg>
+            </span>
+            <div class="wb-brand-text">
+              <span class="wb-brand-name">CodeHelm</span>
+              <span class="wb-brand-tag">Harness</span>
+            </div>
+          </div>
+          <div class="wb-workspace-meta">
+            <span id="wb-workspace-name" class="wb-workspace-name" title="当前工作区">工作区</span>
+            <span id="wb-workspace-path" class="wb-workspace-path mono" title=""></span>
+          </div>
+        </div>
+
+        <div class="wb-left-actions">
+          <button id="btn-new" class="wb-new-btn primary" type="button" title="新建会话">
+            <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false">
+              <path
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.6"
+                stroke-linecap="round"
+                d="M8 3.2v9.6M3.2 8h9.6"
+              />
+            </svg>
+            <span>新建会话</span>
+          </button>
+        </div>
+
+        <div class="wb-left-search">
+          <input
+            id="history-search"
+            class="history-search"
+            type="search"
+            placeholder="搜索历史会话…"
+            aria-label="搜索历史会话"
+            spellcheck="false"
+          />
+        </div>
+
+        <div class="wb-left-history" aria-label="历史会话列表">
+          <div id="history-list" class="wb-history-list"></div>
+        </div>
+
+        <div class="wb-left-foot">
+          <button
+            id="btn-settings"
+            class="wb-foot-btn"
+            type="button"
+            title="模型与规则设置"
+            aria-label="模型与规则设置"
+          >
+            <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false">
+              <path
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.3"
+                stroke-linecap="round"
+                d="M2.4 5h11.2M2.4 11h11.2"
+              />
+              <circle
+                cx="6.2"
+                cy="5"
+                r="1.7"
+                fill="var(--codehelm-bg-raised)"
+                stroke="currentColor"
+                stroke-width="1.3"
+              />
+              <circle
+                cx="10"
+                cy="11"
+                r="1.7"
+                fill="var(--codehelm-bg-raised)"
+                stroke="currentColor"
+                stroke-width="1.3"
+              />
+            </svg>
+            <span>模型与规则设置</span>
+          </button>
+          <button
+            id="btn-theme-toggle"
+            class="icon-btn wb-theme-btn"
+            type="button"
+            title="切换浅色 / 深色主题"
+            aria-label="切换浅色或深色主题"
+          >
+            <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" focusable="false">
+              <circle cx="8" cy="8" r="3.1" fill="none" stroke="currentColor" stroke-width="1.3" />
+              <path
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.3"
+                stroke-linecap="round"
+                d="M8 1.8v1.4M8 12.8v1.4M1.8 8h1.4M12.8 8h1.4M3.6 3.6l1 1M11.4 11.4l1 1M12.4 3.6l-1 1M4.6 11.4l-1 1"
+              />
+            </svg>
+          </button>
+        </div>
+      </aside>
+
+      <!-- =================================================================
+           中栏：精简顶栏、状态横幅、对话流、变更队列/Worktree/挂起条、输入区与状态行
+           ================================================================= -->
+      <section id="wb-main-center" class="wb-main-center" aria-label="AI 工程对话工作区">
+        <header id="header" class="wb-topbar">
+          <button
+            id="btn-toggle-left"
+            class="icon-btn"
+            type="button"
+            title="折叠 / 展开左侧栏"
+            aria-label="折叠或展开左侧栏"
+            aria-expanded="true"
+          >
+            <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" focusable="false">
+              <rect
+                x="2"
+                y="2.5"
+                width="12"
+                height="11"
+                rx="1.8"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.3"
+              />
+              <path fill="none" stroke="currentColor" stroke-width="1.3" d="M5.8 2.8v10.4" />
+            </svg>
+          </button>
+
+          <div class="wb-topbar-title">
+            <span id="session-title" class="session-title" hidden></span>
+            <span id="wb-git-branch" class="wb-git-branch mono" title="当前 Git 分支" hidden></span>
+          </div>
+
+          <span class="grow"></span>
+
+          <div class="header-actions">
+            <button
+              id="btn-rollback"
+              class="btn-sm wb-rollback-btn"
+              type="button"
+              title="回滚本会话文件修改"
+              aria-label="回滚本会话改动"
+            >
+              <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true" focusable="false">
+                <path
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.35"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  d="M3.2 6.2H9.5a3.5 3.5 0 1 1 0 7H6.2M5.6 3.6L3 6.2l2.6 2.6"
+                />
+              </svg>
+              <span>回滚</span>
+            </button>
+            <button
+              id="btn-toggle-right"
+              class="icon-btn"
+              type="button"
+              title="折叠 / 展开右侧工程面板"
+              aria-label="折叠或展开右侧栏"
+              aria-expanded="true"
+            >
+              <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" focusable="false">
+                <rect
+                  x="2"
+                  y="2.5"
+                  width="12"
+                  height="11"
+                  rx="1.8"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.3"
+                />
+                <path fill="none" stroke="currentColor" stroke-width="1.3" d="M10.2 2.8v10.4" />
+              </svg>
+            </button>
+          </div>
+        </header>
+
+        <div id="state-banner" class="state-banner" role="alert" hidden>
+          <span id="state-banner-tag" class="state-tag"></span>
+          <span id="state-banner-text" class="state-text"></span>
+          <span class="grow"></span>
+          <button id="btn-state-action" class="btn-sm" type="button"></button>
+        </div>
+
+        <main id="main">
+          <div id="empty" class="empty">
+            <div class="empty-mark" aria-hidden="true">
+              <svg viewBox="0 0 16 16" width="28" height="28" focusable="false">
+                <circle
+                  cx="8"
+                  cy="8"
+                  r="4.6"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.2"
+                />
+                <circle
+                  cx="8"
+                  cy="8"
+                  r="1.5"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.2"
+                />
+                <path
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.2"
+                  stroke-linecap="round"
+                  d="M8 1.4v5.1M8 9.5v5.1M1.4 8h5.1M9.5 8h5.1M3.4 3.4l3.5 3.5M9.1 9.1l3.5 3.5M12.6 3.4L9.1 6.9M6.9 9.1l-3.5 3.5"
+                />
+              </svg>
+            </div>
+            <div class="empty-title">你好，我是 CodeHelm</div>
+            <div class="empty-hint">
+              本地代码仓库 AI 工程工作台 · 支持文件浏览、原生 Diff 审查、Git Worktree
+              隔离与一键回滚。 输入 <code>@</code> 可引用仓库文件或 Git
+              改动，或在右侧文件树一键引用。
+            </div>
+            <div id="suggest" class="suggest" role="list"></div>
+            <div class="empty-foot">
+              Enter 发送 · @ 引用上下文 · / 斜杠命令 · Ctrl+V 贴图 · Esc 停止
+            </div>
+          </div>
+          <div id="messages" aria-live="polite"></div>
+          <button id="btn-jump" class="jump-btn" type="button" hidden>↓ 回到最新内容</button>
+        </main>
+
+        <div class="wb-bottom-dock">
+          <!-- 多文件变更清单 -->
+          <section id="patch-queue" class="patch-queue" aria-label="本次会话变更清单" hidden>
+            <div class="patch-queue-head">
+              <button
+                id="btn-patch-queue-toggle"
+                class="patch-queue-toggle"
+                type="button"
+                aria-expanded="true"
+              >
+                <span class="patch-queue-caret" aria-hidden="true">▾</span>
+                <span id="patch-queue-summary" class="patch-queue-summary"></span>
+              </button>
+              <div id="patch-queue-actions" class="patch-queue-actions"></div>
+            </div>
+            <div id="patch-queue-list" class="patch-queue-list"></div>
+          </section>
+
+          <!-- Git Worktree 孤儿工作树恢复条 -->
+          <section
+            id="worktree-orphans"
+            class="worktree-orphans"
+            aria-label="未清理的隔离工作树"
+            hidden
+          >
+            <div id="worktree-orphans-summary" class="worktree-orphans-summary"></div>
+            <div id="worktree-orphans-list" class="worktree-orphans-list"></div>
+          </section>
+
+          <!-- Git Worktree 隔离状态条 -->
+          <section
+            id="worktree-bar"
+            class="worktree-bar"
+            aria-label="Git Worktree 隔离工作树"
+            hidden
+          >
+            <div class="worktree-bar-info">
+              <span class="worktree-badge">隔离</span>
+              <span id="worktree-branch" class="worktree-branch mono"></span>
+              <span id="worktree-status" class="worktree-status muted"></span>
+            </div>
+            <div class="worktree-bar-actions">
+              <select
+                id="worktree-strategy"
+                class="worktree-strategy"
+                aria-label="合并策略"
+                title="选择合并回主分支的策略"
+              >
+                <option value="squash" selected>压缩合入</option>
+                <option value="merge">合并提交</option>
+              </select>
+              <button id="btn-worktree-diff" class="btn-sm" type="button">查看改动</button>
+              <button id="btn-worktree-merge" class="btn-sm primary" type="button">
+                合并回主分支
+              </button>
+              <button id="btn-worktree-discard" class="btn-sm danger" type="button">丢弃</button>
+            </div>
+          </section>
+
+          <!-- 待处理挂起条 -->
+          <div id="pending-bar" class="pending-bar" role="group" aria-label="待处理请求" hidden>
+            <div id="pending-label" class="pending-label"></div>
+            <div id="pending-actions" class="pending-actions"></div>
+          </div>
+
+          <footer id="composer">
+            <div
+              id="mention-menu"
+              class="mention-menu"
+              role="listbox"
+              aria-label="引用上下文"
+              hidden
+            ></div>
+            <div
+              id="slash-menu"
+              class="slash-menu"
+              role="listbox"
+              aria-label="斜杠命令"
+              hidden
+            ></div>
+            <div
+              id="mode-popover"
+              class="mode-popover"
+              role="menu"
+              aria-label="选择对话模式"
+              hidden
+            >
+              <button
+                id="mode-opt-cautious"
+                class="mode-popover-item active"
+                type="button"
+                data-mode="cautious"
+                role="menuitemradio"
+                aria-checked="true"
+              >
+                <span class="mode-popover-check" aria-hidden="true">✓</span>
+                <span class="mode-popover-copy">
+                  <span class="mode-popover-name">审慎</span>
+                  <span class="mode-popover-desc">命令与写盘均需审批（默认）</span>
+                </span>
+              </button>
+              <button
+                id="mode-opt-dev"
+                class="mode-popover-item"
+                type="button"
+                data-mode="dev"
+                role="menuitemradio"
+                aria-checked="false"
+              >
+                <span class="mode-popover-check" aria-hidden="true"></span>
+                <span class="mode-popover-copy">
+                  <span class="mode-popover-name">开发</span>
+                  <span class="mode-popover-desc">只读与测试自动放行，写盘仍走 Diff</span>
+                </span>
+              </button>
+              <button
+                id="mode-opt-plan"
+                class="mode-popover-item"
+                type="button"
+                data-mode="plan"
+                role="menuitemradio"
+                aria-checked="false"
+              >
+                <span class="mode-popover-check" aria-hidden="true"></span>
+                <span class="mode-popover-copy">
+                  <span class="mode-popover-name">计划</span>
+                  <span class="mode-popover-desc">先只读调研给出方案，批准后再修改</span>
+                </span>
+              </button>
+            </div>
+
+            <div id="composer-box" class="composer-box">
+              <div class="composer-context-bar">
+                <button
+                  id="btn-mention"
+                  class="ctx-icon-btn"
+                  type="button"
+                  title="引用上下文（@文件 / @git 改动）"
+                  aria-label="引用上下文"
+                >
+                  <svg
+                    viewBox="0 0 16 16"
+                    width="14"
+                    height="14"
+                    aria-hidden="true"
+                    focusable="false"
+                  >
+                    <path
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.3"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      d="M11.6 5.2L6.3 10.5a2 2 0 1 1-2.8-2.8l5.8-5.8a3.2 3.2 0 0 1 4.5 4.5L7.6 12.6a4.4 4.4 0 0 1-6.2-6.2l4.8-4.8"
+                    />
+                  </svg>
+                </button>
+                <button
+                  id="btn-attach"
+                  class="ctx-icon-btn"
+                  type="button"
+                  title="附加图片（也可直接粘贴截图或拖入输入框）"
+                  aria-label="附加图片"
+                >
+                  <svg
+                    viewBox="0 0 16 16"
+                    width="14"
+                    height="14"
+                    aria-hidden="true"
+                    focusable="false"
+                  >
+                    <rect
+                      x="2.2"
+                      y="3"
+                      width="11.6"
+                      height="10"
+                      rx="2"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.3"
+                    />
+                    <circle cx="5.7" cy="6.2" r="1.1" fill="currentColor" />
+                    <path
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.3"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      d="M2.6 11.2l3.1-3 2.4 2.2 2-1.8 3.3 2.9"
+                    />
+                  </svg>
+                </button>
+                <input
+                  id="file-input"
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp,image/gif"
+                  multiple
+                  hidden
+                />
+                <div
+                  id="mention-staging"
+                  class="mention-staging"
+                  role="group"
+                  aria-label="已引用的上下文"
+                  hidden
+                ></div>
+                <div
+                  id="image-staging"
+                  class="image-staging"
+                  role="group"
+                  aria-label="待发送的图片"
+                  hidden
+                ></div>
+              </div>
+              <textarea
+                id="input"
+                rows="1"
+                placeholder="尽管提问，@ 引用仓库文件或 Git 改动"
+                aria-label="输入 Prompt"
+                title="支持 @ 引用文件或 Git 改动，Ctrl+V 粘贴截图或拖入图片"
+              ></textarea>
+              <div class="composer-row">
+                <div class="composer-left">
+                  <button
+                    id="btn-mode-menu"
+                    class="mode-select-btn"
+                    type="button"
+                    aria-haspopup="menu"
+                    aria-expanded="false"
+                    data-mode="cautious"
+                    title="对话模式：审慎（命令与写盘均需审批 · 点击切换）"
+                  >
+                    <span id="mode-label">审慎</span>
+                    <svg
+                      viewBox="0 0 16 16"
+                      width="11"
+                      height="11"
+                      aria-hidden="true"
+                      focusable="false"
+                    >
+                      <path
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="1.5"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        d="M4.2 6.2L8 10l3.8-3.8"
+                      />
+                    </svg>
+                  </button>
+                </div>
+                <span id="composer-hint" class="hint">Enter 发送 · @ 引用</span>
+                <div class="composer-actions">
+                  <button
+                    id="btn-worktree-mode"
+                    class="composer-icon-toggle"
+                    type="button"
+                    aria-pressed="false"
+                    aria-label="隔离模式"
+                    title="隔离模式：在独立 Git Worktree 工作树与临时分支执行改动，审阅后再合并回主工作区"
+                  >
+                    <svg
+                      viewBox="0 0 16 16"
+                      width="13"
+                      height="13"
+                      aria-hidden="true"
+                      focusable="false"
+                    >
+                      <circle
+                        cx="4.5"
+                        cy="3.5"
+                        r="1.5"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="1.3"
+                      />
+                      <circle
+                        cx="4.5"
+                        cy="12.5"
+                        r="1.5"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="1.3"
+                      />
+                      <circle
+                        cx="11.5"
+                        cy="6.5"
+                        r="1.5"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="1.3"
+                      />
+                      <path
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="1.3"
+                        stroke-linecap="round"
+                        d="M4.5 5v6M4.5 9c0-2.5 5.5-1 5.5-2.5"
+                      />
+                    </svg>
+                  </button>
+                  <button
+                    id="btn-cancel"
+                    class="send-icon-btn danger"
+                    type="button"
+                    hidden
+                    aria-label="停止"
+                    title="停止当前回答（Esc）"
+                  >
+                    <svg
+                      viewBox="0 0 16 16"
+                      width="13"
+                      height="13"
+                      aria-hidden="true"
+                      focusable="false"
+                    >
+                      <rect x="4" y="4" width="8" height="8" rx="1.2" fill="currentColor" />
+                    </svg>
+                  </button>
+                  <button
+                    id="btn-send"
+                    class="send-icon-btn primary"
+                    type="button"
+                    aria-label="发送"
+                    title="发送（Enter）"
+                  >
+                    <svg
+                      viewBox="0 0 16 16"
+                      width="14"
+                      height="14"
+                      aria-hidden="true"
+                      focusable="false"
+                    >
+                      <path
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="1.4"
+                        stroke-linejoin="round"
+                        d="M2.2 3.1L14 8 2.2 12.9l1.8-4.9-1.8-4.9z"
+                      />
+                      <path
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="1.3"
+                        stroke-linecap="round"
+                        d="M4 8h5.2"
+                      />
+                    </svg>
+                  </button>
+                </div>
+              </div>
+              <div id="composer-notice" class="composer-notice" role="status" hidden></div>
+            </div>
+          </footer>
+
+          <div
+            id="model-popover"
+            class="model-popover"
+            role="menu"
+            aria-label="快捷切换模型"
+            hidden
+          ></div>
+
+          <div id="meta-bar">
+            <span id="conn-dot" class="dot connecting" aria-hidden="true"></span>
+            <div id="status" class="status connecting" role="status" aria-live="polite">
+              连接中…
+            </div>
+            <span class="grow"></span>
+            <span id="agent-mode" class="meta-chip clickable" hidden></span>
+            <span id="usage-chip" class="meta-chip" hidden></span>
+            <span id="balance-chip" class="meta-chip" hidden></span>
+          </div>
+        </div>
+      </section>
+
+      <!-- 右栏左边缘拖拽手柄 -->
+      <div
+        id="wb-resizer-right"
+        class="wb-resizer-right"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="调整右侧工程面板宽度"
+        tabindex="0"
+      ></div>
+
+      <!-- =================================================================
+           右栏：文件浏览器 / 变更与 Diff / 迹线与成本
+           ================================================================= -->
+      <aside id="wb-sidebar-right" class="wb-sidebar-right" aria-label="工程检查与审阅面板">
+        <div class="wb-tabs" role="tablist" aria-label="右侧面板视图切换">
+          <button
+            class="wb-tab-btn active"
+            type="button"
+            role="tab"
+            data-tab="files"
+            aria-selected="true"
+            aria-controls="wb-pane-files"
+          >
+            文件
+          </button>
+          <button
+            class="wb-tab-btn"
+            type="button"
+            role="tab"
+            data-tab="changes"
+            aria-selected="false"
+            aria-controls="wb-pane-changes"
+          >
+            变更 &amp; Diff
+          </button>
+          <button
+            class="wb-tab-btn"
+            type="button"
+            role="tab"
+            data-tab="trace"
+            aria-selected="false"
+            aria-controls="wb-pane-trace"
+          >
+            迹线 &amp; 成本
+          </button>
+        </div>
+
+        <!-- Tab 1：文件浏览与预览 -->
+        <section
+          id="wb-pane-files"
+          class="wb-pane active"
+          role="tabpanel"
+          aria-label="工作区文件浏览器"
+        >
+          <div class="wb-pane-toolbar">
+            <span class="wb-pane-heading">工作区文件</span>
+            <span class="grow"></span>
+            <button
+              id="wb-btn-fs-refresh"
+              class="icon-btn"
+              type="button"
+              title="刷新文件树"
+              aria-label="刷新文件树"
+            >
+              <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false">
+                <path
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.35"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  d="M13 8a5 5 0 1 1-1.3-3.4M13 2.8v2.7h-2.7"
+                />
+              </svg>
+            </button>
+          </div>
+          <div id="wb-file-tree" class="wb-file-tree" role="tree" aria-label="目录树"></div>
+          <div id="wb-file-preview" class="wb-file-preview" hidden>
+            <div class="wb-preview-head">
+              <span id="wb-file-preview-title" class="wb-preview-title mono"></span>
+              <button
+                id="wb-btn-mention-file"
+                class="btn-sm primary"
+                type="button"
+                title="将此文件加入输入框 @ 引用"
+              >
+                @ 引用
+              </button>
+            </div>
+            <div id="wb-file-preview-body" class="wb-preview-body"></div>
+          </div>
+        </section>
+
+        <!-- Tab 2：Git 变更与内联 Diff -->
+        <section
+          id="wb-pane-changes"
+          class="wb-pane"
+          role="tabpanel"
+          aria-label="Git 变更与内联 Diff 审阅"
+          hidden
+        >
+          <div class="wb-pane-toolbar">
+            <span class="wb-pane-heading">Git 变更</span>
+            <span class="grow"></span>
+            <button
+              id="wb-btn-git-refresh"
+              class="icon-btn"
+              type="button"
+              title="刷新 Git 状态"
+              aria-label="刷新 Git 状态"
+            >
+              <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false">
+                <path
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.35"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  d="M13 8a5 5 0 1 1-1.3-3.4M13 2.8v2.7h-2.7"
+                />
+              </svg>
+            </button>
+          </div>
+          <div id="wb-git-files" class="wb-git-files" aria-label="Git 变更文件列表"></div>
+          <div id="wb-inline-diff" class="wb-inline-diff">
+            <div class="wb-inline-diff-head">
+              <div class="wb-inline-diff-meta">
+                <span id="wb-inline-diff-title" class="wb-inline-diff-title mono"></span>
+                <span id="wb-inline-diff-stats" class="wb-inline-diff-stats mono"></span>
+              </div>
+              <div id="wb-inline-diff-actions" class="wb-inline-diff-actions"></div>
+            </div>
+            <div id="wb-inline-diff-body" class="wb-inline-diff-body">
+              <div class="wb-pane-empty muted">点击上方变更文件或补丁卡片查看行级 Diff</div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Tab 3：成本看板与执行迹线 -->
+        <section
+          id="wb-pane-trace"
+          class="wb-pane"
+          role="tabpanel"
+          aria-label="执行迹线与成本统计"
+          hidden
+        >
+          <div class="wb-trace-scroll">
+            <div id="wb-cost-cards" class="wb-cost-cards" aria-label="会话成本指标"></div>
+            <div id="usage-summary" class="usage-summary" hidden></div>
+            <div class="wb-trace-head">
+              <span class="wb-pane-heading">执行迹线</span>
+              <span id="traj-count" class="traj-count"></span>
+            </div>
+            <div id="trajectory-list" class="wb-trace-list">
+              <div id="trajectory"></div>
+            </div>
+          </div>
+        </section>
+      </aside>
+    </div>
+
+    <!-- =================================================================
+         模型与规则设置弹窗（居中模态样式，完整保留表单 ID 供 history.js 复用）
+         ================================================================= -->
+    <nav
+      id="settings-panel"
+      class="sheet wb-settings-modal"
+      hidden
+      aria-label="模型设置"
+      role="dialog"
+      aria-modal="true"
+    >
+      <div class="sheet-backdrop"></div>
+      <div class="sheet-card">
+        <div class="sheet-head">
+          <span class="sheet-title">模型与规则设置</span>
+          <span class="grow"></span>
+          <button id="btn-settings-close" class="icon-btn" type="button" aria-label="关闭模型设置">
+            <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false">
+              <path
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.5"
+                stroke-linecap="round"
+                d="M4.3 4.3l7.4 7.4M11.7 4.3l-7.4 7.4"
+              />
+            </svg>
+          </button>
+        </div>
+        <div class="sheet-body">
+          <form id="settings-form" autocomplete="off">
+            <div class="settings-field">
+              <span>选择模型服务商</span>
+              <div
+                id="provider-presets"
+                class="preset-grid"
+                role="group"
+                aria-label="模型服务商预设"
+              ></div>
+              <span id="preset-desc" class="muted"></span>
+            </div>
+
+            <label class="settings-field">
+              <span>API Key</span>
+              <input
+                id="inp-apikey"
+                type="password"
+                placeholder="留空则不修改"
+                spellcheck="false"
+              />
+              <span id="apikey-hint" class="muted"> 保存在本地用户配置目录，不写入项目仓库。 </span>
+            </label>
+
+            <div class="settings-field">
+              <label for="inp-model">模型</label>
+              <div class="model-select-row">
+                <select id="inp-model"></select>
+                <button
+                  id="btn-refresh-models"
+                  class="icon-btn"
+                  type="button"
+                  title="立即刷新可用模型列表（支持自动探测本机 Ollama 模型）"
+                  aria-label="刷新模型列表"
+                >
+                  <svg
+                    viewBox="0 0 16 16"
+                    width="14"
+                    height="14"
+                    aria-hidden="true"
+                    focusable="false"
+                  >
+                    <path
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.35"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      d="M13 8a5 5 0 1 1-1.3-3.4M13 2.8v2.7h-2.7"
+                    />
+                  </svg>
+                </button>
+              </div>
+              <span id="model-catalog-hint" class="muted"></span>
+            </div>
+
+            <details id="settings-advanced" class="settings-advanced">
+              <summary>高级连接与推理参数</summary>
+              <div class="settings-advanced-body">
+                <label class="settings-field">
+                  <span>API Base URL</span>
+                  <input
+                    id="inp-baseurl"
+                    placeholder="https://api.deepseek.com/v1"
+                    spellcheck="false"
+                  />
+                </label>
+                <label class="settings-field">
+                  <span>接口协议 <em class="muted">（OpenAI 兼容 / Anthropic）</em></span>
+                  <select id="inp-provider">
+                    <option value="auto">auto（缺省 = OpenAI 兼容）</option>
+                    <option value="openai">openai（OpenAI 兼容）</option>
+                    <option value="anthropic">anthropic（Claude Messages）</option>
+                  </select>
+                </label>
+                <label class="settings-field">
+                  <span>工具调用轮次上限 <em class="muted">（1–50；用尽后直接给出总结）</em></span>
+                  <input id="inp-max-rounds" type="number" min="1" max="50" step="1" />
+                </label>
+                <label class="settings-field">
+                  <span>采样温度 <em class="muted">（0–2；越小越稳健，留空使用默认 0.2）</em></span>
+                  <input id="inp-temperature" type="number" min="0" max="2" step="0.1" />
+                </label>
+                <label class="settings-field">
+                  <span>Agent 预设</span>
+                  <select id="inp-preset">
+                    <option value="default">default（缺省）</option>
+                  </select>
+                  <span id="preset-hint" class="muted">
+                    握手时传给 daemon 的 Agent 预设档位名，保持默认即可。
+                  </span>
+                </label>
+              </div>
+            </details>
+
+            <div class="settings-actions">
+              <button type="submit" class="btn primary">保存配置</button>
+              <button type="button" id="btn-settings-restart" class="btn" hidden>
+                立即重启生效
+              </button>
+            </div>
+            <div id="settings-msg" class="settings-msg muted"></div>
+          </form>
+
+          <div class="trust-section">
+            <div class="section-head">信任的命令 <em class="muted">（免审批白名单）</em></div>
+            <p class="muted trust-hint">
+              在审批卡点击「接受并记住」后，匹配该规则的命令将自动放行。规则脱敏存于
+              <code>.codehelm/trust.json</code>，可随时清空。
+            </p>
+            <div id="trust-list" class="trust-list"></div>
+            <div class="trust-actions">
+              <button type="button" id="btn-trust-clear" class="btn danger">清空信任列表</button>
+            </div>
+          </div>
+
+          <div class="trust-section">
+            <div class="section-head">长期记忆 <em class="muted">（项目专属偏好）</em></div>
+            <p class="muted trust-hint">
+              对话中经你确认保存的约定会在每次新会话自动生效，存于工作区
+              <code>.codehelm/memory.json</code>，支持随时编辑或删除。
+            </p>
+            <div id="memory-list" class="trust-list"></div>
+            <div class="trust-actions">
+              <button type="button" id="btn-memory-clear" class="btn danger">清空全部记忆</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </nav>
+
+    <!-- =================================================================
+         轻量行级 Diff 审阅浮层（回退弹窗 / 独立 Diff 审阅）
+         ================================================================= -->
+    <div
+      id="web-diff-modal"
+      class="sheet web-diff-modal"
+      role="dialog"
+      aria-modal="true"
+      aria-label="文件改动审阅"
+      hidden
+    >
+      <div id="web-diff-backdrop" class="sheet-backdrop"></div>
+      <div class="web-diff-card">
+        <div class="web-diff-head">
+          <div class="web-diff-meta">
+            <span id="web-diff-title" class="web-diff-title mono"></span>
+            <span id="web-diff-stats" class="web-diff-stats mono"></span>
+          </div>
+          <div class="web-diff-actions">
+            <button id="btn-web-diff-accept" class="btn-sm primary" type="button">
+              应用此补丁
+            </button>
+            <button id="btn-web-diff-reject" class="btn-sm danger" type="button">拒绝此补丁</button>
+            <button
+              id="btn-web-diff-close"
+              class="icon-btn"
+              type="button"
+              title="关闭（Esc）"
+              aria-label="关闭 Diff 审阅"
+            >
+              <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false">
+                <path
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.5"
+                  stroke-linecap="round"
+                  d="M4.3 4.3l7.4 7.4M11.7 4.3l-7.4 7.4"
+                />
+              </svg>
+            </button>
+          </div>
+        </div>
+        <div id="web-diff-desc" class="web-diff-desc" hidden></div>
+        <div id="web-diff-body" class="web-diff-body"></div>
+      </div>
+    </div>
+
+    <!-- =================================================================
+         隐藏兼容节点：保证 panelCore.js / history.js / statusBar.js 既有 DOM 查表零 null
+         ================================================================= -->
+    <div class="wb-compat-hidden" hidden aria-hidden="true">
+      <button id="btn-history" type="button"></button>
+      <nav id="history-panel" class="sheet" hidden>
+        <div class="sheet-backdrop"></div>
+        <button id="btn-history-close" type="button"></button>
+      </nav>
+      <button id="btn-trajectory" type="button">
+        <span id="traj-badge" class="traj-badge"></span>
+      </button>
+      <nav id="trajectory-box" class="sheet" hidden>
+        <div class="sheet-backdrop"></div>
+        <button id="btn-trajectory-close" type="button"></button>
+      </nav>
+    </div>
+
+    <script nonce="__NONCE__" src="__JS_URI__"></script>
+  </body>
+</html>
