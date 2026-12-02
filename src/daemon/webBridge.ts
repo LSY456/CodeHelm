@@ -88,6 +88,14 @@ export interface WebBridgeOptions {
   locale?: string;
   configStore?: WebBridgeConfigStore;
   recentWorkspaces?: Array<{ path: string; name: string; lastUsedAt: number }>;
+  /** 独立 Web 模式动态添加/切换工作区时回调，用于同步 daemon 根边界与持久化最近列表。 */
+  onWorkspaceSelect?: (dir: string) => {
+    workspaceRoot: string;
+    workspaceRoots: string[];
+    recentWorkspaces: Array<{ path: string; name: string; lastUsedAt: number }>;
+  };
+  /** 覆盖系统文件夹选择弹窗（测试注入用）。 */
+  pickWorkspaceDir?: () => Promise<string | null>;
 }
 
 interface BrowserMessage {
@@ -205,7 +213,9 @@ function sanitizeSettingsPatch(
 }
 
 export function attachWebBridge(clientWs: WebSocket, opts: WebBridgeOptions): { close(): void } {
-  const roots = opts.workspaceRoots?.length ? opts.workspaceRoots : [opts.workspaceRoot];
+  let activeWorkspaceRoot = opts.workspaceRoot;
+  let recentWorkspaces = opts.recentWorkspaces ? [...opts.recentWorkspaces] : [];
+  const roots = opts.workspaceRoots?.length ? [...opts.workspaceRoots] : [opts.workspaceRoot];
   const configStore = opts.configStore ?? createMemoryConfigStore();
   const history = new SessionHistoryStore(
     new FileMemento(path.join(opts.workspaceRoot, '.codehelm', 'history.json')),
@@ -504,9 +514,9 @@ export function attachWebBridge(clientWs: WebSocket, opts: WebBridgeOptions): { 
       if (!m || m.kind !== 'file' || typeof m.path !== 'string' || !m.path.trim()) continue;
       try {
         const resolved =
-          roots.length > 1
+          path.isAbsolute(m.path) && roots.length > 1
             ? assertPathInsideAny(roots, m.path).resolved
-            : assertPathInside(opts.workspaceRoot, m.path);
+            : assertPathInside(activeWorkspaceRoot, m.path);
         const key = process.platform === 'win32' ? resolved.toLowerCase() : resolved;
         if (seen.has(key)) continue;
         seen.add(key);
@@ -684,16 +694,111 @@ export function attachWebBridge(clientWs: WebSocket, opts: WebBridgeOptions): { 
   // 工程工作台路径与 Git 工具（Spec 005）
   // ---------------------------------------------------------------------------
   function resolveSafePath(targetPath: string): { root: string; resolved: string } {
-    if (roots.length > 1) {
+    if (path.isAbsolute(targetPath) && roots.length > 1) {
       return assertPathInsideAny(roots, targetPath);
     }
-    const resolved = assertPathInside(opts.workspaceRoot, targetPath);
-    return { root: canonicalize(opts.workspaceRoot), resolved };
+    const resolved = assertPathInside(activeWorkspaceRoot, targetPath);
+    return { root: canonicalize(activeWorkspaceRoot), resolved };
   }
 
   function toRelPosix(rootPath: string, absPath: string): string {
     const rel = path.relative(rootPath, absPath).replace(/\\/g, '/');
     return rel === '.' ? '' : rel;
+  }
+
+  function emitFileListFor(rawDir: string): void {
+    let resolved: string;
+    let root: string;
+    try {
+      ({ root, resolved } = resolveSafePath(rawDir));
+    } catch (err) {
+      sendNotice(`无法列出目录：${err instanceof Error ? err.message : String(err)}`);
+      return;
+    }
+    let dirents: fs.Dirent[];
+    try {
+      const st = fs.statSync(resolved);
+      if (!st.isDirectory()) {
+        sendNotice(`目标不是目录：${rawDir}`);
+        return;
+      }
+      dirents = fs.readdirSync(resolved, { withFileTypes: true });
+    } catch (err) {
+      sendNotice(`无法读取目录：${err instanceof Error ? err.message : String(err)}`);
+      return;
+    }
+    const relDir = toRelPosix(root, resolved);
+    const entries: Array<{
+      name: string;
+      path: string;
+      kind: 'dir' | 'file';
+      size?: number;
+    }> = [];
+    for (const d of dirents) {
+      if (FS_IGNORED_NAMES.has(d.name)) continue;
+      const full = path.join(resolved, d.name);
+      let kind: 'dir' | 'file';
+      let size: number | undefined;
+      if (d.isDirectory()) {
+        kind = 'dir';
+      } else if (d.isFile()) {
+        kind = 'file';
+        try {
+          size = fs.statSync(full).size;
+        } catch {
+          /* 忽略单文件 stat 失败 */
+        }
+      } else if (d.isSymbolicLink()) {
+        try {
+          resolveSafePath(full);
+          const st = fs.statSync(full);
+          kind = st.isDirectory() ? 'dir' : 'file';
+          if (kind === 'file') size = st.size;
+        } catch {
+          continue;
+        }
+      } else {
+        continue;
+      }
+      const relPath = relDir ? `${relDir}/${d.name}` : d.name;
+      entries.push({
+        name: d.name,
+        path: relPath,
+        kind,
+        ...(size !== undefined ? { size } : {}),
+      });
+    }
+    entries.sort((a, b) => {
+      if (a.kind !== b.kind) return a.kind === 'dir' ? -1 : 1;
+      return a.name.localeCompare(b.name);
+    });
+    sendClient({
+      kind: 'event',
+      method: 'web.fs.listed',
+      params: { dir: relDir, entries: entries.slice(0, MAX_FS_LIST_ENTRIES) },
+    });
+  }
+
+  async function emitGitStatus(): Promise<void> {
+    try {
+      const { stdout } = await execFileAsync('git', ['status', '--porcelain=v1', '-b'], {
+        cwd: activeWorkspaceRoot,
+        windowsHide: true,
+        maxBuffer: MAX_GIT_BUFFER_BYTES,
+      });
+      const parsed = parseGitStatusPorcelain(stdout);
+      sendClient({
+        kind: 'event',
+        method: 'web.git.status',
+        params: { available: true, branch: parsed.branch, files: parsed.files },
+      });
+    } catch {
+      sendClient({
+        kind: 'event',
+        method: 'web.git.status',
+        params: { available: false, branch: '', files: [] },
+      });
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -717,9 +822,9 @@ export function attachWebBridge(clientWs: WebSocket, opts: WebBridgeOptions): { 
             worktreeDefault: false,
             worktree: currentWorktree,
             locale: opts.locale || 'zh-cn',
-            workspaceRoot: opts.workspaceRoot,
-            workspaceName: path.basename(opts.workspaceRoot),
-            workspaces: opts.recentWorkspaces ?? [],
+            workspaceRoot: activeWorkspaceRoot,
+            workspaceName: path.basename(activeWorkspaceRoot),
+            workspaces: recentWorkspaces,
             isWebWorkbench: true,
           },
         });
@@ -866,7 +971,7 @@ export function attachWebBridge(clientWs: WebSocket, opts: WebBridgeOptions): { 
       case 'mention.query': {
         const query = typeof msg.query === 'string' ? msg.query : '';
         const q = query.trim().toLowerCase();
-        const found = await globFiles(opts.workspaceRoot, [], '*', { maxResults: 200 });
+        const found = await globFiles(activeWorkspaceRoot, [], '*', { maxResults: 200 });
         const items: Array<{
           id: string;
           kind: 'file';
@@ -875,7 +980,7 @@ export function attachWebBridge(clientWs: WebSocket, opts: WebBridgeOptions): { 
           path: string;
         }> = [];
         for (const abs of found.files) {
-          const rel = path.relative(opts.workspaceRoot, abs).replace(/\\/g, '/');
+          const rel = path.relative(activeWorkspaceRoot, abs).replace(/\\/g, '/');
           const label = path.basename(abs) || rel;
           if (q && !label.toLowerCase().includes(q) && !rel.toLowerCase().includes(q)) continue;
           items.push({ id: rel, kind: 'file', label, detail: rel, path: abs });
@@ -920,7 +1025,8 @@ export function attachWebBridge(clientWs: WebSocket, opts: WebBridgeOptions): { 
               if (s.calls > 0 || s.tools.calls > 0) {
                 const cachedNote = s.cached > 0 ? `（缓存命中 ${s.cached}）` : '';
                 lines.push(
-                  `- **用量汇总**: ${s.estimated ? '约 ' : ''}${formatTokens(s.total)} token${cachedNote} · ${s.calls} 次模型调用 · ${s.tools.calls} 次工具执行`,
+                  `- **用量汇总**: ${s.estimated ? '约 ' : ''}${formatTokens(s.total)} token${cachedNote} · ` +
+                    `${s.calls} 次模型调用 · ${s.tools.calls} 次工具执行`,
                 );
               }
             }
@@ -943,7 +1049,7 @@ export function attachWebBridge(clientWs: WebSocket, opts: WebBridgeOptions): { 
       }
 
       case 'slash.rules': {
-        const rules = loadProjectRulesSection(opts.workspaceRoot);
+        const rules = loadProjectRulesSection(activeWorkspaceRoot);
         if (!rules) {
           sendNotice(
             '当前工作区暂未配置项目规范。\n可在工作区根目录创建 `AGENTS.md` 或 `.codehelm/rules.md`。',
@@ -951,7 +1057,8 @@ export function attachWebBridge(clientWs: WebSocket, opts: WebBridgeOptions): { 
           return;
         }
         sendNotice(
-          `当前已加载项目规范（来源：${rules.sources.join('、')}，共 ${rules.chars} 字符${rules.truncated ? '，已截断' : ''}）：\n\n${rules.section}`,
+          `当前已加载项目规范（来源：${rules.sources.join('、')}，共 ${rules.chars} 字符` +
+            `${rules.truncated ? '，已截断' : ''}）：\n\n${rules.section}`,
         );
         return;
       }
@@ -994,7 +1101,7 @@ export function attachWebBridge(clientWs: WebSocket, opts: WebBridgeOptions): { 
         const report = await request<SessionRollbackResult>(METHODS.SessionRollback, {
           sessionId: sid,
         });
-        const summary = formatRollbackReport(report, { workspaceRoot: opts.workspaceRoot });
+        const summary = formatRollbackReport(report, { workspaceRoot: activeWorkspaceRoot });
         sendNotice(summary.detail ? `${summary.headline}\n${summary.detail}` : summary.headline);
         return;
       }
@@ -1043,7 +1150,8 @@ export function attachWebBridge(clientWs: WebSocket, opts: WebBridgeOptions): { 
         const res = await request<WorktreeDiffResult>(METHODS.WorktreeDiff, { sessionId: sid });
         const summary =
           res.files.length > 0
-            ? `隔离分支 ${res.branch} 相对 ${res.baseCommit.slice(0, 8)} 共有 ${res.files.length} 个改动文件（+${res.totalAdditions} / -${res.totalDeletions}）：\n` +
+            ? `隔离分支 ${res.branch} 相对 ${res.baseCommit.slice(0, 8)} 共有 ` +
+              `${res.files.length} 个改动文件（+${res.totalAdditions} / -${res.totalDeletions}）：\n` +
               res.files
                 .map((f) => `- [${f.status}] ${f.path} (+${f.additions}/-${f.deletions})`)
                 .join('\n')
@@ -1211,78 +1319,81 @@ export function attachWebBridge(clientWs: WebSocket, opts: WebBridgeOptions): { 
         return;
       }
 
-      case 'web.fs.list': {
-        const rawDir = typeof msg.dir === 'string' && msg.dir.trim() ? msg.dir.trim() : '.';
-        let resolved: string;
-        let root: string;
+      case 'web.workspace.pick': {
         try {
-          ({ root, resolved } = resolveSafePath(rawDir));
+          const picked = opts.pickWorkspaceDir
+            ? await opts.pickWorkspaceDir()
+            : await pickLocalDirectory();
+          sendClient({
+            kind: 'event',
+            method: 'web.workspace.picked',
+            params: picked ? { path: picked } : { cancelled: true },
+          });
         } catch (err) {
-          sendNotice(`无法列出目录：${err instanceof Error ? err.message : String(err)}`);
-          return;
-        }
-        let dirents: fs.Dirent[];
-        try {
-          const st = fs.statSync(resolved);
-          if (!st.isDirectory()) {
-            sendNotice(`目标不是目录：${rawDir}`);
-            return;
-          }
-          dirents = fs.readdirSync(resolved, { withFileTypes: true });
-        } catch (err) {
-          sendNotice(`无法读取目录：${err instanceof Error ? err.message : String(err)}`);
-          return;
-        }
-        const relDir = toRelPosix(root, resolved);
-        const entries: Array<{
-          name: string;
-          path: string;
-          kind: 'dir' | 'file';
-          size?: number;
-        }> = [];
-        for (const d of dirents) {
-          if (FS_IGNORED_NAMES.has(d.name)) continue;
-          const full = path.join(resolved, d.name);
-          let kind: 'dir' | 'file';
-          let size: number | undefined;
-          if (d.isDirectory()) {
-            kind = 'dir';
-          } else if (d.isFile()) {
-            kind = 'file';
-            try {
-              size = fs.statSync(full).size;
-            } catch {
-              /* 忽略单文件 stat 失败 */
-            }
-          } else if (d.isSymbolicLink()) {
-            try {
-              resolveSafePath(full);
-              const st = fs.statSync(full);
-              kind = st.isDirectory() ? 'dir' : 'file';
-              if (kind === 'file') size = st.size;
-            } catch {
-              continue;
-            }
-          } else {
-            continue;
-          }
-          const relPath = relDir ? `${relDir}/${d.name}` : d.name;
-          entries.push({
-            name: d.name,
-            path: relPath,
-            kind,
-            ...(size !== undefined ? { size } : {}),
+          sendClient({
+            kind: 'event',
+            method: 'web.workspace.picked',
+            params: {
+              cancelled: true,
+              error: err instanceof Error ? err.message : String(err),
+            },
           });
         }
-        entries.sort((a, b) => {
-          if (a.kind !== b.kind) return a.kind === 'dir' ? -1 : 1;
-          return a.name.localeCompare(b.name);
-        });
+        return;
+      }
+
+      case 'web.workspace.select': {
+        const rawPath = typeof msg.path === 'string' ? msg.path.trim() : '';
+        if (!rawPath) {
+          sendNotice('请输入有效的工作区文件夹路径');
+          return;
+        }
+        const candidate = path.resolve(rawPath);
+        try {
+          const st = fs.statSync(candidate);
+          if (!st.isDirectory()) {
+            sendNotice(`目标路径不是文件夹：${rawPath}`);
+            return;
+          }
+        } catch {
+          sendNotice(`工作区路径不存在或无法访问：${rawPath}`);
+          return;
+        }
+        const resolved = canonicalize(candidate);
+        if (opts.onWorkspaceSelect) {
+          const updated = opts.onWorkspaceSelect(resolved);
+          activeWorkspaceRoot = updated.workspaceRoot;
+          roots.length = 0;
+          roots.push(...updated.workspaceRoots);
+          recentWorkspaces = updated.recentWorkspaces;
+        } else {
+          activeWorkspaceRoot = resolved;
+          if (!roots.some((r) => canonicalize(r) === resolved)) {
+            roots.push(resolved);
+          }
+          const name = path.basename(resolved) || resolved;
+          recentWorkspaces = [
+            { path: resolved, name, lastUsedAt: Date.now() },
+            ...recentWorkspaces.filter((w) => w.path !== resolved),
+          ].slice(0, 10);
+        }
         sendClient({
           kind: 'event',
-          method: 'web.fs.listed',
-          params: { dir: relDir, entries: entries.slice(0, MAX_FS_LIST_ENTRIES) },
+          method: 'web.workspace.changed',
+          params: {
+            workspaceRoot: activeWorkspaceRoot,
+            workspaceName: path.basename(activeWorkspaceRoot) || activeWorkspaceRoot,
+            workspaces: recentWorkspaces,
+          },
         });
+        emitFileListFor('.');
+        await emitGitStatus();
+        return;
+      }
+
+      case 'web.fs.list': {
+        const rawDir = typeof msg.dir === 'string' && msg.dir.trim() ? msg.dir.trim() : '.';
+        emitFileListFor(rawDir);
         return;
       }
 
@@ -1355,25 +1466,7 @@ export function attachWebBridge(clientWs: WebSocket, opts: WebBridgeOptions): { 
       }
 
       case 'web.git.status': {
-        try {
-          const { stdout } = await execFileAsync('git', ['status', '--porcelain=v1', '-b'], {
-            cwd: opts.workspaceRoot,
-            windowsHide: true,
-            maxBuffer: MAX_GIT_BUFFER_BYTES,
-          });
-          const parsed = parseGitStatusPorcelain(stdout);
-          sendClient({
-            kind: 'event',
-            method: 'web.git.status',
-            params: { available: true, branch: parsed.branch, files: parsed.files },
-          });
-        } catch {
-          sendClient({
-            kind: 'event',
-            method: 'web.git.status',
-            params: { available: false, branch: '', files: [] },
-          });
-        }
+        await emitGitStatus();
         return;
       }
 
@@ -1382,7 +1475,7 @@ export function attachWebBridge(clientWs: WebSocket, opts: WebBridgeOptions): { 
         if (!rawPath) {
           try {
             const { stdout } = await execFileAsync('git', ['diff'], {
-              cwd: opts.workspaceRoot,
+              cwd: activeWorkspaceRoot,
               windowsHide: true,
               maxBuffer: MAX_GIT_BUFFER_BYTES,
             });
@@ -1422,14 +1515,14 @@ export function attachWebBridge(clientWs: WebSocket, opts: WebBridgeOptions): { 
         let diff: string;
         try {
           const res = await execFileAsync('git', ['diff', '--', relPath], {
-            cwd: opts.workspaceRoot,
+            cwd: activeWorkspaceRoot,
             windowsHide: true,
             maxBuffer: MAX_GIT_BUFFER_BYTES,
           });
           diff = res.stdout;
           if (!diff) {
             const staged = await execFileAsync('git', ['diff', '--cached', '--', relPath], {
-              cwd: opts.workspaceRoot,
+              cwd: activeWorkspaceRoot,
               windowsHide: true,
               maxBuffer: MAX_GIT_BUFFER_BYTES,
             });
@@ -1592,4 +1685,40 @@ function buildUntrackedDiff(relPath: string, content: string): string {
   const lines = content.split(/\r?\n/);
   const body = lines.map((l) => `+${l}`).join('\n');
   return `--- /dev/null\n+++ b/${relPath}\n@@ -0,0 +1,${lines.length} @@\n${body}`;
+}
+
+async function pickLocalDirectory(): Promise<string | null> {
+  const timeout = 120_000;
+  if (process.platform === 'win32') {
+    const ps = [
+      'Add-Type -AssemblyName System.Windows.Forms',
+      '$f = New-Object System.Windows.Forms.FolderBrowserDialog',
+      "$f.Description = 'Select CodeHelm Workspace Folder'",
+      '$f.ShowNewFolderButton = $true',
+      'if ($f.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Out.Write($f.SelectedPath) }',
+    ].join('; ');
+    const { stdout } = await execFileAsync(
+      'powershell.exe',
+      ['-NoProfile', '-STA', '-Command', ps],
+      { timeout, windowsHide: true },
+    );
+    const trimmed = stdout.trim();
+    return trimmed || null;
+  }
+  if (process.platform === 'darwin') {
+    const { stdout } = await execFileAsync(
+      'osascript',
+      ['-e', 'POSIX path of (choose folder with prompt "Select CodeHelm Workspace Folder")'],
+      { timeout },
+    );
+    const trimmed = stdout.trim();
+    return trimmed || null;
+  }
+  const { stdout } = await execFileAsync(
+    'zenity',
+    ['--file-selection', '--directory', '--title=Select CodeHelm Workspace Folder'],
+    { timeout },
+  );
+  const trimmed = stdout.trim();
+  return trimmed || null;
 }

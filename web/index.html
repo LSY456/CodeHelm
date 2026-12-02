@@ -406,8 +406,79 @@
               </button>
             </div>
 
+            <div
+              id="workspace-popover"
+              class="workspace-popover"
+              role="dialog"
+              aria-label="添加或切换工作区"
+              hidden
+            >
+              <div class="workspace-popover-head">
+                <span class="workspace-popover-title">工作区目录</span>
+                <button
+                  id="wb-btn-workspace-browse"
+                  class="workspace-browse-btn"
+                  type="button"
+                  title="打开系统文件夹选择对话框"
+                >
+                  浏览文件夹…
+                </button>
+              </div>
+              <div class="workspace-input-row">
+                <input
+                  id="wb-workspace-input"
+                  class="workspace-path-input mono"
+                  type="text"
+                  placeholder="输入本地文件夹绝对路径，如 D:\Projects\app"
+                  autocomplete="off"
+                  spellcheck="false"
+                />
+                <button id="wb-btn-workspace-confirm" class="btn-sm primary" type="button">
+                  切换
+                </button>
+              </div>
+              <div id="wb-workspace-recent-wrap" class="workspace-recent-wrap" hidden>
+                <div class="workspace-recent-label">最近工作区</div>
+                <div id="wb-workspace-recent" class="workspace-recent-list"></div>
+              </div>
+            </div>
+
             <div id="composer-box" class="composer-box">
               <div class="composer-context-bar">
+                <button
+                  id="btn-add-workspace"
+                  class="ctx-workspace-btn"
+                  type="button"
+                  title="添加或切换工作区路径"
+                  aria-haspopup="dialog"
+                  aria-expanded="false"
+                  aria-controls="workspace-popover"
+                >
+                  <svg
+                    viewBox="0 0 16 16"
+                    width="13"
+                    height="13"
+                    aria-hidden="true"
+                    focusable="false"
+                  >
+                    <path
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.35"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      d="M2 4.5A1.5 1.5 0 0 1 3.5 3h2.6l1.3 1.5h5.1A1.5 1.5 0 0 1 14 6v5.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5v-7z"
+                    />
+                    <path
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.35"
+                      stroke-linecap="round"
+                      d="M8 7v3.4M6.3 8.7h3.4"
+                    />
+                  </svg>
+                  <span id="btn-add-workspace-label">添加工作区</span>
+                </button>
                 <button
                   id="btn-mention"
                   class="ctx-icon-btn"
@@ -643,6 +714,13 @@
             <div id="status" class="status connecting" role="status" aria-live="polite">
               连接中…
             </div>
+            <span class="meta-divider" aria-hidden="true"></span>
+            <button
+              id="wb-inline-metrics"
+              class="wb-inline-metrics"
+              type="button"
+              title="点击展开右侧执行迹线"
+            ></button>
             <span class="grow"></span>
             <span id="agent-mode" class="meta-chip clickable" hidden></span>
             <span id="usage-chip" class="meta-chip" hidden></span>
@@ -694,7 +772,7 @@
             aria-selected="false"
             aria-controls="wb-pane-trace"
           >
-            迹线 &amp; 成本
+            执行迹线
           </button>
         </div>
 
@@ -789,21 +867,15 @@
           </div>
         </section>
 
-        <!-- Tab 3：成本看板与执行迹线 -->
-        <section
-          id="wb-pane-trace"
-          class="wb-pane"
-          role="tabpanel"
-          aria-label="执行迹线与成本统计"
-          hidden
-        >
+        <!-- Tab 3：执行迹线（Commit Graph 风格） -->
+        <section id="wb-pane-trace" class="wb-pane" role="tabpanel" aria-label="执行迹线" hidden>
+          <div class="wb-pane-toolbar">
+            <span class="wb-pane-heading">执行迹线</span>
+            <span class="grow"></span>
+            <span id="traj-count" class="traj-count"></span>
+          </div>
           <div class="wb-trace-scroll">
-            <div id="wb-cost-cards" class="wb-cost-cards" aria-label="会话成本指标"></div>
             <div id="usage-summary" class="usage-summary" hidden></div>
-            <div class="wb-trace-head">
-              <span class="wb-pane-heading">执行迹线</span>
-              <span id="traj-count" class="traj-count"></span>
-            </div>
             <div id="trajectory-list" class="wb-trace-list">
               <div id="trajectory"></div>
             </div>

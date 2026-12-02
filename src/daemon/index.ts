@@ -215,7 +215,9 @@ async function main(): Promise<void> {
     const mediaDir =
       args.webMediaDir ||
       (fs.existsSync(path.join(webOutDir, 'index.html')) ? webOutDir : mediaOutDir);
-    const recentWorkspaces = recordRecentWorkspace(primary);
+    let activeWorkspace = primary;
+    const activeWorkspaces = [...args.workspaces];
+    let recentWorkspaces = recordRecentWorkspace(primary);
     const configStore = {
       load: () => loadUserConfig(),
       save: (patch: Parameters<typeof saveUserConfig>[0]) => saveUserConfig(patch),
@@ -227,10 +229,25 @@ async function main(): Promise<void> {
         attachWebBridge(ws, {
           daemonPort: handle.port,
           daemonToken: args.token,
-          workspaceRoot: primary,
-          workspaceRoots: args.workspaces,
+          workspaceRoot: activeWorkspace,
+          workspaceRoots: activeWorkspaces,
           configStore,
           recentWorkspaces: recentWorkspaces.length ? recentWorkspaces : loadRecentWorkspaces(),
+          onWorkspaceSelect: (dir) => {
+            const resolved = handle.addWorkspaceRoot
+              ? handle.addWorkspaceRoot(dir)
+              : path.resolve(dir);
+            activeWorkspace = resolved;
+            if (!activeWorkspaces.includes(resolved)) {
+              activeWorkspaces.push(resolved);
+            }
+            recentWorkspaces = recordRecentWorkspace(resolved);
+            return {
+              workspaceRoot: resolved,
+              workspaceRoots: [...activeWorkspaces],
+              recentWorkspaces,
+            };
+          },
         });
       },
     });

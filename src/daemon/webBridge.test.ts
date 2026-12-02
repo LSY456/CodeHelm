@@ -425,4 +425,46 @@ describe('webBridge 端到端集成测试', () => {
       await client.close();
     }
   });
+
+  it('web.workspace.select 支持切换有效目录并自动刷新文件树，拒绝不存在目录', async () => {
+    const altDir = fs.mkdtempSync(path.join(os.tmpdir(), 'codehelm-wb-alt-'));
+    fs.writeFileSync(path.join(altDir, 'alt-marker.txt'), 'hello alt', 'utf8');
+    const client = await connectClient();
+    try {
+      client.send({ kind: 'ready' });
+      await client.waitFor((m) => m.kind === 'init');
+
+      client.send({ kind: 'web.workspace.select', path: path.join(altDir, 'does-not-exist') });
+      const badNotice = await client.waitFor(
+        (m) =>
+          m.kind === 'event' &&
+          m.method === 'notice' &&
+          String(m.params?.text ?? '').includes('不存在'),
+      );
+      expect(badNotice).toBeTruthy();
+
+      client.send({ kind: 'web.workspace.select', path: altDir });
+      const changed = await client.waitFor(
+        (m) => m.kind === 'event' && m.method === 'web.workspace.changed',
+      );
+      expect(changed.params?.workspaceName).toBe(path.basename(altDir));
+
+      const listed = await client.waitFor(
+        (m) =>
+          m.kind === 'event' &&
+          m.method === 'web.fs.listed' &&
+          Array.isArray(m.params?.entries) &&
+          (m.params.entries as Array<{ name: string }>).some((e) => e.name === 'alt-marker.txt'),
+      );
+      expect(listed).toBeTruthy();
+
+      const gitUpdated = await client.waitFor(
+        (m) => m.kind === 'event' && m.method === 'web.git.status',
+      );
+      expect(gitUpdated.params?.available).toBe(false);
+    } finally {
+      await client.close();
+      fs.rmSync(altDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    }
+  });
 });

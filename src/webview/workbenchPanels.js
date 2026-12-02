@@ -323,18 +323,152 @@ export function createWorkbenchPanels(ctx) {
   // 工作区标识与初始化同步
   // -------------------------------------------------------------------------
 
+  /** @type {string} */
+  let currentWorkspaceRoot = '';
+  /** @type {Array<{ path: string, name?: string, lastUsedAt?: number }>} */
+  let recentWorkspaces = [];
+
+  /** @param {string} name */
+  function fileIconKind(name) {
+    const lower = String(name || '').toLowerCase();
+    if (lower.endsWith('.ts') || lower.endsWith('.tsx')) return 'ts';
+    if (
+      lower.endsWith('.js') ||
+      lower.endsWith('.jsx') ||
+      lower.endsWith('.mjs') ||
+      lower.endsWith('.cjs')
+    )
+      return 'js';
+    if (lower.endsWith('.json') || lower.endsWith('.yaml') || lower.endsWith('.yml')) return 'json';
+    if (lower.endsWith('.md') || lower.endsWith('.txt')) return 'md';
+    if (lower.endsWith('.css') || lower.endsWith('.scss') || lower.endsWith('.html'))
+      return 'style';
+    return 'file';
+  }
+
   /**
-   * 消费 `init` 快照中的工作区标识，并自动触发首次文件树与 Git 状态拉取。
+   * 创建紧凑 IDE 风格 SVG 图标（不使用 innerHTML，纯 DOM 构造）。
    *
-   * @param {Record<string, any> | null | undefined} initState
+   * @param {'chev' | 'folder' | 'folder-open' | 'file'} kind
+   * @param {string} [extraClass]
    */
-  function applyWorkbenchInit(initState) {
-    const info = initState && typeof initState === 'object' ? initState : {};
-    const workspaceRoot = typeof info.workspaceRoot === 'string' ? info.workspaceRoot : '';
+  function createTreeSvg(kind, extraClass) {
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('viewBox', '0 0 16 16');
+    svg.setAttribute('width', kind === 'chev' ? '12' : '14');
+    svg.setAttribute('height', kind === 'chev' ? '12' : '14');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.setAttribute('focusable', 'false');
+    svg.setAttribute('class', extraClass || '');
+
+    const p = document.createElementNS(ns, 'path');
+    p.setAttribute('fill', 'none');
+    p.setAttribute('stroke', 'currentColor');
+    p.setAttribute('stroke-linecap', 'round');
+    p.setAttribute('stroke-linejoin', 'round');
+
+    if (kind === 'chev') {
+      p.setAttribute('stroke-width', '1.5');
+      p.setAttribute('d', 'M6 4l4 4-4 4');
+    } else if (kind === 'folder-open') {
+      p.setAttribute('stroke-width', '1.3');
+      p.setAttribute(
+        'd',
+        'M2 4.5A1.2 1.2 0 0 1 3.2 3.3h2.7l1.2 1.3h5.7a1.2 1.2 0 0 1 1.2 1.2v.7H3.3L2 12V4.5z' +
+          'm1.3 2h10.7l-1.1 5.3a1 1 0 0 1-1 .8H2.8a.8.8 0 0 1-.8-1l1.3-5.1z',
+      );
+    } else if (kind === 'folder') {
+      p.setAttribute('stroke-width', '1.3');
+      p.setAttribute(
+        'd',
+        'M2 4.5A1.2 1.2 0 0 1 3.2 3.3h2.7l1.2 1.3h5.7A1.2 1.2 0 0 1 14 5.8v5.7a1.2 1.2 0 0 1-1.2 1.2' +
+          'H3.2A1.2 1.2 0 0 1 2 11.5v-7z',
+      );
+    } else {
+      p.setAttribute('stroke-width', '1.3');
+      p.setAttribute(
+        'd',
+        'M4 2.5h5.2L12.5 5.8v7.7a1 1 0 0 1-1 1h-7.5a1 1 0 0 1-1-1v-10a1 1 0 0 1 1-1zm5 0v3.3h3.5',
+      );
+    }
+    svg.appendChild(p);
+    return svg;
+  }
+
+  function renderRecentWorkspaces() {
+    const wrap = byId('wb-workspace-recent-wrap');
+    const list = byId('wb-workspace-recent');
+    if (!list) return;
+    list.textContent = '';
+    if (!recentWorkspaces.length) {
+      if (wrap) wrap.hidden = true;
+      return;
+    }
+    if (wrap) wrap.hidden = false;
+    const frag = document.createDocumentFragment();
+    for (const item of recentWorkspaces) {
+      if (!item || typeof item.path !== 'string' || !item.path) continue;
+      const isCurrent = item.path === currentWorkspaceRoot;
+      const row = document.createElement('button');
+      row.type = 'button';
+      row.className = `workspace-recent-item${isCurrent ? ' active' : ''}`;
+      row.dataset.path = item.path;
+      row.title = item.path;
+
+      const nameEl = document.createElement('span');
+      nameEl.className = 'workspace-recent-name';
+      nameEl.textContent = item.name || basenameOf(item.path) || item.path;
+
+      const pathEl = document.createElement('span');
+      pathEl.className = 'workspace-recent-path mono';
+      pathEl.textContent = item.path;
+
+      row.append(nameEl, pathEl);
+      row.addEventListener('click', () => {
+        post({ kind: 'web.workspace.select', path: item.path });
+        setWorkspacePopoverOpen(false);
+      });
+      frag.appendChild(row);
+    }
+    list.appendChild(frag);
+  }
+
+  /** @param {boolean} open */
+  function setWorkspacePopoverOpen(open) {
+    const pop = byId('workspace-popover');
+    const btn = byId('btn-add-workspace');
+    if (!pop) return;
+    pop.hidden = !open;
+    if (btn) btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (open) {
+      renderRecentWorkspaces();
+      const inp = /** @type {HTMLInputElement | null} */ (byId('wb-workspace-input'));
+      if (inp) {
+        if (!inp.value && currentWorkspaceRoot) inp.value = currentWorkspaceRoot;
+        inp.focus();
+        inp.select();
+      }
+    }
+  }
+
+  /**
+   * 应用工作区切换（同时刷新左上角标识、最近列表、文件树与 Git 视图）。
+   *
+   * @param {Record<string, any> | null | undefined} info
+   */
+  function applyWorkspaceState(info) {
+    const data = info && typeof info === 'object' ? info : {};
+    const workspaceRoot = typeof data.workspaceRoot === 'string' ? data.workspaceRoot : '';
     const workspaceName =
-      typeof info.workspaceName === 'string' && info.workspaceName.trim()
-        ? info.workspaceName.trim()
+      typeof data.workspaceName === 'string' && data.workspaceName.trim()
+        ? data.workspaceName.trim()
         : basenameOf(workspaceRoot) || '工作区';
+
+    currentWorkspaceRoot = workspaceRoot;
+    if (Array.isArray(data.workspaces)) {
+      recentWorkspaces = data.workspaces;
+    }
 
     const nameEl = byId('wb-workspace-name');
     if (nameEl) {
@@ -346,7 +480,20 @@ export function createWorkbenchPanels(ctx) {
       pathEl.textContent = workspaceRoot;
       pathEl.title = workspaceRoot;
     }
+    const btnWorkspace = byId('btn-add-workspace');
+    if (btnWorkspace && workspaceRoot) {
+      btnWorkspace.title = `当前工作区：${workspaceRoot}（点击添加或切换）`;
+    }
+    renderRecentWorkspaces();
+  }
 
+  /**
+   * 消费 `init` 快照中的工作区标识，并自动触发首次文件树与 Git 状态拉取。
+   *
+   * @param {Record<string, any> | null | undefined} initState
+   */
+  function applyWorkbenchInit(initState) {
+    applyWorkspaceState(initState);
     post({ kind: 'web.fs.list', dir: '' });
     post({ kind: 'web.git.status' });
     renderCostCards();
@@ -357,7 +504,7 @@ export function createWorkbenchPanels(ctx) {
   // -------------------------------------------------------------------------
 
   /**
-   * 递归渲染目录树节点到 `#wb-file-tree`。
+   * 递归渲染目录树节点到 `#wb-file-tree`（IDE 风格紧凑水平行）。
    *
    * @param {DocumentFragment} frag
    * @param {FileTreeEntry[]} entries
@@ -370,23 +517,30 @@ export function createWorkbenchPanels(ctx) {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = isDir
-        ? 'wb-tree-item wb-tree-dir'
-        : `wb-tree-item wb-tree-file${entry.path === selectedFilePath ? ' active' : ''}`;
+        ? 'wb-tree-row wb-tree-dir'
+        : `wb-tree-row wb-tree-file${entry.path === selectedFilePath ? ' active' : ''}`;
       btn.dataset.path = entry.path;
       btn.dataset.kind = isDir ? 'dir' : 'file';
+      btn.dataset.depth = String(depth);
       btn.title = entry.path;
-      btn.style.paddingLeft = `${depth * 14 + (isDir ? 8 : 22)}px`;
+      btn.style.paddingLeft = `${depth * 14 + 8}px`;
 
       if (isDir) {
         const expanded = expandedDirs.has(entry.path);
         btn.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+
         const chev = document.createElement('span');
-        chev.className = 'wb-tree-chev';
-        chev.textContent = expanded ? '▾' : '▸';
+        chev.className = `wb-tree-chev${expanded ? ' expanded' : ''}`;
+        chev.appendChild(createTreeSvg('chev'));
+
+        const icon = document.createElement('span');
+        icon.className = 'wb-tree-icon wb-tree-icon-folder';
+        icon.appendChild(createTreeSvg(expanded ? 'folder-open' : 'folder'));
+
         const nameSpan = document.createElement('span');
         nameSpan.className = 'wb-tree-name';
         nameSpan.textContent = entry.name || basenameOf(entry.path);
-        btn.append(chev, nameSpan);
+        btn.append(chev, icon, nameSpan);
 
         btn.addEventListener('click', () => {
           if (expandedDirs.has(entry.path)) {
@@ -408,7 +562,7 @@ export function createWorkbenchPanels(ctx) {
           if (loadingDirs.has(entry.path) && !dirCache.has(entry.path)) {
             const loadingEl = document.createElement('div');
             loadingEl.className = 'wb-tree-loading muted';
-            loadingEl.style.paddingLeft = `${(depth + 1) * 14 + 22}px`;
+            loadingEl.style.paddingLeft = `${(depth + 1) * 14 + 24}px`;
             loadingEl.textContent = '加载中…';
             frag.appendChild(loadingEl);
           } else {
@@ -417,10 +571,19 @@ export function createWorkbenchPanels(ctx) {
           }
         }
       } else {
+        const spacer = document.createElement('span');
+        spacer.className = 'wb-tree-spacer';
+        spacer.setAttribute('aria-hidden', 'true');
+
+        const fKind = fileIconKind(entry.name || entry.path);
+        const icon = document.createElement('span');
+        icon.className = `wb-tree-icon wb-tree-icon-${fKind}`;
+        icon.appendChild(createTreeSvg('file'));
+
         const nameSpan = document.createElement('span');
         nameSpan.className = 'wb-tree-name';
         nameSpan.textContent = entry.name || basenameOf(entry.path);
-        btn.appendChild(nameSpan);
+        btn.append(spacer, icon, nameSpan);
 
         btn.addEventListener('click', () => {
           selectedFilePath = entry.path;
@@ -940,7 +1103,8 @@ export function createWorkbenchPanels(ctx) {
    */
   function renderCostCards(summary) {
     const container = byId('wb-cost-cards');
-    if (!container) return;
+    const inlineEl = byId('wb-inline-metrics');
+    if (!container && !inlineEl) return;
 
     const records =
       safeCtx.state && Array.isArray(safeCtx.state.trajectoryRecords)
@@ -989,6 +1153,48 @@ export function createWorkbenchPanels(ctx) {
       toolCalls > 0
         ? `${toolSuccesses}/${toolCalls} 成功 · 均耗 ${formatDurationMs(toolAvgMs)}`
         : '暂无工具调用';
+
+    // 1. 聊天框下方状态行（#meta-bar）紧凑单行指标
+    if (inlineEl) {
+      inlineEl.textContent = '';
+      inlineEl.title =
+        `总 Token：${tokenValue}（${tokenSub}）\n缓存命中率：${cacheValue}（${cacheSub}）\n` +
+        `模型调用：${callsValue} · 工具：${toolSub}\n点击展开右侧执行迹线`;
+
+      /**
+       * @param {string} metricKey
+       * @param {string} label
+       * @param {string} value
+       * @param {boolean} [highlight]
+       */
+      const makeInlineItem = (metricKey, label, value, highlight) => {
+        const item = document.createElement('span');
+        item.className = `wb-inline-metric${highlight ? ' highlight' : ''}`;
+        item.dataset.metric = metricKey;
+        const lbl = document.createElement('span');
+        lbl.className = 'wb-inline-metric-label';
+        lbl.textContent = label;
+        const val = document.createElement('span');
+        val.className = 'wb-inline-metric-val mono';
+        val.textContent = value;
+        item.append(lbl, val);
+        return item;
+      };
+
+      const fragInline = document.createDocumentFragment();
+      fragInline.appendChild(makeInlineItem('tokens', 'Token', tokenValue));
+      fragInline.appendChild(makeInlineItem('cache', '缓存命中', cacheValue, cached > 0));
+      if (calls > 0) {
+        fragInline.appendChild(makeInlineItem('calls', '调用', `${calls}`));
+      }
+      if (toolCalls > 0) {
+        fragInline.appendChild(makeInlineItem('tools', '工具', `${toolSuccesses}/${toolCalls}`));
+      }
+      inlineEl.appendChild(fragInline);
+    }
+
+    // 2. 若 DOM 中存在传统指标卡容器（如测试夹具），保持兼容渲染
+    if (!container) return;
 
     /** @type {Array<{ key: string, label: string, value: string, sub: string }>} */
     const cards = [
@@ -1050,6 +1256,24 @@ export function createWorkbenchPanels(ctx) {
         return true;
       case 'web.trajectory.summary':
         renderCostCards(params && params.summary ? params.summary : params);
+        return true;
+      case 'web.workspace.picked': {
+        const picked = params && typeof params.path === 'string' ? params.path.trim() : '';
+        if (picked) {
+          const inp = /** @type {HTMLInputElement | null} */ (byId('wb-workspace-input'));
+          if (inp) inp.value = picked;
+          post({ kind: 'web.workspace.select', path: picked });
+        }
+        return true;
+      }
+      case 'web.workspace.changed':
+        dirCache.clear();
+        loadingDirs.clear();
+        expandedDirs.clear();
+        selectedFilePath = '';
+        selectedGitPath = '';
+        applyWorkspaceState(params);
+        setWorkspacePopoverOpen(false);
         return true;
       default:
         return false;
@@ -1116,6 +1340,61 @@ export function createWorkbenchPanels(ctx) {
   if (btnMentionFile) {
     btnMentionFile.addEventListener('click', () => {
       mentionCurrentFile();
+    });
+  }
+
+  const inlineMetricsBtn = byId('wb-inline-metrics');
+  if (inlineMetricsBtn) {
+    inlineMetricsBtn.addEventListener('click', () => {
+      setRightCollapsed(false);
+      activateTab('trace');
+    });
+  }
+
+  const btnAddWorkspace = byId('btn-add-workspace');
+  const workspacePopover = byId('workspace-popover');
+  const workspaceInput = /** @type {HTMLInputElement | null} */ (byId('wb-workspace-input'));
+  const btnWorkspaceBrowse = byId('wb-btn-workspace-browse');
+  const btnWorkspaceConfirm = byId('wb-btn-workspace-confirm');
+
+  if (btnAddWorkspace && workspacePopover) {
+    btnAddWorkspace.addEventListener('click', (e) => {
+      e.stopPropagation();
+      setWorkspacePopoverOpen(workspacePopover.hidden);
+    });
+    document.addEventListener('click', (e) => {
+      if (workspacePopover.hidden) return;
+      const target = /** @type {Node | null} */ (e.target);
+      if (target && !workspacePopover.contains(target) && !btnAddWorkspace.contains(target)) {
+        setWorkspacePopoverOpen(false);
+      }
+    });
+  }
+
+  if (btnWorkspaceBrowse) {
+    btnWorkspaceBrowse.addEventListener('click', () => {
+      post({ kind: 'web.workspace.pick' });
+    });
+  }
+
+  const submitWorkspaceInput = () => {
+    if (!workspaceInput) return;
+    const val = workspaceInput.value.trim();
+    if (!val) return;
+    post({ kind: 'web.workspace.select', path: val });
+  };
+
+  if (btnWorkspaceConfirm) {
+    btnWorkspaceConfirm.addEventListener('click', submitWorkspaceInput);
+  }
+  if (workspaceInput) {
+    workspaceInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        submitWorkspaceInput();
+      } else if (e.key === 'Escape') {
+        setWorkspacePopoverOpen(false);
+      }
     });
   }
 

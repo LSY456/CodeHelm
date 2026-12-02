@@ -16,7 +16,17 @@ function buildWorkbenchDom() {
         <span id="wb-git-branch" hidden></span>
         <button id="btn-toggle-right" type="button">右栏</button>
         <div id="mention-staging" hidden></div>
+        <button id="btn-add-workspace" type="button" aria-expanded="false">添加工作区</button>
+        <div id="workspace-popover" hidden>
+          <button id="wb-btn-workspace-browse" type="button">浏览</button>
+          <input id="wb-workspace-input" type="text" />
+          <button id="wb-btn-workspace-confirm" type="button">切换</button>
+          <div id="wb-workspace-recent-wrap" hidden>
+            <div id="wb-workspace-recent"></div>
+          </div>
+        </div>
         <textarea id="input"></textarea>
+        <button id="wb-inline-metrics" type="button"></button>
       </main>
       <div id="wb-resizer-right"></div>
       <aside id="wb-sidebar-right" style="width: 420px;">
@@ -421,5 +431,67 @@ describe('成本 & 迹线看板', () => {
     expect(toolCard.querySelector('.wb-cost-sub').textContent).toContain('1.5s');
 
     expect(panels.handleWorkbenchEvent('web.unknown', {})).toBe(false);
+  });
+
+  it('将紧凑成本指标同步渲染到 #wb-inline-metrics，点击后展开右栏并切到 trace Tab', () => {
+    const { ctx } = makeCtx();
+    const panels = createWorkbenchPanels(ctx);
+    panels.setRightCollapsed(true);
+
+    panels.handleWorkbenchEvent('web.trajectory.summary', {
+      summary: {
+        calls: 2,
+        prompt: 1000,
+        completion: 200,
+        total: 1200,
+        cached: 600,
+        estimated: false,
+        tools: { calls: 2, failures: 0, avgMs: 80 },
+      },
+    });
+
+    const inlineBtn = document.getElementById('wb-inline-metrics');
+    expect(inlineBtn.textContent).toContain('1.2k');
+    expect(inlineBtn.textContent).toContain('60%');
+
+    inlineBtn.click();
+    expect(document.getElementById('wb-sidebar-right').classList.contains('collapsed')).toBe(false);
+    expect(panels.getActiveTab()).toBe('trace');
+  });
+
+  it('点击添加工作区按钮打开浮层、支持浏览/手动切换并响应 web.workspace.changed', () => {
+    const { ctx, posted } = makeCtx();
+    const panels = createWorkbenchPanels(ctx);
+
+    panels.applyWorkbenchInit({
+      workspaceRoot: '/proj/alpha',
+      workspaceName: 'alpha',
+      workspaces: [{ path: '/proj/alpha', name: 'alpha', lastUsedAt: 1 }],
+    });
+
+    document.getElementById('btn-add-workspace').click();
+    const popover = document.getElementById('workspace-popover');
+    expect(popover.hidden).toBe(false);
+
+    document.getElementById('wb-btn-workspace-browse').click();
+    expect(posted).toContainEqual({ kind: 'web.workspace.pick' });
+
+    const inp = /** @type {HTMLInputElement} */ (document.getElementById('wb-workspace-input'));
+    inp.value = '/proj/beta';
+    document.getElementById('wb-btn-workspace-confirm').click();
+    expect(posted).toContainEqual({ kind: 'web.workspace.select', path: '/proj/beta' });
+
+    const handled = panels.handleWorkbenchEvent('web.workspace.changed', {
+      workspaceRoot: '/proj/beta',
+      workspaceName: 'beta',
+      workspaces: [
+        { path: '/proj/beta', name: 'beta', lastUsedAt: 2 },
+        { path: '/proj/alpha', name: 'alpha', lastUsedAt: 1 },
+      ],
+    });
+    expect(handled).toBe(true);
+    expect(popover.hidden).toBe(true);
+    expect(document.getElementById('wb-workspace-name').textContent).toBe('beta');
+    expect(document.getElementById('wb-workspace-path').textContent).toBe('/proj/beta');
   });
 });
