@@ -12,7 +12,7 @@
  * 各特性模块的工厂签名统一为 `createXxx(ctx)`，从 `ctx` 解构所需依赖；跨模块调用走 `ctx.api`
  * （`api` 是同一个对象，入口用 Object.assign 逐步填满，闭包持有引用，故调用时已是最终态）。
  */
-/* global acquireVsCodeApi */
+import { createDefaultTransport } from './transport.js';
 
 /**
  * 取 DOM 引用。省略第二个参数时按 HTMLElement 处理 —— 够用于 textContent / hidden / classList；
@@ -30,8 +30,11 @@
 // eslint-disable-next-line @typescript-eslint/no-unused-vars -- 见上两行
 const $ = (id, type) => /** @type {any} */ (document.getElementById(id));
 
-export function createPanel() {
-  const vscode = acquireVsCodeApi();
+/**
+ * @param {import('./transport.js').PanelTransport} [transport]
+ */
+export function createPanel(transport = createDefaultTransport()) {
+  const vscode = transport;
 
   // -------------------------------------------------------------------------
   // DOM 引用表（只读）
@@ -373,6 +376,7 @@ export function createPanel() {
   const api = {};
 
   return {
+    transport,
     vscode,
     $,
     dom,

@@ -13,11 +13,14 @@
  * Token 优先取环境变量 CODEHELM_DAEMON_TOKEN，其次 --token 参数。
  * 端口就绪后向 stdout 输出一行 `CODEHELM_DAEMON_PORT=<port>`，便于父进程捕获。
  */
+import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 import { startDaemonServer } from './server';
 import { attachStreamLog } from './logFile';
 import { codehelmDirPath, ensureCodeHelmDir } from '../../shared/codehelmDir';
+import { startWebGateway, WebGatewayHandle } from './webGateway';
+import { attachWebBridge } from './webBridge';
 
 interface CliArgs {
   port: number;
@@ -37,6 +40,12 @@ interface CliArgs {
   fakeModel: boolean;
   /** C2：日志落盘路径（缺省 <workspace>/.codehelm/logs/daemon.log） */
   logFile: string;
+  /** Spec 004：启用独立本地 Web 工作台网关（默认关闭） */
+  web: boolean;
+  /** Spec 004：本地 Web 工作台端口（默认 0 随机） */
+  webPort: number;
+  /** Spec 004：自定义静态资源目录（默认相对产物 ../media） */
+  webMediaDir?: string;
 }
 
 function parseArgs(argv: string[]): CliArgs {
@@ -49,6 +58,8 @@ function parseArgs(argv: string[]): CliArgs {
     provider: 'auto',
     fakeModel: false,
     logFile: '',
+    web: false,
+    webPort: 0,
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -85,6 +96,15 @@ function parseArgs(argv: string[]): CliArgs {
       case '--log-file':
         args.logFile = next();
         break;
+      case '--web':
+        args.web = true;
+        break;
+      case '--web-port':
+        args.webPort = Number(next());
+        break;
+      case '--web-media-dir':
+        args.webMediaDir = next();
+        break;
     }
   }
   return args;
@@ -107,11 +127,16 @@ async function main(): Promise<void> {
   const restoreLog = attachStreamLog(logFile);
 
   if (!args.token) {
-    console.error(
-      '[codehelm-daemon] 缺少 token：请通过环境变量 CODEHELM_DAEMON_TOKEN 或 --token 提供。',
-    );
-    restoreLog();
-    process.exit(1);
+    if (args.web) {
+      // 独立本地 Web 模式下未传外部 token 时，自动生成仅进程内使用的随机 24 字节凭证
+      args.token = crypto.randomBytes(24).toString('hex');
+    } else {
+      console.error(
+        '[codehelm-daemon] 缺少 token：请通过环境变量 CODEHELM_DAEMON_TOKEN 或 --token 提供。',
+      );
+      restoreLog();
+      process.exit(1);
+    }
   }
 
   const handle = await startDaemonServer({
@@ -147,6 +172,27 @@ async function main(): Promise<void> {
     },
   });
 
+  let webHandle: WebGatewayHandle | undefined;
+  if (args.web) {
+    const mediaDir = args.webMediaDir || path.resolve(__dirname, '../media');
+    webHandle = await startWebGateway({
+      port: args.webPort,
+      mediaDir,
+      onClient: (ws) => {
+        attachWebBridge(ws, {
+          daemonPort: handle.port,
+          daemonToken: args.token,
+          workspaceRoot: primary,
+          workspaceRoots: args.workspaces,
+        });
+      },
+    });
+    console.log(`CODEHELM_WEB_URL=${webHandle.bootstrapUrl}`);
+    console.log(
+      `[codehelm-web] 本地 Web 工作台已就绪（一次性登录链接）：${webHandle.bootstrapUrl}`,
+    );
+  }
+
   const shutdown = async (signal: string) => {
     console.log(`[codehelm-daemon] received ${signal}, shutting down`);
     if (args.portFile) {
@@ -156,6 +202,7 @@ async function main(): Promise<void> {
         /* ignore */
       }
     }
+    if (webHandle) await webHandle.close();
     await handle.close();
     restoreLog();
     process.exit(0);

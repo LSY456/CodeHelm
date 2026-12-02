@@ -7,6 +7,7 @@
 
 ### 新增
 
+- **前端 Transport 抽象与独立本地 Web 工作台原型（Spec 004）**（`src/webview/transport.js`、`src/webview/webDiff.js`、`src/daemon/webGateway.ts`、`src/daemon/webBridge.ts`、`npm run web`）：抽离统一 `PanelTransport` 接口，前端一套 UI 同时兼容 VS Code `postMessage` 与浏览器同源 `WebSocket`；新增独立 `127.0.0.1` 本地 Web 安全网关（Host 防 DNS Rebinding、一次性 `ticket` 换 `HttpOnly; SameSite=Strict` 会话 Cookie、WS 升级三重校验、严格 CSP）及零依赖轻量行级 Diff 审阅浮层与宽屏自适应布局，可通过 `npm run web`（或 `node out/daemon/index.js --web`）脱离 VS Code 在浏览器直接打开本地工作台。
 - **`apply_patch` 多块原子编辑与失配诊断**（`src/daemon/multiPatch.ts`）：支持单文件 `edits: [{ search, replace, replaceAll? }]` 原子多块替换（向后兼容旧 `search`/`replace` 参数），自动兼容 CRLF/LF 并按原文件主换行符写回；重复命中报告所有行号，失配时返回最接近行号及 ±2 行上下文片段，任一块失败整体不产出半截补丁。
 - **`bash_execute` 实时流式输出与取消联动**（`tool.output.delta`、`src/daemon/tools.ts`、`src/webview/messages.js`）：命令执行期间按 120ms 节流推送经 `redactSecrets` 脱敏的 `stdout`/`stderr` 增量，在过程面板内实时滚屏展示（保留尾部 4000 字符），并支持 `AbortSignal` 提前终止整棵进程树。
 - **真实 Token 用量与提示词缓存统计**（`src/daemon/model.ts`、`src/usageSummary.ts`）：默认开启 OpenAI `stream_options.include_usage`（遇到不兼容的 400/422 端点自动降级关闭并重试）及 Anthropic `message_start` / `message_delta` 解析；精确记录与汇总缓存命中数（`estimated: false` / `cached`），状态行用量提示自动区分精确值与估算值。

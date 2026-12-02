@@ -132,6 +132,8 @@ npm run smoke:protocol      # 协议「第二实现」：用 Python 参考 daemo
 #    SecretStorage 并清除，不再落盘 settings.json）
 
 # 6. 在 VSCode 中按 F5 启动 Extension Development Host
+#    或者独立启动本地浏览器 Web 工作台原型（仅绑定 127.0.0.1，一次性票据换 HttpOnly Cookie）：
+npm run web
 ```
 
 启动后：
