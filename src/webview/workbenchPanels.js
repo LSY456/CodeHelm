@@ -62,6 +62,14 @@ const VALID_TABS = new Set(['files', 'changes', 'trace']);
  *   description?: string;
  * }} PatchDiffPayload
  *
+ * @typedef {'pending' | 'in_progress' | 'completed' | 'cancelled'} TodoStatus
+ *
+ * @typedef {{
+ *   id?: string;
+ *   content?: string;
+ *   status?: TodoStatus | string;
+ * }} TodoItemPayload
+ *
  * @typedef {{
  *   vscode?: { postMessage: (msg: any) => void };
  *   transport?: { postMessage: (msg: any) => void };
@@ -133,6 +141,144 @@ function normalizeGitStatus(rawStatus) {
   return { label: s.slice(0, 2), cls: 'status-other' };
 }
 
+const VALID_TODO_STATUSES = new Set(['pending', 'in_progress', 'completed', 'cancelled']);
+
+/**
+ * 归一化任务状态。
+ *
+ * @param {string | undefined} raw
+ * @returns {TodoStatus}
+ */
+function normalizeTodoStatus(raw) {
+  return raw && VALID_TODO_STATUSES.has(raw) ? /** @type {TodoStatus} */ (raw) : 'pending';
+}
+
+/**
+ * 返回任务状态的简洁中文标注与标记字符。
+ *
+ * @param {TodoStatus} status
+ * @returns {{ marker: string, label: string }}
+ */
+function todoStatusMeta(status) {
+  switch (status) {
+    case 'completed':
+      return { marker: '✓', label: '已完成' };
+    case 'in_progress':
+      return { marker: '●', label: '进行中' };
+    case 'cancelled':
+      return { marker: '×', label: '已取消' };
+    default:
+      return { marker: '○', label: '待办' };
+  }
+}
+
+/**
+ * 切换 `#wb-todo-bar` 展开/收起状态。
+ *
+ * @param {boolean} expanded
+ */
+function setTodoBarExpanded(expanded) {
+  const bar = document.getElementById('wb-todo-bar');
+  const listEl = document.getElementById('wb-todo-list');
+  const toggleBtn = document.getElementById('wb-todo-toggle');
+  if (bar) bar.classList.toggle('expanded', expanded);
+  if (listEl) listEl.hidden = !expanded;
+  if (toggleBtn) {
+    toggleBtn.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+    toggleBtn.textContent = expanded ? '收起' : '展开';
+  }
+}
+
+/**
+ * 渲染位于 `#composer-box` 上方的紧凑任务进度清单条（`#wb-todo-bar`）。
+ * 若 `todos` 为空，则自动隐藏并复位折叠态。
+ *
+ * @param {TodoItemPayload[] | null | undefined} todos
+ */
+export function renderTodoBar(todos) {
+  const bar = document.getElementById('wb-todo-bar');
+  if (!bar) return;
+
+  const progressEl = document.getElementById('wb-todo-progress');
+  const currentEl = document.getElementById('wb-todo-current');
+  const listEl = document.getElementById('wb-todo-list');
+
+  const items = Array.isArray(todos)
+    ? todos
+        .filter((item) => item && typeof item === 'object')
+        .map((item, idx) => ({
+          id: typeof item.id === 'string' && item.id ? item.id : `todo-${idx + 1}`,
+          content: typeof item.content === 'string' ? item.content.trim() : '',
+          status: normalizeTodoStatus(item.status),
+        }))
+        .filter((item) => item.content.length > 0)
+    : [];
+
+  if (items.length === 0) {
+    bar.hidden = true;
+    setTodoBarExpanded(false);
+    if (progressEl) progressEl.textContent = '任务进度 0/0';
+    if (currentEl) {
+      currentEl.textContent = '';
+      currentEl.title = '';
+    }
+    if (listEl) listEl.textContent = '';
+    return;
+  }
+
+  const completedCount = items.filter((item) => item.status === 'completed').length;
+  const activeItem = items.find((item) => item.status === 'in_progress');
+  const pendingItem = items.find((item) => item.status === 'pending');
+
+  if (progressEl) {
+    progressEl.textContent = `任务进度 ${completedCount}/${items.length}`;
+  }
+  if (currentEl) {
+    const headline = activeItem
+      ? activeItem.content
+      : completedCount === items.length
+        ? '全部完成'
+        : pendingItem
+          ? pendingItem.content
+          : '';
+    currentEl.textContent = headline;
+    currentEl.title = headline;
+  }
+
+  if (listEl) {
+    listEl.textContent = '';
+    for (const item of items) {
+      const row = document.createElement('div');
+      row.className = 'wb-todo-item';
+      row.setAttribute('role', 'listitem');
+      row.dataset.status = item.status;
+      row.dataset.todoId = item.id;
+
+      const meta = todoStatusMeta(item.status);
+      const markerEl = document.createElement('span');
+      markerEl.className = 'wb-todo-marker';
+      markerEl.setAttribute('aria-hidden', 'true');
+      markerEl.textContent = meta.marker;
+
+      const textEl = document.createElement('span');
+      textEl.className = 'wb-todo-text';
+      textEl.textContent = item.content;
+      textEl.title = item.content;
+
+      const statusEl = document.createElement('span');
+      statusEl.className = 'wb-todo-status';
+      statusEl.textContent = meta.label;
+
+      row.appendChild(markerEl);
+      row.appendChild(textEl);
+      row.appendChild(statusEl);
+      listEl.appendChild(row);
+    }
+  }
+
+  bar.hidden = false;
+}
+
 /**
  * 创建独立 Web 工作台右栏与壳层控制器。
  *
@@ -147,6 +293,8 @@ export function createWorkbenchPanels(ctx) {
   const expandedDirs = new Set();
   /** @type {Set<string>} */
   const loadingDirs = new Set();
+  /** @type {Map<string, { task: string; focusPath?: string }>} */
+  const activeSubagents = new Map();
 
   let selectedFilePath = '';
   let selectedGitPath = '';
@@ -1229,8 +1377,30 @@ export function createWorkbenchPanels(ctx) {
     container.appendChild(frag);
   }
 
+  /**
+   * 同步子代理运行中的轻量状态徽标。
+   */
+  function renderSubagentStatus() {
+    const badge = byId('wb-todo-subagent');
+    if (!badge) return;
+    if (activeSubagents.size === 0) {
+      badge.hidden = true;
+      badge.textContent = '';
+      badge.title = '';
+      return;
+    }
+    const entries = Array.from(activeSubagents.values());
+    const latest = entries[entries.length - 1];
+    const taskText = latest && latest.task ? latest.task.trim() : '调研中';
+    const shortTask = taskText.length > 20 ? `${taskText.slice(0, 20)}…` : taskText;
+    const countSuffix = activeSubagents.size > 1 ? ` (${activeSubagents.size})` : '';
+    badge.textContent = `子代理: ${shortTask}${countSuffix}`;
+    badge.title = latest && latest.focusPath ? `${taskText} (${latest.focusPath})` : taskText;
+    badge.hidden = false;
+  }
+
   // -------------------------------------------------------------------------
-  // 事件路由（web.*）
+  // 事件路由（web.* / harness 运行时事件）
   // -------------------------------------------------------------------------
 
   /**
@@ -1242,6 +1412,31 @@ export function createWorkbenchPanels(ctx) {
    */
   function handleWorkbenchEvent(method, params) {
     switch (method) {
+      case 'todo.updated':
+        renderTodoBar(params && Array.isArray(params.todos) ? params.todos : []);
+        return true;
+      case 'subagent.started': {
+        const id =
+          params && typeof params.subagentId === 'string' && params.subagentId
+            ? params.subagentId
+            : `subagent-${activeSubagents.size + 1}`;
+        const task = params && typeof params.task === 'string' ? params.task : '';
+        const focusPath =
+          params && typeof params.focusPath === 'string' ? params.focusPath : undefined;
+        activeSubagents.set(id, { task, focusPath });
+        renderSubagentStatus();
+        return true;
+      }
+      case 'subagent.ended': {
+        const id = params && typeof params.subagentId === 'string' ? params.subagentId : '';
+        if (id) {
+          activeSubagents.delete(id);
+        } else {
+          activeSubagents.clear();
+        }
+        renderSubagentStatus();
+        return true;
+      }
       case 'web.fs.listed':
         renderFileList(params);
         return true;
@@ -1398,6 +1593,24 @@ export function createWorkbenchPanels(ctx) {
     });
   }
 
+  const todoToggleBtn = byId('wb-todo-toggle');
+  const todoListEl = byId('wb-todo-list');
+  if (todoToggleBtn && todoListEl) {
+    todoToggleBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      setTodoBarExpanded(todoListEl.hidden);
+    });
+  }
+  const todoBarEl = byId('wb-todo-bar');
+  const todoHeadEl = todoBarEl ? todoBarEl.querySelector('.wb-todo-head') : null;
+  if (todoHeadEl && todoListEl) {
+    todoHeadEl.addEventListener('click', (e) => {
+      const target = /** @type {HTMLElement | null} */ (e.target);
+      if (target && todoToggleBtn && todoToggleBtn.contains(target)) return;
+      setTodoBarExpanded(todoListEl.hidden);
+    });
+  }
+
   return {
     applyTheme,
     toggleTheme,
@@ -1413,6 +1626,7 @@ export function createWorkbenchPanels(ctx) {
     renderGitDiff,
     openInlinePatchDiff,
     renderCostCards,
+    renderTodoBar,
     handleWorkbenchEvent,
   };
 }

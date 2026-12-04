@@ -99,6 +99,9 @@ export const EVENTS = {
   PlanRequest: 'plan.request',
   FilePatchPending: 'file.patch.pending',
   FilePatchResult: 'file.patch.result',
+  TodoUpdated: 'todo.updated',
+  SubagentStarted: 'subagent.started',
+  SubagentEnded: 'subagent.ended',
   Trajectory: 'trajectory.record',
   SessionEnded: 'session.ended',
   Error: 'error',
@@ -978,10 +981,51 @@ export interface TrajectoryMeta {
  * P2-8：`detail` 仍是给人读的原文，结构化字段（tool / ok / durationMs / errorKind / tokens）
  * 供统计与聚合使用。两者**并存而非替代** —— `detail` 里带命令原文，字段里带可聚合的结论。
  */
+export type TodoStatus = 'pending' | 'in_progress' | 'completed' | 'cancelled';
+
+export interface TodoItem {
+  id: string;
+  content: string;
+  status: TodoStatus;
+}
+
+export interface EventTodoUpdated {
+  sessionId: string;
+  todos: TodoItem[];
+}
+
+export interface EventSubagentStarted {
+  sessionId: string;
+  subagentId: string;
+  task: string;
+  focusPath?: string;
+}
+
+export interface EventSubagentEnded {
+  sessionId: string;
+  subagentId: string;
+  ok: boolean;
+  rounds: number;
+  toolCalls: number;
+  durationMs: number;
+  summary?: string;
+}
+
+export type TrajectoryKind =
+  | 'reasoning'
+  | 'message'
+  | 'tool'
+  | 'patch'
+  | 'approval'
+  | 'plan'
+  | 'subagent'
+  | 'verify'
+  | 'system';
+
 export interface EventTrajectory extends TrajectoryMeta {
   sessionId: string;
   step: number;
-  kind: 'reasoning' | 'message' | 'tool' | 'patch' | 'approval' | 'plan' | 'system';
+  kind: TrajectoryKind;
   detail: string;
   ts: number;
 }

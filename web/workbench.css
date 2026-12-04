@@ -2512,6 +2512,188 @@ body {
   background: var(--codehelm-err);
 }
 
+/* ---- 任务进度清单条（#wb-todo-bar，shadcn/zinc 克制风格） ---- */
+.wb-todo-bar {
+  display: flex;
+  flex-direction: column;
+  margin-bottom: 6px;
+  border: 1px solid var(--codehelm-line);
+  border-radius: 8px;
+  background: var(--codehelm-bg-raised);
+  overflow: hidden;
+  transition: border-color 0.12s ease;
+}
+
+.wb-todo-bar[hidden] {
+  display: none;
+}
+
+.wb-todo-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 30px;
+  padding: 5px 8px 5px 10px;
+  cursor: pointer;
+  user-select: none;
+  transition: background-color 0.1s ease;
+}
+
+.wb-todo-head:hover {
+  background: var(--codehelm-hover);
+}
+
+.wb-todo-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--codehelm-fg-dim);
+  flex: 0 0 auto;
+}
+
+.wb-todo-progress {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--codehelm-fg);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+
+.wb-todo-current {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 11.5px;
+  color: var(--codehelm-fg-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wb-todo-subagent {
+  flex: 0 1 auto;
+  max-width: 190px;
+  padding: 1px 6px;
+  border: 1px solid rgba(6, 182, 212, 0.28);
+  border-radius: 4px;
+  background: rgba(6, 182, 212, 0.1);
+  color: #22d3ee;
+  font-size: 10.5px;
+  line-height: 1.4;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+body.wb-light .wb-todo-subagent {
+  border-color: rgba(8, 145, 178, 0.25);
+  background: rgba(6, 182, 212, 0.1);
+  color: #0e7490;
+}
+
+.wb-todo-toggle {
+  flex: 0 0 auto;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--codehelm-fg-dim);
+  font-size: 11px;
+  line-height: 1.2;
+  padding: 2px 6px;
+  border-radius: 4px;
+  cursor: pointer;
+  transition:
+    color 0.1s ease,
+    background-color 0.1s ease,
+    border-color 0.1s ease;
+}
+
+.wb-todo-toggle:hover {
+  color: var(--codehelm-fg);
+  background: var(--codehelm-hover);
+  border-color: var(--codehelm-line-soft);
+}
+
+.wb-todo-list {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--codehelm-line-soft);
+  padding: 4px 6px;
+  max-height: 168px;
+  overflow-y: auto;
+  background: var(--codehelm-bg);
+}
+
+.wb-todo-list[hidden] {
+  display: none;
+}
+
+.wb-todo-item {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 3.5px 6px;
+  border-radius: 5px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--codehelm-fg);
+}
+
+.wb-todo-marker {
+  width: 14px;
+  text-align: center;
+  font-size: 11px;
+  line-height: 1;
+  flex: 0 0 auto;
+  color: var(--codehelm-fg-dim);
+}
+
+.wb-todo-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wb-todo-status {
+  flex: 0 0 auto;
+  font-size: 10.5px;
+  color: var(--codehelm-fg-dim);
+}
+
+.wb-todo-item[data-status='in_progress'] {
+  background: var(--wb-active);
+}
+
+.wb-todo-item[data-status='in_progress'] .wb-todo-marker {
+  color: var(--wb-accent);
+}
+
+.wb-todo-item[data-status='in_progress'] .wb-todo-text {
+  font-weight: 500;
+}
+
+.wb-todo-item[data-status='in_progress'] .wb-todo-status {
+  color: var(--codehelm-link);
+}
+
+.wb-todo-item[data-status='completed'] .wb-todo-marker {
+  color: var(--wb-ok);
+}
+
+.wb-todo-item[data-status='completed'] .wb-todo-text {
+  color: var(--codehelm-fg-dim);
+  text-decoration: line-through;
+  text-decoration-color: var(--codehelm-line);
+}
+
+.wb-todo-item[data-status='cancelled'] .wb-todo-marker,
+.wb-todo-item[data-status='cancelled'] .wb-todo-text {
+  color: var(--codehelm-fg-dim);
+  opacity: 0.72;
+  text-decoration: line-through;
+}
+
 .composer-box {
   display: flex;
   flex-direction: column;
@@ -3254,6 +3436,14 @@ button.btn-sm {
   background: #a855f7;
 }
 
+.traj-line:has(.traj-kind[data-kind='subagent'])::after {
+  background: #06b6d4;
+}
+
+.traj-line:has(.traj-kind[data-kind='verify'])::after {
+  background: #10b981;
+}
+
 .traj-line:has(.traj-kind[data-kind='reasoning'])::after,
 .traj-line:has(.traj-kind[data-kind='system'])::after {
   background: var(--wb-bg-panel);
@@ -3315,6 +3505,26 @@ button.btn-sm {
 .traj-kind[data-kind='plan'] {
   background: rgba(168, 85, 247, 0.14);
   color: #c084fc;
+}
+
+.traj-kind[data-kind='subagent'] {
+  background: rgba(6, 182, 212, 0.14);
+  color: #22d3ee;
+}
+
+body.wb-light .traj-kind[data-kind='subagent'] {
+  background: rgba(6, 182, 212, 0.12);
+  color: #0e7490;
+}
+
+.traj-kind[data-kind='verify'] {
+  background: rgba(16, 185, 129, 0.14);
+  color: #34d399;
+}
+
+body.wb-light .traj-kind[data-kind='verify'] {
+  background: rgba(16, 185, 129, 0.12);
+  color: #047857;
 }
 
 .traj-detail {

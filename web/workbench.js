@@ -422,6 +422,7 @@ import { createWorkbenchPanels } from '../src/webview/workbenchPanels.js';
       }
       if (msg.kind === 'session.reset') {
         wbPanels.renderCostCards();
+        wbPanels.renderTodoBar([]);
         return;
       }
       if (msg.kind !== 'event') return;
@@ -439,7 +440,12 @@ import { createWorkbenchPanels } from '../src/webview/workbenchPanels.js';
       ) {
         if (settingsMsg) settingsMsg.textContent = '配置已保存并立即生效。';
         if (btnSettingsRestart) btnSettingsRestart.hidden = true;
-      } else if (method.startsWith('web.')) {
+      } else if (
+        method.startsWith('web.') ||
+        method === 'todo.updated' ||
+        method === 'subagent.started' ||
+        method === 'subagent.ended'
+      ) {
         wbPanels.handleWorkbenchEvent(method, msg.params);
       }
     });

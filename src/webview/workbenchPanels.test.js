@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { createWorkbenchPanels, formatCacheHitRate } from './workbenchPanels.js';
+import { createWorkbenchPanels, formatCacheHitRate, renderTodoBar } from './workbenchPanels.js';
 
 function buildWorkbenchDom() {
   document.body.className = '';
@@ -25,6 +25,15 @@ function buildWorkbenchDom() {
             <div id="wb-workspace-recent"></div>
           </div>
         </div>
+        <section id="wb-todo-bar" hidden>
+          <div class="wb-todo-head">
+            <span id="wb-todo-progress">任务进度 0/0</span>
+            <span id="wb-todo-current"></span>
+            <span id="wb-todo-subagent" hidden></span>
+            <button id="wb-todo-toggle" type="button" aria-expanded="false">展开</button>
+          </div>
+          <div id="wb-todo-list" hidden></div>
+        </section>
         <textarea id="input"></textarea>
         <button id="wb-inline-metrics" type="button"></button>
       </main>
@@ -493,5 +502,105 @@ describe('成本 & 迹线看板', () => {
     expect(popover.hidden).toBe(true);
     expect(document.getElementById('wb-workspace-name').textContent).toBe('beta');
     expect(document.getElementById('wb-workspace-path').textContent).toBe('/proj/beta');
+  });
+});
+
+describe('任务进度清单条（#wb-todo-bar）与子代理状态', () => {
+  it('renderTodoBar 正确渲染进度计数、当前进行中任务与各状态项', () => {
+    renderTodoBar([
+      { id: '1', content: '调研现有协议', status: 'completed' },
+      { id: '2', content: '实现任务清单条', status: 'in_progress' },
+      { id: '3', content: '补充单元测试', status: 'pending' },
+      { id: '4', content: '废弃方案', status: 'cancelled' },
+    ]);
+
+    const bar = document.getElementById('wb-todo-bar');
+    expect(bar.hidden).toBe(false);
+    expect(document.getElementById('wb-todo-progress').textContent).toBe('任务进度 1/4');
+    expect(document.getElementById('wb-todo-current').textContent).toBe('实现任务清单条');
+
+    const items = document.querySelectorAll('#wb-todo-list .wb-todo-item');
+    expect(items).toHaveLength(4);
+    expect(items[0].getAttribute('data-status')).toBe('completed');
+    expect(items[1].getAttribute('data-status')).toBe('in_progress');
+    expect(items[2].getAttribute('data-status')).toBe('pending');
+    expect(items[3].getAttribute('data-status')).toBe('cancelled');
+  });
+
+  it('响应 todo.updated 支持展开/收起，且收到空清单时自动隐藏并复位折叠态', () => {
+    const { ctx } = makeCtx();
+    const panels = createWorkbenchPanels(ctx);
+
+    const handled = panels.handleWorkbenchEvent('todo.updated', {
+      sessionId: 's1',
+      todos: [
+        { id: 't1', content: '检查协议定义', status: 'completed' },
+        { id: 't2', content: '更新前端样式', status: 'in_progress' },
+      ],
+    });
+    expect(handled).toBe(true);
+
+    const bar = document.getElementById('wb-todo-bar');
+    const list = document.getElementById('wb-todo-list');
+    const toggleBtn = document.getElementById('wb-todo-toggle');
+
+    expect(bar.hidden).toBe(false);
+    expect(list.hidden).toBe(true);
+    expect(toggleBtn.getAttribute('aria-expanded')).toBe('false');
+
+    // 点击展开
+    toggleBtn.click();
+    expect(list.hidden).toBe(false);
+    expect(toggleBtn.getAttribute('aria-expanded')).toBe('true');
+    expect(toggleBtn.textContent).toBe('收起');
+
+    // 再次点击收起
+    toggleBtn.click();
+    expect(list.hidden).toBe(true);
+    expect(toggleBtn.getAttribute('aria-expanded')).toBe('false');
+    expect(toggleBtn.textContent).toBe('展开');
+
+    // 展开状态下清空任务，自动隐藏并复位折叠
+    toggleBtn.click();
+    expect(list.hidden).toBe(false);
+
+    const cleared = panels.handleWorkbenchEvent('todo.updated', {
+      sessionId: 's1',
+      todos: [],
+    });
+    expect(cleared).toBe(true);
+    expect(bar.hidden).toBe(true);
+    expect(list.hidden).toBe(true);
+    expect(toggleBtn.getAttribute('aria-expanded')).toBe('false');
+    expect(document.querySelectorAll('#wb-todo-list .wb-todo-item')).toHaveLength(0);
+  });
+
+  it('响应 subagent.started / subagent.ended 更新轻量状态提示', () => {
+    const { ctx } = makeCtx();
+    const panels = createWorkbenchPanels(ctx);
+
+    const started = panels.handleWorkbenchEvent('subagent.started', {
+      sessionId: 's1',
+      subagentId: 'sa-1',
+      task: '检索上下文压缩实现',
+      focusPath: 'src/daemon',
+    });
+    expect(started).toBe(true);
+
+    const badge = document.getElementById('wb-todo-subagent');
+    expect(badge.hidden).toBe(false);
+    expect(badge.textContent).toContain('子代理');
+    expect(badge.textContent).toContain('检索上下文压缩实现');
+
+    const ended = panels.handleWorkbenchEvent('subagent.ended', {
+      sessionId: 's1',
+      subagentId: 'sa-1',
+      ok: true,
+      rounds: 2,
+      toolCalls: 4,
+      durationMs: 1200,
+    });
+    expect(ended).toBe(true);
+    expect(badge.hidden).toBe(true);
   });
 });

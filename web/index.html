@@ -443,6 +443,37 @@
               </div>
             </div>
 
+            <section id="wb-todo-bar" class="wb-todo-bar" aria-label="任务进度清单" hidden>
+              <div class="wb-todo-head">
+                <span class="wb-todo-icon" aria-hidden="true">
+                  <svg viewBox="0 0 16 16" width="13" height="13" focusable="false">
+                    <path
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.4"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      d="M3 4.5h10M3 8h6.5M3 11.5h4.5M11 10.5l1.3 1.3L14.5 9"
+                    />
+                  </svg>
+                </span>
+                <span id="wb-todo-progress" class="wb-todo-progress">任务进度 0/0</span>
+                <span id="wb-todo-current" class="wb-todo-current"></span>
+                <span id="wb-todo-subagent" class="wb-todo-subagent" hidden></span>
+                <button
+                  id="wb-todo-toggle"
+                  class="wb-todo-toggle"
+                  type="button"
+                  aria-expanded="false"
+                  aria-controls="wb-todo-list"
+                  title="展开或收起任务清单"
+                >
+                  展开
+                </button>
+              </div>
+              <div id="wb-todo-list" class="wb-todo-list" role="list" hidden></div>
+            </section>
+
             <div id="composer-box" class="composer-box">
               <div class="composer-context-bar">
                 <button
