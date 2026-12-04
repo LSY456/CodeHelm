@@ -2579,4 +2579,101 @@ describe('realAgent：长期记忆', () => {
     expect(String(usageTraj?.params.detail)).toContain('150 token');
     expect(String(usageTraj?.params.detail)).toContain('缓存命中 64');
   });
+
+  it('Spec 006：todo_write 推送 todo.updated 且返回进度摘要', async () => {
+    const ctx = makeCtx();
+    const model = scripted([
+      {
+        toolcall: {
+          tool: 'todo_write',
+          input: {
+            todos: [
+              { id: 'a', content: '调研现有模块', status: 'completed' },
+              { id: 'b', content: '实现校验器', status: 'in_progress' },
+            ],
+          },
+        },
+      },
+      { content: '清单已同步' },
+    ]);
+
+    await runRealAgent(ctx, baseParams, { model });
+
+    const todoEvt = ctx.events.find((e) => e.method === EVENTS.TodoUpdated);
+    expect(todoEvt).toBeDefined();
+    expect(todoEvt?.params.todos).toEqual([
+      { id: 'a', content: '调研现有模块', status: 'completed' },
+      { id: 'b', content: '实现校验器', status: 'in_progress' },
+    ]);
+  });
+
+  it('Spec 006：spawn_subagent 推送 subagent.started/ended 与 subagent 轨迹并返回摘要', async () => {
+    const ctx = makeCtx();
+    const model = scripted([
+      {
+        toolcall: {
+          tool: 'spawn_subagent',
+          input: { task: '查找入口文件', focusPath: 'src', maxRounds: 2 },
+        },
+      },
+      // 子代理第一轮直接产出调研结论
+      { content: '子代理结论：主入口位于 src/index.ts' },
+      // 主代理收尾
+      { content: '已结合子代理结论完成定位' },
+    ]);
+
+    await runRealAgent(ctx, baseParams, { model });
+
+    expect(ctx.events.some((e) => e.method === EVENTS.SubagentStarted)).toBe(true);
+    const ended = ctx.events.find((e) => e.method === EVENTS.SubagentEnded);
+    expect(ended).toBeDefined();
+    expect(ended?.params.ok).toBe(true);
+    expect(String(ended?.params.summary)).toContain('src/index.ts');
+    expect(
+      ctx.events.some((e) => e.method === EVENTS.Trajectory && e.params.kind === 'subagent'),
+    ).toBe(true);
+  });
+
+  it('Spec 006：verify_checks 读取 .codehelm/harness.json 并返回精简摘要，受保护路径在补丁中标记', async () => {
+    const ctx = makeCtx();
+    ctx.isTrusted = () => true;
+    const chDir = path.join(ctx.workspaceRoot, '.codehelm');
+    fs.mkdirSync(chDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(chDir, 'harness.json'),
+      JSON.stringify({
+        verify: { unit: 'npm test' },
+        protectedPaths: ['config/**'],
+      }),
+      'utf8',
+    );
+    const target = path.join(ctx.workspaceRoot, 'config', 'prod.json');
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, '{"ok":false}\n', 'utf8');
+
+    const fakeRunner = async () => ({ exitCode: 0, stdout: 'all tests passed', stderr: '' });
+    const model = scripted([
+      { toolcall: { tool: 'verify_checks', input: {} } },
+      { toolcall: { tool: 'write_file', input: { path: target, content: '{"ok":true}\n' } } },
+      { content: '校验与修改均已提交' },
+    ]);
+
+    const run = runRealAgent(ctx, baseParams, { model, commandRunner: fakeRunner });
+    await waitEvent(ctx, EVENTS.FilePatchPending);
+    await waitWaiter(ctx);
+    ctx.waiters[0].resolve(true);
+    await run;
+
+    const verifyExec = ctx.events.find(
+      (e) => e.method === EVENTS.ToolExecuted && e.params.tool === 'verify_checks',
+    );
+    expect(verifyExec?.params.ok).toBe(true);
+    expect(String(verifyExec?.params.output)).toContain('PASS');
+    expect(
+      ctx.events.some((e) => e.method === EVENTS.Trajectory && e.params.kind === 'verify'),
+    ).toBe(true);
+
+    const patchEvt = ctx.events.find((e) => e.method === EVENTS.FilePatchPending);
+    expect(String(patchEvt?.params.description)).toContain('[受保护路径]');
+  });
 });

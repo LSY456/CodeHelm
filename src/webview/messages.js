@@ -393,6 +393,25 @@ export function createMessages(ctx) {
       case 'memory_write':
       case 'memory_read':
         return { action: '记忆', detail: describeToolInput(i) };
+      case 'todo_write':
+        return {
+          action: '清单',
+          detail: Array.isArray(i.todos) ? `${i.todos.length} 项任务` : describeToolInput(i),
+        };
+      case 'subagent':
+      case 'subagent_research':
+      case 'spawn_subagent':
+        return {
+          action: '子代理',
+          detail: (typeof i.task === 'string' && i.task) || describeToolInput(i),
+        };
+      case 'verify':
+      case 'run_verify':
+      case 'verify_checks':
+        return {
+          action: '验证',
+          detail: (typeof i.command === 'string' && i.command) || describeToolInput(i),
+        };
       default:
         return { action: tool, detail: describeToolInput(i) };
     }
@@ -557,8 +576,10 @@ export function createMessages(ctx) {
     trajCountEl.textContent = state.trajCount + ' 步';
     const line = el('div', 'traj-line');
     line.appendChild(el('span', 'traj-step', '#' + t.step));
-    const kindEl = el('span', 'traj-kind', t.kind);
+    const kindLabel = t.kind === 'subagent' ? '子代理' : t.kind === 'verify' ? '验证' : t.kind;
+    const kindEl = el('span', 'traj-kind', kindLabel);
     kindEl.dataset.kind = t.kind;
+    if (kindLabel !== t.kind) kindEl.title = t.kind;
     line.appendChild(kindEl);
     const rawDetail = String(t.detail || '');
     const detailEl = el(

@@ -47,6 +47,20 @@ import {
   ToolDefinition,
 } from './model';
 import { applyMultiPatch, normalizePatchEdits } from './multiPatch';
+import {
+  isProtectedPath,
+  loadHarnessConfig,
+  loadHarnessContextSection,
+  type HarnessConfig,
+} from './harnessConfig';
+import { detectVerifyCommands, formatVerifyDigest, type VerifyCheckResult } from './harnessVerify';
+import { runReadOnlySubagent } from './subagent';
+import {
+  formatTodosForPrompt,
+  normalizeTodos,
+  summarizeTodoProgress,
+  type TodoItem,
+} from './todoState';
 import { redactSecrets } from './trajectoryStore';
 import { TrajectoryMeta } from '../../shared/protocol';
 import {
@@ -152,8 +166,11 @@ const SYSTEM_PROMPT = [
   '   {"tool":"read_file","input":{"path":"..."}}',
   '   ```',
   '6. 工具执行结果会以 tool 角色消息回灌，你需要据此继续作答或发起下一轮工具调用。',
-  '7. 最终给用户的正文应简洁、以中文为主，并给出关键结论。',
-  '8. 工具调用轮次有上限：请用最少的调用拿到"足以作答"的信息，不要为追求穷尽而反复试探；',
+  '7. 面对多步骤复杂任务时，可调用 todo_write 维护实时任务进度清单（压缩上下文时会自动保留）；',
+  '   需要深入调研独立子模块而不污染主上下文时，可调用只读子代理 spawn_subagent；',
+  '   修改代码后，可调用 verify_checks 自动运行项目校验（typecheck / lint / test）并获取精简诊断摘要。',
+  '8. 最终给用户的正文应简洁、以中文为主，并给出关键结论。',
+  '9. 工具调用轮次有上限：请用最少的调用拿到"足以作答"的信息，不要为追求穷尽而反复试探；',
   '   轮次用尽后你只能基于已有信息收尾，因此每轮都要为"万一到此为止"留好结论。',
 ].join('\n');
 
@@ -286,6 +303,64 @@ const TOOL_DEFINITIONS: ToolDefinition[] = [
       required: ['command'],
     },
   },
+  {
+    name: 'todo_write',
+    description:
+      '更新当前会话的结构化任务进度清单（无需审批，用于在复杂多步任务中追踪进度，并在长会话压缩后保留未完成项）',
+    parameters: {
+      type: 'object',
+      properties: {
+        todos: {
+          type: 'array',
+          description: '完整任务清单数组（最多 30 项）',
+          items: {
+            type: 'object',
+            properties: {
+              id: { type: 'string', description: '可选任务标识（缺省自动编号）' },
+              content: { type: 'string', description: '简洁的任务描述（不超过 200 字）' },
+              status: {
+                type: 'string',
+                enum: ['pending', 'in_progress', 'completed', 'cancelled'],
+                description: '任务状态',
+              },
+            },
+            required: ['content', 'status'],
+          },
+        },
+      },
+      required: ['todos'],
+    },
+  },
+  {
+    name: 'spawn_subagent',
+    description:
+      '启动一个严格只读的深度调研子代理（仅可使用 read_file/list_dir/grep/glob/repo_map，无法写盘或递归派生），返回精炼摘要，避免主上下文膨胀',
+    parameters: {
+      type: 'object',
+      properties: {
+        task: { type: 'string', description: '交给子代理的具体调研目标与期望返回的信息' },
+        focusPath: { type: 'string', description: '可选优先聚焦的子目录或文件路径' },
+        maxRounds: { type: 'number', description: '可选调研轮次上限（1–10，默认 6）' },
+      },
+      required: ['task'],
+    },
+  },
+  {
+    name: 'verify_checks',
+    description:
+      '按 .codehelm/harness.json 或项目配置自动探测并执行工程校验命令（如 typecheck / lint / test），' +
+      '返回精简的 PASS/FAIL 与失败尾部诊断摘要（受既有命令策略与审批/开发模式门控）',
+    parameters: {
+      type: 'object',
+      properties: {
+        checks: {
+          type: 'array',
+          description: '可选：仅运行指定名称的校验项（缺省运行全部已探测项）',
+          items: { type: 'string' },
+        },
+      },
+    },
+  },
 ];
 
 /**
@@ -331,10 +406,14 @@ export async function runRealAgent(
   config: RealAgentConfig,
 ): Promise<void> {
   const { prompt, attachments = [] } = params;
+  const loadedHarness = loadHarnessConfig(ctx.workspaceRoot);
+  const harnessConfig: HarnessConfig = loadedHarness.config;
   // 缺省值取自协议里的单一来源（此前这里硬写 8，与 shared/protocol 各存一份，属同类漂移隐患）
-  const maxRounds = config.maxToolRounds ?? DEFAULT_MAX_TOOL_ROUNDS;
+  const maxRounds = config.maxToolRounds ?? harnessConfig.maxToolRounds ?? DEFAULT_MAX_TOOL_ROUNDS;
   const abort = new AbortController();
   const caps: AgentCapabilities = ctx.capabilities ?? {};
+  let currentTodos: TodoItem[] = [];
+  const TODO_BLOCK_MARKER = '\n\n<!-- codehelm:todo -->\n';
   // P0-3：订阅会话取消，在途模型请求可被立即中断（不必等 onChunk 才察觉取消）
   const unsubscribeCancel = ctx.onCancel?.(() => abort.abort());
   const trajectory = (kind: string, detail: string, meta?: TrajectoryMeta) =>
@@ -456,8 +535,12 @@ export async function runRealAgent(
     );
   }
   const memorySection = ctx.getMemorySection?.() ?? '';
+  const harnessContextSection = harnessConfig.contextFiles?.length
+    ? loadHarnessContextSection(ctx.workspaceRoot, harnessConfig.contextFiles)
+    : '';
   const systemParts = [SYSTEM_PROMPT];
   if (projectRules?.section) systemParts.push(projectRules.section);
+  if (harnessContextSection) systemParts.push(harnessContextSection);
   if (repoMap?.section) systemParts.push(repoMap.section);
   if (memorySection) systemParts.push(memorySection);
   const baseSystem = systemParts.join('\n\n');
@@ -486,13 +569,20 @@ export async function runRealAgent(
         `（${repoMap.chars} 字，缓存命中 ${repoMap.cacheHits}，重解析 ${repoMap.reparsed}，耗时 ${repoMap.durationMs}ms）`,
     );
   }
+  if (loadedHarness.source) {
+    trajectory('system', `Harness 配置：已加载 ${loadedHarness.source}`);
+  }
+  for (const w of loadedHarness.warnings) {
+    trajectory('system', `Harness 配置警告：${w}`);
+  }
   if (memorySection) {
     // 记忆会静默影响每一句回答，迹线是唯一能事后回答"它当时为什么这么写"的地方
     const count = memorySection.split('\n').filter((line) => line.startsWith('- ')).length;
     trajectory('system', `长期记忆：已注入 ${count} 条（见系统提示词末尾）`);
   }
   const maxContextTokens = config.maxContextTokens ?? DEFAULT_MAX_CONTEXT_TOKENS;
-  const compactionMode: CompactionMode = config.compactionMode ?? DEFAULT_COMPACTION_MODE;
+  const compactionMode: CompactionMode =
+    config.compactionMode ?? harnessConfig.compactionMode ?? DEFAULT_COMPACTION_MODE;
   // 批次 11-2：写入类工具连续失败阈值。钳到 >=1 —— 配成 0 或负数等于"第一次失败前就停"，
   // 那不是用户想要的语义（想要"一次都不许失败"应该配 1）。
   const maxWriteFailures = Math.max(1, config.maxWriteFailures ?? DEFAULT_MAX_WRITE_FAILURES);
@@ -508,7 +598,8 @@ export async function runRealAgent(
    * 整场会话的累计 token 预算。`<= 0` 是**显式的关闭意图**，转成"永不触发的上限"而不是
    * 在主循环里再加一个开关分支 —— 少一个条件就少一处写反的机会。
    */
-  const configuredSessionTokens = config.maxSessionTokens ?? DEFAULT_MAX_SESSION_TOKENS;
+  const configuredSessionTokens =
+    config.maxSessionTokens ?? harnessConfig.maxSessionTokens ?? DEFAULT_MAX_SESSION_TOKENS;
   const maxSessionTokens =
     configuredSessionTokens > 0 ? configuredSessionTokens : Number.POSITIVE_INFINITY;
 
@@ -677,11 +768,23 @@ export async function runRealAgent(
         trajectory(
           'system',
           `上下文裁剪${stage}（${modeTag}）：${prevLen} → ${compacted.messages.length} 条消息` +
-            `（压缩 ${compacted.evictedUnits} 轮，约 ${compacted.tokensBefore} → ${compacted.tokensAfter} token / 预算 ${contextBudget}）`,
+            `（压缩 ${compacted.evictedUnits} 轮，约 ${compacted.tokensBefore} → ` +
+            `${compacted.tokensAfter} token / 预算 ${contextBudget}）`,
         );
         // 就地收缩：丢弃已压缩掉的最旧轮次，避免完整历史（含大 tool 输出）随轮次累积占用内存
         messages.length = 0;
         messages.push(...compacted.messages);
+        if (
+          currentTodos.length > 0 &&
+          messages[0]?.role === 'system' &&
+          typeof messages[0].content === 'string'
+        ) {
+          const base = messages[0].content.split(TODO_BLOCK_MARKER)[0];
+          const todoText = formatTodosForPrompt(currentTodos);
+          if (todoText) {
+            messages[0] = { ...messages[0], content: `${base}${TODO_BLOCK_MARKER}${todoText}` };
+          }
+        }
       }
 
       try {
@@ -1080,7 +1183,22 @@ export async function runRealAgent(
     const devMode = !!params.devMode;
     for (const call of executedCalls) {
       if (ctx.isCanceled()) break;
-      const outcome = await dispatchTool(ctx, call, caps, config, trajectory, devMode);
+      const harnessRuntime: HarnessToolRuntime = {
+        harnessConfig,
+        signal: abort.signal,
+        setTodos: (next) => {
+          currentTodos = next;
+        },
+      };
+      const outcome = await dispatchTool(
+        ctx,
+        call,
+        caps,
+        config,
+        trajectory,
+        devMode,
+        harnessRuntime,
+      );
       messages.push({
         role: 'tool',
         content: `tool=${call.tool}\n${outcome.text}`,
@@ -1217,6 +1335,12 @@ function toolAllowed(caps: AgentCapabilities, name: string): boolean {
   return !tools || tools.length === 0 || tools.includes(name);
 }
 
+interface HarnessToolRuntime {
+  harnessConfig: HarnessConfig;
+  signal: AbortSignal;
+  setTodos: (todos: TodoItem[]) => void;
+}
+
 async function dispatchTool(
   ctx: AgentContext,
   call: ToolCall,
@@ -1224,6 +1348,7 @@ async function dispatchTool(
   config: RealAgentConfig,
   trajectory: (kind: string, detail: string, meta?: TrajectoryMeta) => void,
   devMode = false,
+  harness?: HarnessToolRuntime,
 ): Promise<ToolOutcome> {
   const { tool, input } = call;
   const sessionId = ctx.sessionId;
@@ -1382,6 +1507,10 @@ async function dispatchTool(
         newContent = patchRes.content;
       }
 
+      const relForProtect = path.relative(ctx.workspaceRoot, resolved).replace(/\\/g, '/');
+      const protectedHit =
+        !!harness?.harnessConfig.protectedPaths?.length &&
+        isProtectedPath(relForProtect, harness.harnessConfig.protectedPaths);
       const patchId = `patch_${Date.now()}_${Math.floor(Math.random() * 1e6)}`;
       const patchPayload: EventFilePatchPending = {
         sessionId,
@@ -1389,7 +1518,9 @@ async function dispatchTool(
         path: resolved,
         oldContent,
         newContent,
-        description: `Agent 提议${tool === 'write_file' ? '写入' : '修改'} ${path.basename(resolved)}`,
+        description:
+          `${protectedHit ? '[受保护路径] ' : ''}Agent 提议` +
+          `${tool === 'write_file' ? '写入' : '修改'} ${path.basename(resolved)}`,
       };
       ctx.notify(EVENTS.FilePatchPending, patchPayload);
       trajectory('patch', `file.patch.pending ${resolved}`, {
@@ -1686,6 +1817,251 @@ async function dispatchTool(
       errorKind: run.ok ? undefined : 'exec-failed',
     });
     return { text: run.output, ok: run.ok, errorKind: run.ok ? undefined : 'exec-failed' };
+  }
+
+  // ---- 结构化任务清单：todo_write（无写盘、无需审批）
+  if (tool === 'todo_write') {
+    if (!toolAllowed(caps, 'todo_write')) {
+      trajectory('tool', 'todo_write 被禁用', {
+        tool: 'todo_write',
+        ok: false,
+        durationMs: 0,
+        errorKind: 'tool-disabled',
+      });
+      return {
+        text: disabledTool(ctx, sessionId, caps, 'todo_write'),
+        ok: false,
+        errorKind: 'tool-disabled',
+      };
+    }
+    ctx.notify(EVENTS.ToolStarted, { sessionId, tool: 'todo_write', input });
+    const norm = normalizeTodos(input.todos);
+    if (!norm.ok) {
+      const msg = `todo_write 参数无效：${norm.error}`;
+      ctx.notify(EVENTS.ToolExecuted, {
+        sessionId,
+        tool: 'todo_write',
+        ok: false,
+        output: msg,
+        durationMs: Date.now() - start,
+      });
+      trajectory('tool', msg, { tool: 'todo_write', ok: false, durationMs: Date.now() - start });
+      return { text: msg, ok: false };
+    }
+    harness?.setTodos(norm.todos);
+    ctx.notify(EVENTS.TodoUpdated, { sessionId, todos: norm.todos });
+    const prog = summarizeTodoProgress(norm.todos);
+    const summaryText = `已更新任务清单（已完成 ${prog.completed}/${prog.total}，进行中 ${prog.inProgress}）`;
+    ctx.notify(EVENTS.ToolExecuted, {
+      sessionId,
+      tool: 'todo_write',
+      ok: true,
+      output: summaryText,
+      durationMs: Date.now() - start,
+    });
+    trajectory('tool', summaryText, {
+      tool: 'todo_write',
+      ok: true,
+      durationMs: Date.now() - start,
+    });
+    return { text: `${summaryText}\n${formatTodosForPrompt(norm.todos)}`, ok: true };
+  }
+
+  // ---- 只读调研子代理：spawn_subagent（depth=1 严格只读隔离）
+  if (tool === 'spawn_subagent') {
+    if (!toolAllowed(caps, 'spawn_subagent')) {
+      trajectory('subagent', 'spawn_subagent 被禁用', {
+        tool: 'spawn_subagent',
+        ok: false,
+        durationMs: 0,
+        errorKind: 'tool-disabled',
+      });
+      return {
+        text: disabledTool(ctx, sessionId, caps, 'spawn_subagent'),
+        ok: false,
+        errorKind: 'tool-disabled',
+      };
+    }
+    const task = typeof input.task === 'string' ? input.task.trim() : '';
+    const focusPath = typeof input.focusPath === 'string' ? input.focusPath.trim() : undefined;
+    const maxSubRounds =
+      typeof input.maxRounds === 'number' && Number.isFinite(input.maxRounds)
+        ? input.maxRounds
+        : undefined;
+    if (!task) {
+      const msg = 'spawn_subagent 缺少非空的 task 描述';
+      ctx.notify(EVENTS.ToolExecuted, {
+        sessionId,
+        tool: 'spawn_subagent',
+        ok: false,
+        output: msg,
+        durationMs: Date.now() - start,
+      });
+      return { text: msg, ok: false };
+    }
+    const subagentId = `sub_${Date.now()}_${Math.floor(Math.random() * 1e5)}`;
+    ctx.notify(EVENTS.ToolStarted, { sessionId, tool: 'spawn_subagent', input });
+    ctx.notify(EVENTS.SubagentStarted, { sessionId, subagentId, task, focusPath });
+    trajectory('subagent', `子代理启动：${task.slice(0, 80)}`, { tool: 'spawn_subagent' });
+
+    const res = await runReadOnlySubagent({
+      task,
+      focusPath,
+      maxRounds: maxSubRounds,
+      model: config.model,
+      workspaceRoot: ctx.workspaceRoot,
+      workspaceRoots: ctx.workspaceRoots ? [...ctx.workspaceRoots] : undefined,
+      signal: harness?.signal,
+    });
+    ctx.notify(EVENTS.SubagentEnded, {
+      sessionId,
+      subagentId,
+      ok: res.ok,
+      rounds: res.rounds,
+      toolCalls: res.toolCalls,
+      durationMs: res.durationMs,
+      summary: res.summary.slice(0, 400),
+    });
+    const outText = res.ok
+      ? `[subagent ${subagentId} | ${res.rounds} 轮 · ${res.toolCalls} 次只读调用 · ${res.durationMs}ms]\n${res.summary}`
+      : `[subagent ${subagentId} 失败：${res.error || '未知错误'}]\n${res.summary}`;
+    ctx.notify(EVENTS.ToolExecuted, {
+      sessionId,
+      tool: 'spawn_subagent',
+      ok: res.ok,
+      output: outText,
+      durationMs: res.durationMs,
+    });
+    trajectory(
+      'subagent',
+      `子代理结束（${res.ok ? 'ok' : '失败'}，${res.rounds} 轮 / ${res.toolCalls} 次只读调用）`,
+      {
+        tool: 'spawn_subagent',
+        ok: res.ok,
+        durationMs: res.durationMs,
+        errorKind: res.ok ? undefined : 'exec-failed',
+      },
+    );
+    return { text: outText, ok: res.ok, errorKind: res.ok ? undefined : 'exec-failed' };
+  }
+
+  // ---- 结构化工程校验：verify_checks（走同一命令策略 + 审批/开发模式门控 + 沙箱）
+  if (tool === 'verify_checks') {
+    if (!toolAllowed(caps, 'verify_checks') || !toolAllowed(caps, 'bash_execute')) {
+      trajectory('verify', 'verify_checks 被禁用', {
+        tool: 'verify_checks',
+        ok: false,
+        durationMs: 0,
+        errorKind: 'tool-disabled',
+      });
+      return {
+        text: disabledTool(ctx, sessionId, caps, 'verify_checks'),
+        ok: false,
+        errorKind: 'tool-disabled',
+      };
+    }
+    ctx.notify(EVENTS.ToolStarted, { sessionId, tool: 'verify_checks', input });
+    const detected = detectVerifyCommands(ctx.workspaceRoot, harness?.harnessConfig);
+    const requested = Array.isArray(input.checks)
+      ? input.checks.filter((c): c is string => typeof c === 'string' && c.trim().length > 0)
+      : [];
+    const specs = requested.length ? detected.filter((s) => requested.includes(s.name)) : detected;
+    if (specs.length === 0) {
+      const msg =
+        detected.length === 0
+          ? '未在 .codehelm/harness.json 或项目配置中探测到可执行的校验命令。'
+          : `未找到指定的校验项（可用项：${detected.map((d) => d.name).join('、')}）。`;
+      ctx.notify(EVENTS.ToolExecuted, {
+        sessionId,
+        tool: 'verify_checks',
+        ok: false,
+        output: msg,
+        durationMs: Date.now() - start,
+      });
+      trajectory('verify', msg, {
+        tool: 'verify_checks',
+        ok: false,
+        durationMs: Date.now() - start,
+      });
+      return { text: msg, ok: false };
+    }
+
+    const results: VerifyCheckResult[] = [];
+    for (const spec of specs) {
+      if (ctx.isCanceled()) break;
+      const decision = evaluateCommandPolicy(spec.command, config.commandPolicy ?? {});
+      if (!decision.allowed) {
+        results.push({
+          name: spec.name,
+          command: spec.command,
+          ok: false,
+          exitCode: -1,
+          durationMs: 0,
+          output: `命令被策略拒绝：${decision.reason}`,
+        });
+        continue;
+      }
+      const trustedHit = !!ctx.isTrusted?.(spec.command);
+      const devAutoHit = !trustedHit && devMode && isDevModeAutoApprovable(spec.command);
+      if (!trustedHit && !devAutoHit) {
+        const commandRisk = classifyCommandRisk(spec.command);
+        const approvalId = `approval_${Date.now()}_${Math.floor(Math.random() * 1e6)}`;
+        const approvalParams: EventApprovalRequest = {
+          sessionId,
+          approvalId,
+          tool: 'bash_execute',
+          input: { command: spec.command },
+          risk: commandRisk,
+          reason: `[verify:${spec.name}] ${riskReason(commandRisk, spec.command)}`,
+          trustKind: buildRuleForCommand(spec.command, Date.now()).kind,
+        };
+        ctx.notify(EVENTS.ApprovalRequest, approvalParams);
+        const approved = await ctx.waitForUser('approval', approvalParams);
+        if (!approved) {
+          results.push({
+            name: spec.name,
+            command: spec.command,
+            ok: false,
+            exitCode: -1,
+            durationMs: 0,
+            output: '已取消：用户拒绝了该校验命令。',
+          });
+          continue;
+        }
+      }
+      const run = await runBashWithStream(ctx, config, spec.command);
+      results.push({
+        name: spec.name,
+        command: spec.command,
+        ok: run.ok,
+        exitCode: run.ok ? 0 : 1,
+        durationMs: run.durationMs,
+        output: run.output,
+      });
+    }
+
+    const allOk = results.length > 0 && results.every((r) => r.ok);
+    const digest = formatVerifyDigest(results);
+    const totalMs = Date.now() - start;
+    ctx.notify(EVENTS.ToolExecuted, {
+      sessionId,
+      tool: 'verify_checks',
+      ok: allOk,
+      output: digest,
+      durationMs: totalMs,
+    });
+    const passedCount = results.filter((r) => r.ok).length;
+    trajectory(
+      'verify',
+      `工程校验完成：${passedCount}/${results.length} 通过（${specs.map((s) => s.name).join(', ')}）`,
+      {
+        tool: 'verify_checks',
+        ok: allOk,
+        durationMs: totalMs,
+        errorKind: allOk ? undefined : 'exec-failed',
+      },
+    );
+    return { text: digest, ok: allOk, errorKind: allOk ? undefined : 'exec-failed' };
   }
 
   // 未知工具
