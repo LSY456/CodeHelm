@@ -491,13 +491,13 @@ describe('webBridge 端到端集成测试', () => {
     await expect(handle.close()).resolves.toBeUndefined();
   });
 
-  it('web.services.status 返回扩展槽健康状态、Harness 配置、校验命令与沙箱信息', async () => {
+  it('web.services.status 返回实时注册表快照、扩展槽健康状态、Harness 配置、校验命令与沙箱信息', async () => {
     const client = await connectClient();
     try {
       client.send({ kind: 'ready' });
       await client.waitFor((m) => m.kind === 'init');
 
-      // 无 harness.json 且无特征文件时，verify 槽为 idle
+      // 无 harness.json 且无特征文件时，verify 槽为 idle，但实时注册表已联通内核核心服务
       client.send({ kind: 'web.services.status' });
       const idleStatus = await client.waitFor(
         (m) => m.kind === 'event' && m.method === 'web.services.status',
@@ -508,18 +508,55 @@ describe('webBridge 端到端集成测试', () => {
       expect(typeof idleStatus.params?.sandboxMode).toBe('string');
       expect(Array.isArray(idleStatus.params?.sandboxWarnings)).toBe(true);
       expect(idleStatus.params?.agent).toBe('mock');
+      expect(idleStatus.params?.liveRegistry).toBe(true);
+
+      const daemonServices = idleStatus.params?.daemonServices as Array<{
+        name: string;
+        kind: string;
+        status: string;
+      }>;
+      const serviceNames = daemonServices.map((s) => s.name);
+      expect(serviceNames).toContain('sessions');
+      expect(serviceNames).toContain('sandbox');
+      expect(serviceNames).toContain('trajectory');
+      expect(idleStatus.params?.registeredTools).toEqual([]);
+      expect(idleStatus.params?.registeredHooks).toEqual([]);
+
       const idleSlots = idleStatus.params?.slots as Array<{
         name: string;
         status: string;
         count: number;
       }>;
-      expect(idleSlots).toHaveLength(4);
+      expect(idleSlots.find((s) => s.name === 'core')?.count).toBeGreaterThanOrEqual(6);
+      expect(idleSlots.find((s) => s.name === 'tools')).toMatchObject({
+        status: 'idle',
+        count: 0,
+      });
       expect(idleSlots.find((s) => s.name === 'verify')).toMatchObject({
         status: 'idle',
         count: 0,
       });
 
-      // 写入 .codehelm/harness.json 后再次查询，verify 槽变为 ready
+      // 动态向运行中的 daemon.serviceRegistry 注册扩展槽并写入 .codehelm/harness.json
+      daemon.serviceRegistry?.registerTool({
+        name: 'custom_probe',
+        readOnly: true,
+        definition: {
+          name: 'custom_probe',
+          description: '自定义探测工具',
+          parameters: { type: 'object', properties: {} },
+        },
+        handler: async () => ({ ok: true, text: 'ok' }),
+      });
+      daemon.serviceRegistry?.registerContextProvider({
+        name: 'custom_ctx',
+        priority: 5,
+        provide: () => 'CTX',
+      });
+      daemon.serviceRegistry?.registerHook({
+        name: 'custom_hook',
+      });
+
       fs.mkdirSync(path.join(tmpDir, '.codehelm'), { recursive: true });
       fs.writeFileSync(
         path.join(tmpDir, '.codehelm', 'harness.json'),
@@ -541,23 +578,131 @@ describe('webBridge 端到端集成测试', () => {
           m.kind === 'event' &&
           m.method === 'web.services.status',
       );
+      expect(readyStatus.params?.liveRegistry).toBe(true);
       expect(readyStatus.params?.harnessConfigSource).toBe('.codehelm/harness.json');
       expect(readyStatus.params?.protectedPaths).toEqual(['.env', 'secrets/**']);
       expect(readyStatus.params?.verifyCommands).toEqual([
         { name: 'typecheck', command: 'npm run typecheck', source: 'harness' },
         { name: 'test', command: 'npm test', source: 'harness' },
       ]);
+      expect(readyStatus.params?.registeredTools).toEqual([
+        { name: 'custom_probe', readOnly: true },
+      ]);
+      expect(readyStatus.params?.registeredHooks).toEqual(['custom_hook']);
+
       const readySlots = readyStatus.params?.slots as Array<{
         name: string;
         status: string;
         count: number;
       }>;
+      expect(readySlots.find((s) => s.name === 'tools')).toMatchObject({
+        status: 'ready',
+        count: 1,
+      });
+      expect(readySlots.find((s) => s.name === 'context')).toMatchObject({
+        status: 'ready',
+        count: 1,
+      });
+      expect(readySlots.find((s) => s.name === 'hooks')).toMatchObject({
+        status: 'ready',
+        count: 1,
+      });
       expect(readySlots.find((s) => s.name === 'verify')).toMatchObject({
         status: 'ready',
         count: 2,
       });
     } finally {
       await client.close();
+    }
+  });
+
+  it('web.services.status 面对不支持 services.list 的第三方 daemon 时优雅降级', async () => {
+    const legacyDaemon = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+    await new Promise<void>((resolve) => legacyDaemon.once('listening', resolve));
+    const legacyPort = (legacyDaemon.address() as { port: number }).port;
+    legacyDaemon.on('connection', (ws) => {
+      ws.on('message', (raw) => {
+        const req = JSON.parse(raw.toString()) as { id: number; method: string };
+        if (req.method === 'initialize') {
+          ws.send(
+            JSON.stringify({
+              jsonrpc: '2.0',
+              id: req.id,
+              result: {
+                daemonVersion: '0.9.0-thirdparty',
+                protocolVersion: '1.0',
+                capabilities: {
+                  streaming: true,
+                  approvals: true,
+                  filePatches: true,
+                  sessions: true,
+                  trajectory: true,
+                  resume: true,
+                  fileRead: true,
+                },
+                sessionId: 'legacy-s1',
+                agent: 'mock',
+              },
+            }),
+          );
+          return;
+        }
+        ws.send(
+          JSON.stringify({
+            jsonrpc: '2.0',
+            id: req.id,
+            error: { code: -32601, message: `Method not found: ${req.method}` },
+          }),
+        );
+      });
+    });
+
+    const bridgeWss = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+    await new Promise<void>((resolve) => bridgeWss.once('listening', resolve));
+    const bridgePort = (bridgeWss.address() as { port: number }).port;
+    const handles: Array<{ close(): Promise<void> }> = [];
+    bridgeWss.on('connection', (clientWs) => {
+      handles.push(
+        attachWebBridge(clientWs, {
+          daemonPort: legacyPort,
+          daemonToken: 'legacy-token',
+          workspaceRoot: tmpDir,
+        }),
+      );
+    });
+
+    const ws = new WebSocket(`ws://127.0.0.1:${bridgePort}`);
+    await new Promise<void>((resolve, reject) => {
+      ws.once('open', () => resolve());
+      ws.once('error', reject);
+    });
+    const client = new TestBrowserClient(ws);
+    try {
+      client.send({ kind: 'ready' });
+      await client.waitFor((m) => m.kind === 'init');
+
+      client.send({ kind: 'web.services.status' });
+      const fallback = await client.waitFor(
+        (m) => m.kind === 'event' && m.method === 'web.services.status',
+      );
+      expect(fallback.params?.liveRegistry).toBe(false);
+      expect(fallback.params?.daemonServices).toEqual([]);
+      expect(fallback.params?.registeredTools).toEqual([]);
+      expect(fallback.params?.registeredHooks).toEqual([]);
+      const slots = fallback.params?.slots as Array<{
+        name: string;
+        status: string;
+        count: number;
+      }>;
+      expect(slots.find((s) => s.name === 'core')).toMatchObject({
+        status: 'degraded',
+        count: 0,
+      });
+    } finally {
+      await client.close();
+      await Promise.all(handles.map((h) => h.close()));
+      await new Promise<void>((resolve) => bridgeWss.close(() => resolve()));
+      await new Promise<void>((resolve) => legacyDaemon.close(() => resolve()));
     }
   });
 

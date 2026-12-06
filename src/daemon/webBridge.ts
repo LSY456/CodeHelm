@@ -31,6 +31,7 @@ import {
   type ModelUpdateResult,
   type SessionCreateResult,
   type SessionRollbackResult,
+  type ServicesListResult,
   type TrajectoryListResult,
   type TrustListResult,
   type WorktreeDiffResult,
@@ -1615,6 +1616,50 @@ export function attachWebBridge(
         const harness = loadHarnessConfig(activeWorkspaceRoot);
         const detected = detectVerifyCommands(activeWorkspaceRoot, harness.config);
         const { sandbox, warnings } = detectSandbox(roots);
+
+        let daemonSnapshot: ServicesListResult | null = null;
+        if (isDaemonOpen()) {
+          try {
+            const res = await request<ServicesListResult>(METHODS.ServicesList, {});
+            if (res && Array.isArray(res.services)) {
+              daemonSnapshot = res;
+            }
+          } catch {
+            // 兼容外部第三方 daemon（未实现 services.list 时优雅降级）
+            daemonSnapshot = null;
+          }
+        }
+
+        const daemonServices = daemonSnapshot?.services ?? [];
+        const registeredTools = daemonSnapshot?.tools ?? [];
+        const registeredContextProviders = daemonSnapshot?.contextProviders ?? [];
+        const registeredHooks = daemonSnapshot?.hooks ?? [];
+        const liveRegistry = Boolean(daemonSnapshot);
+
+        const coreServices = daemonServices.filter((s) => s.kind === 'core');
+        const readyCoreCount = coreServices.filter((s) => s.status === 'ready').length;
+        const hasDegradedCore = coreServices.some((s) => s.status === 'degraded');
+        const coreStatus: 'ready' | 'degraded' | 'idle' | 'disabled' = !liveRegistry
+          ? 'degraded'
+          : coreServices.length === 0
+            ? 'idle'
+            : hasDegradedCore
+              ? 'degraded'
+              : readyCoreCount > 0
+                ? 'ready'
+                : 'disabled';
+
+        const sandboxService = daemonServices.find((s) => s.name === 'sandbox');
+        const daemonSandboxMode =
+          typeof sandboxService?.meta?.mode === 'string' ? sandboxService.meta.mode : undefined;
+        const daemonSandboxWarnings = Array.isArray(sandboxService?.meta?.warnings)
+          ? sandboxService.meta.warnings.filter((w): w is string => typeof w === 'string')
+          : undefined;
+        const effectiveSandboxMode = daemonSandboxMode ?? sandbox.kind;
+        const effectiveSandboxWarnings = daemonSandboxWarnings ?? warnings;
+        const sandboxSlotStatus: 'ready' | 'degraded' | 'disabled' =
+          sandboxService?.status ?? (effectiveSandboxWarnings.length === 0 ? 'ready' : 'degraded');
+
         sendClient({
           kind: 'event',
           method: 'web.services.status',
@@ -1628,25 +1673,54 @@ export function attachWebBridge(
               command: d.command,
               source: d.source,
             })),
-            sandboxMode: sandbox.kind,
-            sandboxWarnings: warnings,
+            sandboxMode: effectiveSandboxMode,
+            sandboxWarnings: effectiveSandboxWarnings,
             worktreeSupported,
             agent: agent ?? 'mock',
             model: model ?? '',
+            daemonServices,
+            registeredTools,
+            registeredContextProviders,
+            registeredHooks,
+            liveRegistry,
             slots: [
-              { name: 'tools', label: '内置工具与校验槽', status: 'ready', count: 11 },
+              {
+                name: 'core',
+                label: liveRegistry
+                  ? `内核运行时服务（${readyCoreCount}/${coreServices.length} 就绪）`
+                  : '内核运行时服务（未连接实时注册表）',
+                status: coreStatus,
+                count: readyCoreCount,
+              },
+              {
+                name: 'tools',
+                label: '扩展工具槽',
+                status: liveRegistry && registeredTools.length > 0 ? 'ready' : 'idle',
+                count: registeredTools.length,
+              },
               {
                 name: 'context',
-                label: '上下文注入槽（规范/索引/记忆/Harness）',
-                status: 'ready',
-                count: 4,
+                label: '上下文提供者槽',
+                status: liveRegistry && registeredContextProviders.length > 0 ? 'ready' : 'idle',
+                count: registeredContextProviders.length,
               },
-              { name: 'subagent', label: '只读调研子代理槽（depth=1）', status: 'ready', count: 1 },
+              {
+                name: 'hooks',
+                label: '生命周期钩子槽',
+                status: liveRegistry && registeredHooks.length > 0 ? 'ready' : 'idle',
+                count: registeredHooks.length,
+              },
               {
                 name: 'verify',
                 label: '工程校验槽',
                 status: detected.length > 0 ? 'ready' : 'idle',
                 count: detected.length,
+              },
+              {
+                name: 'sandbox',
+                label: `命令沙箱（${effectiveSandboxMode}）`,
+                status: sandboxSlotStatus,
+                count: sandboxSlotStatus === 'ready' ? 1 : 0,
               },
             ],
           },

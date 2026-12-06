@@ -126,6 +126,8 @@ async function main() {
     entryPoints: {
       extension: 'src/extension.ts',
       'daemon/index': 'src/daemon/index.ts',
+      // 独立本地 Web 工作台入口（随 out/web/ 自动排除出 VSIX，不占用扩展包体积预算）
+      'web/server': 'src/daemon/webMain.ts',
       // 独立产出 model 适配层与 toolcall 解析，供 scripts/smokeReal.js 真实连通验证复用（不经 daemon 入口）
       'daemon/model': 'src/daemon/model.ts',
       'daemon/toolcall': 'src/daemon/toolcall.ts',

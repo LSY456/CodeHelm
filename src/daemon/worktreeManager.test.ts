@@ -198,38 +198,45 @@ describe('WorktreeManager：diff、安全合并、冲突回退与孤儿恢复', 
     expect(fs.readFileSync(path.join(repo, 'app.ts'), 'utf8')).toBe('export const value = 1;\n');
   }, 20_000);
 
-  it('无冲突时支持 squash 与 merge 两种策略回流主工作区并清理临时目录和分支', async () => {
+  it('无冲突时支持 squash 策略回流主工作区并清理临时目录和分支', async () => {
     const repo = initGitRepo();
     const mgr = new WorktreeManager({ workspaceRoot: repo });
 
-    // squash 策略（默认）
-    const wt1 = await mgr.createForSession('sess_squash');
-    fs.writeFileSync(path.join(wt1.path, 'app.ts'), 'export const value = 2;\n', 'utf8');
-    fs.writeFileSync(path.join(wt1.path, 'feat.ts'), 'export const feat = 1;\n', 'utf8');
+    const wt = await mgr.createForSession('sess_squash');
+    fs.writeFileSync(path.join(wt.path, 'app.ts'), 'export const value = 2;\n', 'utf8');
+    fs.writeFileSync(path.join(wt.path, 'feat.ts'), 'export const feat = 1;\n', 'utf8');
 
-    const res1 = await mgr.mergeSession('sess_squash');
-    expect(res1.ok).toBe(true);
-    expect(res1.strategy).toBe('squash');
-    expect(res1.cleanedUp).toBe(true);
-    expect(res1.mergedFiles.sort()).toEqual(['app.ts', 'feat.ts']);
+    const res = await mgr.mergeSession('sess_squash');
+    expect(res.ok).toBe(true);
+    expect(res.strategy).toBe('squash');
+    expect(res.cleanedUp).toBe(true);
+    expect(res.mergedFiles.sort()).toEqual(['app.ts', 'feat.ts']);
     expect(fs.readFileSync(path.join(repo, 'app.ts'), 'utf8').replace(/\r\n/g, '\n')).toBe(
       'export const value = 2;\n',
     );
-    expect(fs.existsSync(wt1.path)).toBe(false);
-    expect(gitSync(repo, ['branch', '--list', wt1.branch]).trim()).toBe('');
+    expect(fs.existsSync(wt.path)).toBe(false);
+    expect(gitSync(repo, ['branch', '--list', wt.branch]).trim()).toBe('');
+  }, 30_000);
 
-    // 提交 squash 结果使主工作区回到干净态，再验证 merge (--no-ff) 策略
-    gitSync(repo, ['commit', '-m', 'apply squash']);
+  it('无冲突时支持 merge (--no-ff) 策略回流主工作区并清理临时目录和分支', async () => {
+    const repo = initGitRepo();
+    const mgr = new WorktreeManager({ workspaceRoot: repo });
 
-    const wt2 = await mgr.createForSession('sess_merge_ff');
-    fs.writeFileSync(path.join(wt2.path, 'keep.txt'), 'line1\nline2\nline3\n', 'utf8');
-    const res2 = await mgr.mergeSession('sess_merge_ff', { strategy: 'merge' });
-    expect(res2.ok).toBe(true);
-    expect(res2.strategy).toBe('merge');
-    expect(res2.commitSha).toBeTruthy();
-    expect(res2.cleanedUp).toBe(true);
+    const wt = await mgr.createForSession('sess_merge_ff');
+    fs.writeFileSync(path.join(wt.path, 'keep.txt'), 'line1\nline2\nline3\n', 'utf8');
+
+    const res = await mgr.mergeSession('sess_merge_ff', { strategy: 'merge' });
+    expect(res.ok).toBe(true);
+    expect(res.strategy).toBe('merge');
+    expect(res.commitSha).toBeTruthy();
+    expect(res.cleanedUp).toBe(true);
+    expect(fs.readFileSync(path.join(repo, 'keep.txt'), 'utf8').replace(/\r\n/g, '\n')).toBe(
+      'line1\nline2\nline3\n',
+    );
+    expect(fs.existsSync(wt.path)).toBe(false);
+    expect(gitSync(repo, ['branch', '--list', wt.branch]).trim()).toBe('');
     expect(gitSync(repo, ['status', '--porcelain']).trim()).toBe('');
-  }, 20_000);
+  }, 30_000);
 
   it('三方冲突时原子中止回退主工作区、保持主仓库干净，并保留 worktree 为 conflict 状态', async () => {
     const repo = initGitRepo();

@@ -44,6 +44,7 @@ import {
   SessionSendParams,
   SessionRollbackParams,
   SessionRollbackResult,
+  ServicesListResult,
   WorktreeDiffParams,
   WorktreeDiscardParams,
   WorktreeMergeParams,
@@ -80,6 +81,7 @@ import { TrustStore } from './trust';
 import { MemoryStore } from './memoryStore';
 import { detectSandbox } from './sandbox';
 import { loadProjectRulesSection } from './projectRules';
+import { ServiceRegistry } from './serviceRegistry';
 import { WorktreeError, WorktreeManager } from './worktreeManager';
 // 只借「按上限读前缀」这一个工具：file.read 的旧实现是整份 readFileSync 再截断，
 // 工作区里出现几百 MB 的文件时会把 daemon 打到 OOM（见 tools.ts#readTextCapped）
@@ -109,10 +111,14 @@ export interface DaemonServerOptions {
   fakeModel?: boolean;
   /** 端口就绪后回调（随机端口时用于上报） */
   onPort?: (port: number) => void;
+  /** 可选服务注册表（Spec 007）：缺省自动创建，允许调用方/测试预先挂载自定义扩展槽 */
+  serviceRegistry?: ServiceRegistry;
 }
 
 export interface DaemonServerHandle {
   port: number;
+  /** Daemon 运行时服务注册表（只读视图，供同进程嵌入方/测试查验与注册槽位） */
+  readonly serviceRegistry?: ServiceRegistry;
   /** 仅限同进程本地 Web 模式调用：动态新增并切换当前主工作区根。 */
   addWorkspaceRoot?(dir: string): string;
   close(): Promise<void>;
@@ -248,6 +254,19 @@ export function createConnectionRuntime(opts: DaemonServerOptions): ConnectionRu
   };
 }
 
+/** 轻量探测目录是否为 Git 仓库根目录（普通仓库 `.git/HEAD` 或关联工作树 `.git` 文件），避免启动时拉起子进程。 */
+function hasGitRepoRoot(dir: string): boolean {
+  try {
+    const dotGit = path.join(dir, '.git');
+    const st = fs.statSync(dotGit);
+    if (st.isFile()) return true;
+    if (st.isDirectory()) return fs.existsSync(path.join(dotGit, 'HEAD'));
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 export async function startDaemonServer(opts: DaemonServerOptions): Promise<DaemonServerHandle> {
   // 根列表只在这一处归一：下游各取所需 —— 存储拿主根，边界判定拿全部根。
   // 空数组按"未声明"处理，避免一个坏输入把整个 daemon 的读写全部判成越界。
@@ -282,6 +301,60 @@ export async function startDaemonServer(opts: DaemonServerOptions): Promise<Daem
   // P3.5+ 命令沙箱：检测 OS 级后端（Linux bwrap），不可用则应用层兜底；降级原因经 warnings 披露
   const { sandbox, warnings } = detectSandbox(roots);
   if (warnings.length > 0) console.warn(`[codehelm-daemon] 命令沙箱：${warnings.join('；')}`);
+
+  // Spec 007：挂载真实服务注册表，将 Daemon 核心运行时服务与扩展槽纳入统一快照和生命周期管理
+  const serviceRegistry = opts.serviceRegistry ?? new ServiceRegistry();
+  const gitRepoRoot = hasGitRepoRoot(opts.workspaceRoot);
+  const worktreeReady = roots.length === 1 && gitRepoRoot;
+  serviceRegistry.registerService('sessions', sessions, {
+    kind: 'core',
+    description: '会话状态机与多会话并发管理',
+    status: 'ready',
+  });
+  serviceRegistry.registerService(
+    'trajectory',
+    trajectoryStore,
+    {
+      kind: 'core',
+      description: '持久化执行轨迹与脱敏缓冲',
+      status: 'ready',
+    },
+    () => {
+      trajectoryStore.close();
+    },
+  );
+  serviceRegistry.registerService('trust', trustStore, {
+    kind: 'core',
+    description: '命令审批信任记忆白名单',
+    status: 'ready',
+  });
+  serviceRegistry.registerService('memory', memoryStore, {
+    kind: 'core',
+    description: '跨会话长期记忆存储',
+    status: 'ready',
+  });
+  serviceRegistry.registerService('snapshots', snapshots, {
+    kind: 'core',
+    description: '会话级影子快照与事务回滚',
+    status: 'ready',
+  });
+  serviceRegistry.registerService('repoMap', repoMapIndex, {
+    kind: 'core',
+    description: '轻量代码库索引与符号地图',
+    status: 'ready',
+  });
+  serviceRegistry.registerService('worktree', worktreeManager, {
+    kind: 'core',
+    description: 'Git Worktree 会话隔离管理器',
+    status: worktreeReady ? 'ready' : 'disabled',
+    meta: { multiRoot: roots.length > 1, gitRepoRoot },
+  });
+  serviceRegistry.registerService('sandbox', sandbox, {
+    kind: 'core',
+    description: '命令执行沙箱',
+    status: warnings.length === 0 ? 'ready' : 'degraded',
+    meta: { mode: sandbox.kind, warnings },
+  });
 
   /**
    * 依据连接级运行时配置创建真实模型（auto 切换 + 集成假模型）。
@@ -756,6 +829,7 @@ export async function startDaemonServer(opts: DaemonServerOptions): Promise<Daem
             const agentConfig: RealAgentConfig = {
               model,
               sandbox: effectiveSandbox,
+              serviceRegistry,
               idleTimeoutMs: conn.runtime.idleTimeoutMs,
               // P2-2：轮次与上下文预算来自连接级运行时配置（扩展经 initialize 下发）；
               // 未配置时留 undefined，由 realAgent 用协议缺省兜底。
@@ -1170,6 +1244,11 @@ export async function startDaemonServer(opts: DaemonServerOptions): Promise<Daem
           sendResult(conn.ws, req.id, { ok: true, count });
           return;
         }
+        case METHODS.ServicesList: {
+          const result: ServicesListResult = serviceRegistry.snapshot();
+          sendResult(conn.ws, req.id, result);
+          return;
+        }
         case METHODS.Ping:
           sendResult(conn.ws, req.id, { pong: Date.now() });
           return;
@@ -1225,6 +1304,7 @@ export async function startDaemonServer(opts: DaemonServerOptions): Promise<Daem
 
   return {
     port,
+    serviceRegistry,
     addWorkspaceRoot: (dir: string) => {
       const resolved = canonicalize(path.resolve(dir));
       const st = fs.statSync(resolved);
@@ -1246,8 +1326,10 @@ export async function startDaemonServer(opts: DaemonServerOptions): Promise<Daem
           server.close(() => resolve());
         });
         setTimeout(resolve, 500);
-      }).finally(() => {
-        // 落盘残留的轨迹缓冲，避免进程退出丢失审计记录
+      }).finally(async () => {
+        // 按注册逆序释放全部运行时服务（含 trajectoryStore.close() 落盘残留缓冲）
+        await serviceRegistry.disposeAll();
+        // 幂等兜底：若外部覆盖了 trajectory 服务注册项，仍确保审计缓冲落盘
         trajectoryStore.close();
       }),
   };
