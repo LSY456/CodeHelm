@@ -1813,6 +1813,12 @@ button.icon-btn.has-badge {
 .traj-kind[data-kind='plan'] {
   color: var(--codehelm-ok);
 }
+.traj-kind[data-kind='subagent'] {
+  color: var(--vscode-charts-blue, var(--codehelm-link));
+}
+.traj-kind[data-kind='verify'] {
+  color: var(--vscode-testing-iconPassed, var(--codehelm-ok));
+}
 /*
  * 正文必须能收缩（min-width:0）且可任意断行：长 detail（命令原文、正则、长路径）若按
  * min-content 撑开行宽，会把行尾徽标**挤出行外**——实测在 340px 窄栏里就是被裁掉。
@@ -2831,6 +2837,151 @@ body.vscode-high-contrast-light .web-diff-row-del {
   outline-offset: -1px;
 }
 
+/* ---- 任务进度清单条与子代理轻量状态徽标（#wb-todo-bar，VS Code 原生语义变量） ---- */
+.wb-todo-bar {
+  display: flex;
+  flex-direction: column;
+  margin-bottom: var(--codehelm-sp-1);
+  border: 1px solid var(--codehelm-line);
+  border-radius: var(--codehelm-r);
+  background: var(--codehelm-bg-raised);
+  overflow: hidden;
+}
+.wb-todo-head {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.wb-todo-toggle {
+  width: 100%;
+  min-width: 0;
+  min-height: 26px;
+  display: flex;
+  align-items: center;
+  gap: var(--codehelm-sp-1);
+  padding: 3px var(--codehelm-sp-2);
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  color: var(--codehelm-fg);
+  font-size: var(--codehelm-fs-sm);
+  line-height: 1.35;
+  text-align: left;
+  cursor: pointer;
+}
+.wb-todo-toggle:hover {
+  background: var(--codehelm-hover);
+}
+.wb-todo-toggle:focus-visible {
+  outline: 1px solid var(--codehelm-focus);
+  outline-offset: -1px;
+}
+.wb-todo-chev {
+  flex: 0 0 auto;
+  display: inline-block;
+  width: 10px;
+  color: var(--codehelm-fg-dim);
+  transition: transform 0.12s ease;
+}
+.wb-todo-bar.expanded .wb-todo-chev {
+  transform: rotate(90deg);
+}
+.wb-todo-summary {
+  flex: 0 0 auto;
+  font-weight: 500;
+  color: var(--codehelm-fg);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.wb-todo-active {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--codehelm-fg-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wb-subagent-badge {
+  flex: 0 1 auto;
+  max-width: 160px;
+  padding: 0 5px;
+  border: 1px solid var(--codehelm-line);
+  border-radius: var(--codehelm-r-xs);
+  background: var(--codehelm-badge-bg);
+  color: var(--vscode-charts-blue, var(--codehelm-link));
+  font-size: var(--codehelm-fs-xs);
+  line-height: 1.45;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wb-todo-list {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--codehelm-line-soft);
+  padding: var(--codehelm-sp-1);
+  max-height: 144px;
+  overflow-y: auto;
+  background: var(--codehelm-bg-sunken);
+}
+.wb-todo-item {
+  display: flex;
+  align-items: center;
+  gap: var(--codehelm-sp-1);
+  padding: 3px var(--codehelm-sp-1);
+  border-radius: var(--codehelm-r-xs);
+  font-size: var(--codehelm-fs-sm);
+  line-height: 1.4;
+  color: var(--codehelm-fg);
+}
+.wb-todo-marker {
+  flex: 0 0 auto;
+  width: 13px;
+  text-align: center;
+  font-size: var(--codehelm-fs-xs);
+  line-height: 1;
+  color: var(--codehelm-fg-dim);
+}
+.wb-todo-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wb-todo-status {
+  flex: 0 0 auto;
+  font-size: var(--codehelm-fs-xs);
+  color: var(--codehelm-fg-dim);
+}
+.wb-todo-item[data-status='pending'] .wb-todo-marker {
+  color: var(--codehelm-fg-dim);
+}
+.wb-todo-item[data-status='in_progress'] {
+  background: var(--codehelm-hover);
+}
+.wb-todo-item[data-status='in_progress'] .wb-todo-marker,
+.wb-todo-item[data-status='in_progress'] .wb-todo-status {
+  color: var(--codehelm-link);
+}
+.wb-todo-item[data-status='in_progress'] .wb-todo-text {
+  font-weight: 500;
+}
+.wb-todo-item[data-status='completed'] .wb-todo-marker {
+  color: var(--codehelm-ok);
+}
+.wb-todo-item[data-status='completed'] .wb-todo-text {
+  color: var(--codehelm-fg-dim);
+  text-decoration: line-through;
+  text-decoration-color: var(--codehelm-line);
+}
+.wb-todo-item[data-status='cancelled'] .wb-todo-marker,
+.wb-todo-item[data-status='cancelled'] .wb-todo-text {
+  color: var(--codehelm-fg-dim);
+  opacity: 0.72;
+  text-decoration: line-through;
+}
+
 /* 宽屏工作台自适应（仅作用于独立浏览器 body.codehelm-web，确保 350px VS Code 侧边栏零回归） */
 @media (min-width: 960px) {
   body.codehelm-web #messages,
@@ -2840,6 +2991,7 @@ body.vscode-high-contrast-light .web-diff-row-del {
   body.codehelm-web .worktree-orphans,
   body.codehelm-web .worktree-bar,
   body.codehelm-web .pending-bar,
+  body.codehelm-web .wb-todo-bar,
   body.codehelm-web .composer-box {
     width: 100%;
     max-width: 980px;

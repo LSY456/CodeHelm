@@ -111,6 +111,13 @@ export function createEvents(ctx) {
       case 'trajectory.record':
         api.addTrajectory(params);
         break;
+      case 'todo.updated':
+        api.renderTodoBar?.(params?.todos || []);
+        break;
+      case 'subagent.started':
+      case 'subagent.ended':
+        api.handleSubagentStatus?.(method, params);
+        break;
       case 'session.ended': {
         api.setRunning(false);
         api.finishAssistant({ collapseActivity: true });
@@ -220,6 +227,8 @@ export function createEvents(ctx) {
         break;
       case 'session.reset':
         resetForSession(msg.sessionId, msg.reason);
+        api.renderTodoBar?.([]);
+        api.handleSubagentStatus?.('subagent.reset', {});
         if (msg.worktree) api.setWorktreeInfo(msg.worktree);
         break;
       case 'event':

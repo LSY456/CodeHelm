@@ -49,7 +49,8 @@ VSCode 扩展与 CodeHelm Daemon 之间通过 **JSON-RPC 2.0 over WebSocket** �
 | `worktree.diff` | `{ sessionId? }` | `{ sessionId, branch, baseCommit, files, diff, truncated, totalAdditions, totalDeletions }` |
 | `worktree.merge` | `{ sessionId?, strategy?, cleanup? }` | `{ ok, strategy, mergedFiles, conflictFiles, dirtyFiles, cleanedUp, commitSha?, message }` |
 | `worktree.discard` | `{ sessionId? }` | `{ ok, removedPath, removedBranch, message }` |
-| `model.update` | `{ model }` | `{ model, agent, agentReason? }`（热切换当前连接运行期模型，不重启 daemon；空字符串回 `-32602`） |
+| `model.update` | `{ model, apiKey?, baseURL?, provider?, temperature?, maxToolRounds? }` | `{ model, agent, agentReason? }`（热切换当前连接运行期模型与配置，不重启 daemon；空 `model` 回 `-32602`） |
+| `services.list` | `{}` | `{ services: ServiceDescriptorData[], tools: [{ name, readOnly }], contextProviders: string[], hooks: string[] }`（返回实时 `ServiceRegistry` 服务与三类扩展槽快照） |
 | `approval.respond` | `{ sessionId, approvalId, approved, note? }` | `{ ok }` |
 | `plan.respond` | `{ sessionId, planId, approved, note? }` | `{ ok }` |
 | `file.patch.respond` | `{ sessionId, patchId, accept, content?, applyInEditor? }` | `{ ok }` |
@@ -264,7 +265,10 @@ VSCode 侧自动打包的结构化附件，`kind` 取值：
 | `file.patch.pending` | **挂起点**：文件修改待审查（path/oldContent/newContent/description/expiresAt） |
 | `plan.request` | **挂起点**：计划模式下方案待批准（planId/plan/expiresAt） |
 | `file.patch.result` | 补丁决策结果（accepted/applied/error） |
-| `trajectory.record` | 迹线步骤（step/kind/detail/ts，另含可选结构化字段 tool/ok/durationMs/errorKind/tokens，见 §6；`kind` 取值含 `reasoning` / `message` / `tool` / `approval` / `patch` / `plan` / `system`） |
+| `todo.updated` | 结构化任务清单全量更新（`todos: [{ id, content, status }]`，状态为 `pending`/`in_progress`/`completed`/`cancelled`） |
+| `subagent.started` | 只读调研子代理启动（`subagentId/task/focusPath?`） |
+| `subagent.ended` | 只读调研子代理结束（`subagentId/ok/rounds/toolCalls/durationMs/summary?`） |
+| `trajectory.record` | 迹线步骤（step/kind/detail/ts，另含可选结构化字段 tool/ok/durationMs/errorKind/tokens，见 §6；`kind` 取值含 `reasoning` / `message` / `tool` / `approval` / `patch` / `plan` / `subagent` / `verify` / `system`） |
 | `session.ended` | 会话结束（reason: completed/canceled/error） |
 | `error` | 协议/运行错误（code 取值见错误码表） |
 
@@ -302,7 +306,7 @@ session.send ──> (流式事件...) ──> approval.request ──挂起─�
 以 **`trajectory.record` 事件流**投影到 VSCode 侧，每条记录包含：
 
 - `step`：会话内单调递增的步骤号（用于 UI 时间线与回放）
-- `kind`：`reasoning | message | tool | patch | approval | plan | system`
+- `kind`：`reasoning | message | tool | patch | approval | plan | subagent | verify | system`
 - `detail`：人类可读的步骤摘要
 - `ts`：epoch 毫秒时间戳
 
@@ -358,10 +362,13 @@ VSCode 侧将轨迹渲染为「执行迹线」面板（顶栏图标按钮按需�
 
 | tool | input | 行为 |
 | --- | --- | --- |
-| `read_file` / `list_dir` | `{ path }` | 只读，路径护栏内；越界 `tool.executed { ok:false }` |
+| `read_file` / `list_dir` / `grep` / `glob` / `repo_map` | `{ path?, ... }` | 只读，路径护栏内，无需审批；越界 `tool.executed { ok:false }` |
 | `write_file` | `{ path, content }` | 全量覆盖；先 `file.patch.pending` 走 Diff 审查，接受后写盘 |
-| `apply_patch` | `{ path, search, replace }` | 字符串替换；同样走补丁审查 |
-| `bash_execute` | `{ command }` | 高危：先命令策略门控，再 `approval.request`，批准后执行 |
+| `apply_patch` | `{ path, edits: [{ search, replace, replaceAll? }] }`（兼容单块 `{ path, search, replace, replaceAll? }`） | 多块原子替换，兼容 CRLF/LF 并按原文件换行符写回；任一块失配整体不产补丁，仍走 `file.patch.pending` 审查 |
+| `bash_execute` | `{ command }` | 高危：先命令策略门控，再 `approval.request`，批准后流式输出（`tool.output.delta`）执行 |
+| `todo_write` | `{ todos: [{ id?, content, status }] }` | 无需审批；维护结构化任务清单（≤ 30 项、单条 ≤ 200 字符），下发 `todo.updated`，长会话压缩后自动保留未完成项 |
+| `spawn_subagent` | `{ task, focusPath?, maxRounds? }` | depth=1 只读隔离调研子代理（轮次 1–10，缺省 6），工具硬限定为 5 个只读工具，白名单外 fail-closed 拒绝；下发 `subagent.started` / `subagent.ended` 并记 `subagent` 迹线 |
+| `verify_checks` | `{ checks? }` | 优先读取 `.codehelm/harness.json` 的 `verify`，否则按 `package.json`/`Cargo.toml`/`go.mod`/`pyproject.toml` 自动探测校验命令，逐条走命令策略与审批门控，返回紧凑 PASS/FAIL 摘要（失败项保留末尾 35 行）并记 `verify` 迹线 |
 
 所有工具受 `capabilities.allowedTools` 约束（禁用即 `tool.executed { ok:false }`，不挂起）。
 

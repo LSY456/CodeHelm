@@ -125,6 +125,7 @@ npm test                    # 单元测试（vitest；用例数不硬编码，�
 npm run smoke               # 端到端冒烟：安全握手/补丁/审批/取消/并发/续跑/真实 Agent 流水线
 npm run smoke:protocol      # 协议「第二实现」：用 Python 参考 daemon 跑通同一份协议
                             #（缺 Python 3 时优雅跳过；`npm run smoke:protocol -- --require` 则判失败）
+npm run smoke:web           # 独立 Web 工作台端到端冒烟（安全门禁 / 票据 / WS / 会话流 / 轨迹导出）
 
 # 5. 配置真实模型（可选）：打开面板 → 设置，只需填 API Key（SecretStorage 安全存储）；
 #    模型名从下拉里选（列表自动跟随 DeepSeek 官方更新，无需手写）；
@@ -231,6 +232,30 @@ npm run web:open            # 启动并自动打开系统默认浏览器
 | `codehelm.capabilities.allowedTools` | `[]` | 工具白名单（空 = 全部允许），如 `["bash_execute"]` |
 | `codehelm.capabilities.maxConcurrency` | `0` | daemon 全局并发会话上限（0 = 不限） |
 | `codehelm.approval.ttlSeconds` | `60` | 审批 / 补丁 / 计划挂起的超时秒数（10–3600，到点按拒绝处理；改后重启 daemon 生效） |
+
+## 独立本地 Web Harness 工作台
+
+脱离 VS Code 在浏览器直接运行同一套本地 Agent 内核（产物分包至 `out/web/`，不入 VSIX）：
+
+- **启动入口**：`npm run web`（打印一次性登录链接）或 `npm run web:open`（自动打开默认浏览器），独立入口为 `node out/web/server.js`（仅绑定 `127.0.0.1`）。
+- **三栏工程界面**：左栏支持动态工作区切换与常驻会话检索；中栏提供对话流、`/` 斜杠命令（`/plan` `/dev` `/compact` `/clear` `/rollback` `/rules` `/export`）与结构化任务/子代理卡片；右栏集成懒加载 IDE 文件树与预览、Git 内联 Diff、Commit Graph 迹线视图与实时 Token/缓存命中率看板。
+- **效率与可观测**：`Ctrl+K` / `Cmd+K` 全局命令面板；**终端 & 服务**面板实时读取 `services.list` 展示 `ServiceRegistry` 扩展槽状态，支持受控一键校验与 JSON/Markdown 轨迹导出。
+- **独立配置闭环**：模型与主题配置持久化于 `~/.codehelm/config.json`（POSIX `0600` / Windows DACL 加固），通过 `model.update` 免重启热切换。
+
+## Harness 运行时配置（`.codehelm/harness.json`）
+
+工作区可选配置 `.codehelm/harness.json`（配置损坏或越界自动降级并告警，不影响既有工作区）：
+
+| 字段 | 约束与说明 |
+| --- | --- |
+| `verify` | `Record<string, string>`（≤12 条），自定义校验命令；缺省自动探测 `package.json`/`Cargo.toml`/`go.mod`/`pyproject.toml` |
+| `protectedPaths` | `string[]`（≤32 条），受保护路径通配；命中时在补丁审查卡显式标注 `[受保护路径]` |
+| `contextFiles` | `string[]`（≤10 个工作区相对路径），会话启动自动注入上下文（总预算 8,000 字符） |
+| `maxToolRounds` | `1–50`，覆盖单轮工具调用轮次上限 |
+| `maxSessionTokens` | `0–2,000,000`，覆盖整场会话 token 止损预算 |
+| `compactionMode` | `auto` / `deterministic` / `off`，覆盖长会话上下文压缩策略 |
+
+配套 Agent 工程闭环能力：`todo_write` 维护结构化任务清单并在上下文压缩后保留未完成项；`spawn_subagent` 提供 depth=1 只读调研子代理（仅开放 5 个只读工具，防止主上下文膨胀）；`verify_checks` 逐条经命令策略与审批门控执行校验并输出紧凑 PASS/FAIL 摘要（失败项保留末尾 35 行）。
 
 ## 目录结构
 
@@ -350,13 +375,12 @@ codehelm/
 ## 迹线（Trajectory）数据映射
 
 daemon 内部轨迹以 **`trajectory.record` 事件流**投影到 VSCode，每条含
-`step / kind(reasoning|message|tool|patch|approval|plan|system) / detail / ts`，并可带**可选结构化字段**
+`step / kind(reasoning|message|tool|patch|approval|plan|subagent|verify|system) / detail / ts`，并可带**可选结构化字段**
 （`tool` / `ok` / `durationMs` / `errorKind` / `tokens`）—— 为"哪类工具最容易失败""单会话 token 成本"
 这类统计铺路，旧记录缺这些字段照常解析；UI 渲染为可折叠的"执行迹线"面板（行尾显示失败分类 / 耗时 /
-`≈N tok` 徽标），用于审计、回放与失败定位。会话结束时的**本场汇总**（用量 / 工具失败率 / 审批拒绝数 /
+`tok` 徽标），用于审计、回放与失败定位。会话结束时的**本场汇总**（用量 / 工具失败率 / 审批拒绝数 /
 失败分类）就是这些字段的聚合结果，聚合函数在扩展侧（`src/usageSummary.ts`），不新增采集点。
-其中 `tokens` 是 daemon 侧的**本地估算**（`estimated: true`），
-**不是账单**。详见 [PROTOCOL.md §6](PROTOCOL.md#6-迹线trajectory数据映射)。
+其中 `tokens` 优先使用上游返回的真实用量（`estimated: false`，含缓存命中 `cached`），上游未返回时回落本地估算（`estimated: true`）。详见 [PROTOCOL.md §6](PROTOCOL.md#6-迹线trajectory数据映射)。
 
 ## 接入自己的 Agent 内核
 

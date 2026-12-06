@@ -723,6 +723,219 @@ export function createMessages(ctx) {
     state.activityFailures = 0;
   }
 
+  // -------------------------------------------------------------------------
+  // 任务进度清单条（#wb-todo-bar）与子代理轻量状态徽标（VS Code 侧边栏双端对齐）
+  // -------------------------------------------------------------------------
+  const VALID_TODO_STATUSES = new Set(['pending', 'in_progress', 'completed', 'cancelled']);
+  /** @type {Array<{ id: string; content: string; status: string }>} */
+  let todoItems = [];
+  /** @type {Map<string, { task: string; focusPath?: string }>} */
+  const activeSubagents = new Map();
+
+  /** @param {unknown} raw */
+  function normalizeTodoStatus(raw) {
+    return typeof raw === 'string' && VALID_TODO_STATUSES.has(raw) ? raw : 'pending';
+  }
+
+  /** @param {string} status */
+  function todoStatusMeta(status) {
+    switch (status) {
+      case 'completed':
+        return { marker: '✓', label: '已完成' };
+      case 'in_progress':
+        return { marker: '●', label: '进行中' };
+      case 'cancelled':
+        return { marker: '×', label: '已取消' };
+      default:
+        return { marker: '○', label: '待办' };
+    }
+  }
+
+  /** @param {boolean} expanded */
+  function setTodoBarExpanded(expanded) {
+    const bar = document.getElementById('wb-todo-bar');
+    const listEl = document.getElementById('wb-todo-list');
+    const toggleBtn = document.getElementById('wb-todo-toggle');
+    if (bar) bar.classList.toggle('expanded', expanded);
+    if (listEl) listEl.hidden = !expanded;
+    if (toggleBtn) toggleBtn.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+  }
+
+  function bindTodoToggle() {
+    // 独立 Web 工作台（含 #wb-shell）由 workbenchPanels.js 接管交互，避免重复绑定点击事件
+    if (document.getElementById('wb-shell')) return;
+    const toggleBtn = document.getElementById('wb-todo-toggle');
+    const listEl = document.getElementById('wb-todo-list');
+    if (!toggleBtn || !listEl || toggleBtn.dataset.bound === '1') return;
+    toggleBtn.dataset.bound = '1';
+    toggleBtn.addEventListener('click', () => {
+      setTodoBarExpanded(listEl.hidden);
+    });
+  }
+
+  function syncTodoBarVisibility() {
+    const bar = document.getElementById('wb-todo-bar');
+    if (!bar) return;
+    if (todoItems.length === 0 && activeSubagents.size === 0) {
+      bar.hidden = true;
+      setTodoBarExpanded(false);
+    } else {
+      bar.hidden = false;
+    }
+  }
+
+  /**
+   * 渲染输入框上方的紧凑任务进度清单条（`#wb-todo-bar`）。
+   * 若 `todos` 为空且无活跃子代理，自动隐藏并复位折叠态。
+   *
+   * @param {Array<{ id?: string; content?: string; status?: string }> | null | undefined} todos
+   */
+  function renderTodoBar(todos) {
+    const bar = document.getElementById('wb-todo-bar');
+    if (!bar) return;
+    bindTodoToggle();
+
+    const summaryEl =
+      document.getElementById('wb-todo-summary') || document.getElementById('wb-todo-progress');
+    const activeEl =
+      document.getElementById('wb-todo-active') || document.getElementById('wb-todo-current');
+    const listEl = document.getElementById('wb-todo-list');
+
+    todoItems = Array.isArray(todos)
+      ? todos
+          .filter((item) => item && typeof item === 'object')
+          .map((item, idx) => ({
+            id: typeof item.id === 'string' && item.id ? item.id : `todo-${idx + 1}`,
+            content: typeof item.content === 'string' ? item.content.trim() : '',
+            status: normalizeTodoStatus(item.status),
+          }))
+          .filter((item) => item.content.length > 0)
+      : [];
+
+    if (todoItems.length === 0) {
+      if (summaryEl) summaryEl.textContent = '任务进度 0/0';
+      if (activeEl) {
+        activeEl.textContent = '';
+        activeEl.title = '';
+      }
+      if (listEl) listEl.textContent = '';
+      syncTodoBarVisibility();
+      return;
+    }
+
+    const completedCount = todoItems.filter((item) => item.status === 'completed').length;
+    const activeItem = todoItems.find((item) => item.status === 'in_progress');
+    const pendingItem = todoItems.find((item) => item.status === 'pending');
+
+    if (summaryEl) {
+      summaryEl.textContent = `任务进度 ${completedCount}/${todoItems.length}`;
+    }
+    if (activeEl) {
+      const headline = activeItem
+        ? activeItem.content
+        : completedCount === todoItems.length
+          ? '全部完成'
+          : pendingItem
+            ? pendingItem.content
+            : '';
+      activeEl.textContent = headline;
+      activeEl.title = headline;
+    }
+
+    if (listEl) {
+      listEl.textContent = '';
+      for (const item of todoItems) {
+        const row = document.createElement('div');
+        row.className = 'wb-todo-item';
+        row.setAttribute('role', 'listitem');
+        row.dataset.status = item.status;
+        row.dataset.todoId = item.id;
+
+        const meta = todoStatusMeta(item.status);
+        const markerEl = document.createElement('span');
+        markerEl.className = 'wb-todo-marker';
+        markerEl.setAttribute('aria-hidden', 'true');
+        markerEl.textContent = meta.marker;
+
+        const textEl = document.createElement('span');
+        textEl.className = 'wb-todo-text';
+        textEl.textContent = item.content;
+        textEl.title = item.content;
+
+        const statusEl = document.createElement('span');
+        statusEl.className = 'wb-todo-status';
+        statusEl.textContent = meta.label;
+
+        row.appendChild(markerEl);
+        row.appendChild(textEl);
+        row.appendChild(statusEl);
+        listEl.appendChild(row);
+      }
+    }
+
+    syncTodoBarVisibility();
+  }
+
+  function renderSubagentBadge() {
+    const badge =
+      document.getElementById('wb-subagent-badge') || document.getElementById('wb-todo-subagent');
+    if (badge) {
+      if (activeSubagents.size === 0) {
+        badge.hidden = true;
+        badge.textContent = '';
+        badge.title = '';
+      } else {
+        const entries = Array.from(activeSubagents.values());
+        const latest = entries[entries.length - 1];
+        const taskText = latest && latest.task ? latest.task.trim() : '调研中';
+        const shortTask = taskText.length > 20 ? `${taskText.slice(0, 20)}…` : taskText;
+        const countSuffix = activeSubagents.size > 1 ? ` (${activeSubagents.size})` : '';
+        badge.textContent = `子代理: ${shortTask}${countSuffix}`;
+        badge.title = latest && latest.focusPath ? `${taskText} (${latest.focusPath})` : taskText;
+        badge.hidden = false;
+      }
+    }
+    syncTodoBarVisibility();
+  }
+
+  /**
+   * 响应子代理生命周期事件（`subagent.started` / `subagent.ended` / `subagent.reset`）。
+   * 仅在非 Web 工作台环境且存在 `#wb-todo-bar` 时更新侧边栏徽标。
+   *
+   * @param {string} method
+   * @param {Record<string, any> | null | undefined} params
+   */
+  function handleSubagentStatus(method, params) {
+    if (document.getElementById('wb-shell')) return;
+    if (!document.getElementById('wb-todo-bar')) return;
+    bindTodoToggle();
+
+    const p = params && typeof params === 'object' ? params : {};
+    if (method === 'subagent.started') {
+      const id =
+        typeof p.subagentId === 'string' && p.subagentId
+          ? p.subagentId
+          : `subagent-${activeSubagents.size + 1}`;
+      const task = typeof p.task === 'string' ? p.task : '';
+      const focusPath = typeof p.focusPath === 'string' ? p.focusPath : undefined;
+      activeSubagents.set(id, { task, focusPath });
+      renderSubagentBadge();
+    } else if (method === 'subagent.ended') {
+      const id = typeof p.subagentId === 'string' ? p.subagentId : '';
+      if (id) {
+        activeSubagents.delete(id);
+      } else {
+        activeSubagents.clear();
+      }
+      renderSubagentBadge();
+    } else if (method === 'subagent.reset') {
+      activeSubagents.clear();
+      renderSubagentBadge();
+    }
+  }
+
+  bindTodoToggle();
+
   return {
     addSystem,
     addError,
@@ -739,5 +952,7 @@ export function createMessages(ctx) {
     addTrajectory,
     renderUsage,
     clearMessagesView,
+    renderTodoBar,
+    handleSubagentStatus,
   };
 }

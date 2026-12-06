@@ -272,6 +272,24 @@
           </span>
         </button>
       </div>
+      <section id="wb-todo-bar" class="wb-todo-bar" aria-label="任务进度清单" hidden>
+        <div class="wb-todo-head">
+          <button
+            id="wb-todo-toggle"
+            class="wb-todo-toggle"
+            type="button"
+            aria-expanded="false"
+            aria-controls="wb-todo-list"
+            title="展开或收起任务清单"
+          >
+            <span class="wb-todo-chev" aria-hidden="true">▸</span>
+            <span id="wb-todo-summary" class="wb-todo-summary">任务进度 0/0</span>
+            <span id="wb-todo-active" class="wb-todo-active"></span>
+            <span id="wb-subagent-badge" class="wb-subagent-badge" hidden></span>
+          </button>
+        </div>
+        <div id="wb-todo-list" class="wb-todo-list" role="list" hidden></div>
+      </section>
       <div id="composer-box" class="composer-box">
         <!-- 顶部上下文与附件栏（对齐 Copilot：附加入口与已选文件/截图留在输入框上方） -->
         <div class="composer-context-bar">
