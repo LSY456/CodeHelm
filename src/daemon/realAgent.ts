@@ -98,6 +98,7 @@ import {
 // trust.ts 只依赖 shared/protocol 与 fs/path，不引入 runtime 依赖，也不会与 server.ts 成环。
 import { buildRuleForCommand } from './trust';
 import { CommandSandbox } from './sandbox';
+import type { ServiceRegistry } from './serviceRegistry';
 
 export interface RealAgentConfig {
   model: ChatModel;
@@ -136,6 +137,8 @@ export interface RealAgentConfig {
   maxTokens?: number;
   /** 命令沙箱（P3.5+）：可选，缺省 executeCommand 内部兜底 ProcessSandbox */
   sandbox?: CommandSandbox;
+  /** Spec 007：可选服务化扩展槽（注入自定义工具、上下文提供者与生命周期钩子） */
+  serviceRegistry?: ServiceRegistry;
 }
 
 /**
@@ -538,9 +541,13 @@ export async function runRealAgent(
   const harnessContextSection = harnessConfig.contextFiles?.length
     ? loadHarnessContextSection(ctx.workspaceRoot, harnessConfig.contextFiles)
     : '';
+  const registryContext = config.serviceRegistry
+    ? await config.serviceRegistry.collectContext(8000)
+    : undefined;
   const systemParts = [SYSTEM_PROMPT];
   if (projectRules?.section) systemParts.push(projectRules.section);
   if (harnessContextSection) systemParts.push(harnessContextSection);
+  if (registryContext?.section) systemParts.push(registryContext.section);
   if (repoMap?.section) systemParts.push(repoMap.section);
   if (memorySection) systemParts.push(memorySection);
   const baseSystem = systemParts.join('\n\n');
@@ -553,8 +560,14 @@ export async function runRealAgent(
    * `remember` 只在确实提供记忆层时才出现：没有落盘实现却给出工具定义，
    * 模型会反复尝试一件做不到的事，用户看到的是"它老想记点什么，但什么也没发生"。
    */
-  const toolDefinitions =
-    typeof ctx.saveMemory === 'function' ? [...TOOL_DEFINITIONS, REMEMBER_TOOL] : TOOL_DEFINITIONS;
+  const extraSlotTools = config.serviceRegistry
+    ? config.serviceRegistry.listTools().map((s) => s.definition)
+    : [];
+  const toolDefinitions = [
+    ...TOOL_DEFINITIONS,
+    ...(typeof ctx.saveMemory === 'function' ? [REMEMBER_TOOL] : []),
+    ...extraSlotTools,
+  ];
 
   if (projectRules?.section) {
     trajectory(
@@ -1190,6 +1203,11 @@ export async function runRealAgent(
           currentTodos = next;
         },
       };
+      const toolStart = Date.now();
+      if (config.serviceRegistry) {
+        const beforeWarns = await config.serviceRegistry.runBeforeTool(call.tool, call.input);
+        for (const w of beforeWarns) trajectory('system', `扩展钩子警告：${w}`);
+      }
       const outcome = await dispatchTool(
         ctx,
         call,
@@ -1199,6 +1217,14 @@ export async function runRealAgent(
         devMode,
         harnessRuntime,
       );
+      if (config.serviceRegistry) {
+        const afterWarns = await config.serviceRegistry.runAfterTool(
+          call.tool,
+          outcome.ok,
+          Date.now() - toolStart,
+        );
+        for (const w of afterWarns) trajectory('system', `扩展钩子警告：${w}`);
+      }
       messages.push({
         role: 'tool',
         content: `tool=${call.tool}\n${outcome.text}`,
@@ -1286,9 +1312,14 @@ export async function runRealAgent(
     trajectory('system', 'session 结束：canceled');
     return;
   }
+  const endReason = finalAnswerOk ? 'completed' : 'error';
+  if (config.serviceRegistry) {
+    const endWarns = await config.serviceRegistry.runSessionEnd(endReason);
+    for (const w of endWarns) trajectory('system', `扩展钩子警告：${w}`);
+  }
   ctx.notify(EVENTS.SessionEnded, {
     sessionId: ctx.sessionId,
-    reason: finalAnswerOk ? 'completed' : 'error',
+    reason: endReason,
   });
   trajectory('system', `session 结束：${finalAnswerOk ? 'completed' : 'error（收束回答失败）'}`);
 }
@@ -2062,6 +2093,48 @@ async function dispatchTool(
       },
     );
     return { text: digest, ok: allOk, errorKind: allOk ? undefined : 'exec-failed' };
+  }
+
+  // ---- Spec 007：服务化扩展槽注册的自定义工具
+  const customSlot = config.serviceRegistry?.getTool(tool);
+  if (customSlot) {
+    if (!toolAllowed(caps, tool)) {
+      trajectory('tool', `${tool} 被禁用`, {
+        tool,
+        ok: false,
+        durationMs: 0,
+        errorKind: 'tool-disabled',
+      });
+      return {
+        text: disabledTool(ctx, sessionId, caps, tool),
+        ok: false,
+        errorKind: 'tool-disabled',
+      };
+    }
+    ctx.notify(EVENTS.ToolStarted, { sessionId, tool, input });
+    try {
+      const res = await customSlot.handler(input);
+      const durationMs = Date.now() - start;
+      ctx.notify(EVENTS.ToolExecuted, {
+        sessionId,
+        tool,
+        ok: res.ok,
+        output: res.text,
+        durationMs,
+      });
+      trajectory('tool', `${tool}（扩展槽，${res.ok ? 'ok' : '失败'}）`, {
+        tool,
+        ok: res.ok,
+        durationMs,
+      });
+      return { text: res.text, ok: res.ok };
+    } catch (err) {
+      const msg = `扩展工具 ${tool} 异常：${err instanceof Error ? err.message : String(err)}`;
+      const durationMs = Date.now() - start;
+      ctx.notify(EVENTS.ToolExecuted, { sessionId, tool, ok: false, output: msg, durationMs });
+      trajectory('tool', msg, { tool, ok: false, durationMs, errorKind: 'exec-failed' });
+      return { text: msg, ok: false, errorKind: 'exec-failed' };
+    }
   }
 
   // 未知工具

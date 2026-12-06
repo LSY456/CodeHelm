@@ -4213,3 +4213,434 @@ body.wb-light .traj-kind[data-kind='verify'] {
     grid-template-columns: 1fr;
   }
 }
+
+/* =========================================================================
+ * Spec 007：全局命令面板（Ctrl+K / Cmd+K）与右侧 Tab 4「终端 & 服务」
+ * ======================================================================= */
+.wb-cmd-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  font-size: var(--codehelm-fs-xs);
+  color: var(--wb-fg-dim);
+  background: var(--wb-bg-card);
+  border: 1px solid var(--wb-border);
+  border-radius: var(--codehelm-r-sm);
+  cursor: pointer;
+  transition:
+    background-color 0.12s ease,
+    border-color 0.12s ease,
+    color 0.12s ease;
+}
+
+.wb-cmd-trigger:hover {
+  color: var(--wb-fg);
+  background: var(--wb-hover);
+  border-color: var(--vscode-input-border);
+}
+
+.wb-cmd-kbd {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 5px;
+  font-family: var(--codehelm-mono);
+  font-size: 10px;
+  line-height: 1.4;
+  color: var(--wb-fg-dim);
+  background: var(--wb-bg-sunken);
+  border: 1px solid var(--wb-border);
+  border-radius: var(--codehelm-r-xs);
+}
+
+.wb-cmd-palette {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: min(14vh, 110px);
+}
+
+.wb-cmd-palette[hidden] {
+  display: none;
+}
+
+.wb-cmd-backdrop {
+  position: absolute;
+  inset: 0;
+  background: var(--codehelm-backdrop);
+}
+
+.wb-cmd-dialog {
+  position: relative;
+  z-index: 1;
+  width: min(520px, calc(100vw - 24px));
+  max-height: 70vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--wb-bg-card);
+  border: 1px solid var(--wb-border);
+  border-radius: var(--codehelm-r);
+  box-shadow: var(--codehelm-shadow-lg);
+  overflow: hidden;
+}
+
+.wb-cmd-input-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--wb-border);
+  background: var(--wb-bg-panel);
+}
+
+.wb-cmd-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--wb-fg);
+  font-family: inherit;
+  font-size: var(--codehelm-fs-md);
+}
+
+.wb-cmd-input::placeholder {
+  color: var(--vscode-input-placeholderForeground);
+}
+
+.wb-cmd-list {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.wb-cmd-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--codehelm-r-sm);
+  background: transparent;
+  color: var(--wb-fg);
+  font-family: inherit;
+  font-size: var(--codehelm-fs-sm);
+  text-align: left;
+  cursor: pointer;
+}
+
+.wb-cmd-item:hover,
+.wb-cmd-item.active {
+  background: var(--wb-hover);
+  border-color: var(--wb-border);
+}
+
+.wb-cmd-item.active {
+  background: var(--wb-active);
+  border-color: var(--vscode-inputOption-activeBorder);
+}
+
+.wb-cmd-item-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.wb-cmd-group {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  font-size: 10px;
+  color: var(--wb-fg-dim);
+  background: var(--wb-bg-sunken);
+  border: 1px solid var(--wb-border-soft);
+  border-radius: var(--codehelm-r-xs);
+}
+
+.wb-cmd-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wb-cmd-empty {
+  padding: 18px 12px;
+  text-align: center;
+  font-size: var(--codehelm-fs-sm);
+  color: var(--wb-fg-dim);
+}
+
+/* ---- Tab 4：终端 & 服务 ---- */
+.wb-ops-pane {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.wb-ops-pane[hidden] {
+  display: none;
+}
+
+.wb-ops-section {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.wb-ops-section-term {
+  flex: 1 1 54%;
+  border-bottom: 1px solid var(--wb-border);
+}
+
+.wb-ops-section-services {
+  flex: 1 1 46%;
+}
+
+.wb-terminal-log {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 8px 10px;
+  background: var(--wb-bg-sunken);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: var(--codehelm-fs-xs);
+  line-height: 1.5;
+}
+
+.wb-term-entry {
+  border: 1px solid var(--wb-border);
+  border-radius: var(--codehelm-r-sm);
+  background: var(--wb-bg-panel);
+  overflow: hidden;
+}
+
+.wb-term-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border-bottom: 1px solid var(--wb-border-soft);
+  background: var(--wb-bg-card);
+  font-size: var(--codehelm-fs-xs);
+}
+
+.wb-term-cmd {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--wb-fg);
+}
+
+.wb-term-dur {
+  flex: 0 0 auto;
+  color: var(--wb-fg-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.wb-term-badge {
+  flex: 0 0 auto;
+  padding: 0 5px;
+  border-radius: var(--codehelm-r-xs);
+  border: 1px solid var(--wb-border);
+  font-size: 10px;
+  line-height: 1.5;
+  color: var(--wb-fg-dim);
+  background: var(--wb-bg-sunken);
+}
+
+.wb-term-badge.ok {
+  color: var(--wb-ok);
+  background: var(--codehelm-ok-bg);
+  border-color: transparent;
+}
+
+.wb-term-badge.fail {
+  color: var(--wb-err);
+  background: var(--codehelm-err-bg);
+  border-color: transparent;
+}
+
+.wb-term-badge.running {
+  color: var(--wb-link);
+  background: var(--wb-active);
+  border-color: transparent;
+}
+
+.wb-term-body {
+  margin: 0;
+  padding: 6px 8px;
+  font-family: var(--codehelm-mono);
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--wb-fg-dim);
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 200px;
+  overflow-y: auto;
+}
+
+.wb-services-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  font-size: var(--codehelm-fs-xs);
+}
+
+.wb-svc-meta-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.wb-svc-meta-card {
+  padding: 6px 8px;
+  border: 1px solid var(--wb-border);
+  border-radius: var(--codehelm-r-sm);
+  background: var(--wb-bg-card);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.wb-svc-meta-label {
+  font-size: 10px;
+  color: var(--wb-fg-dim);
+}
+
+.wb-svc-meta-value {
+  font-family: var(--codehelm-mono);
+  font-size: var(--codehelm-fs-xs);
+  color: var(--wb-fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wb-svc-group-title {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--wb-fg-dim);
+  margin-bottom: 4px;
+}
+
+.wb-svc-slots {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.wb-svc-slot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--wb-border);
+  border-radius: var(--codehelm-r-sm);
+  background: var(--wb-bg-card);
+}
+
+.wb-svc-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+  background: var(--wb-fg-dim);
+}
+
+.wb-svc-dot.ready {
+  background: var(--wb-ok);
+}
+
+.wb-svc-dot.idle {
+  background: var(--wb-fg-dim);
+}
+
+.wb-svc-dot.degraded {
+  background: var(--wb-warn);
+}
+
+.wb-svc-dot.disabled {
+  background: var(--wb-err);
+}
+
+.wb-svc-slot-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--wb-fg);
+}
+
+.wb-svc-slot-count {
+  flex: 0 0 auto;
+  padding: 0 5px;
+  font-family: var(--codehelm-mono);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  color: var(--wb-fg-dim);
+  background: var(--wb-bg-sunken);
+  border: 1px solid var(--wb-border-soft);
+  border-radius: var(--codehelm-r-xs);
+}
+
+.wb-svc-verify-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.wb-svc-verify-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  border: 1px solid var(--wb-border-soft);
+  border-radius: var(--codehelm-r-sm);
+  background: var(--wb-bg-panel);
+}
+
+.wb-svc-verify-name {
+  flex: 0 0 auto;
+  font-weight: 600;
+  color: var(--wb-fg);
+}
+
+.wb-svc-verify-cmd {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--codehelm-mono);
+  color: var(--wb-fg-dim);
+}
+
+.wb-svc-warn-box {
+  padding: 6px 8px;
+  border: 1px solid var(--wb-border);
+  border-left: 2px solid var(--wb-warn);
+  border-radius: var(--codehelm-r-sm);
+  background: var(--codehelm-warn-bg);
+  color: var(--wb-fg);
+  font-size: var(--codehelm-fs-xs);
+  line-height: 1.45;
+}

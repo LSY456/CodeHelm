@@ -181,6 +181,16 @@
 
           <div class="header-actions">
             <button
+              id="btn-cmd-palette"
+              class="btn-sm wb-cmd-trigger"
+              type="button"
+              title="打开全局命令面板 (Ctrl+K / ⌘K)"
+              aria-label="打开全局命令面板"
+            >
+              <span>命令</span>
+              <kbd class="wb-cmd-kbd">⌘K</kbd>
+            </button>
+            <button
               id="btn-rollback"
               class="btn-sm wb-rollback-btn"
               type="button"
@@ -805,6 +815,16 @@
           >
             执行迹线
           </button>
+          <button
+            class="wb-tab-btn"
+            type="button"
+            role="tab"
+            data-tab="ops"
+            aria-selected="false"
+            aria-controls="wb-pane-ops"
+          >
+            终端 &amp; 服务
+          </button>
         </div>
 
         <!-- Tab 1：文件浏览与预览 -->
@@ -909,6 +929,76 @@
             <div id="usage-summary" class="usage-summary" hidden></div>
             <div id="trajectory-list" class="wb-trace-list">
               <div id="trajectory"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Tab 4：终端 & 服务（受控工程终端 + 运行时服务槽与轨迹导出） -->
+        <section
+          id="wb-pane-ops"
+          class="wb-pane wb-ops-pane"
+          role="tabpanel"
+          aria-label="终端与运行时服务"
+          hidden
+        >
+          <div class="wb-ops-section wb-ops-section-term">
+            <div class="wb-pane-toolbar">
+              <span class="wb-pane-heading">受控工程终端</span>
+              <span class="grow"></span>
+              <button
+                id="wb-btn-verify-run"
+                class="btn-sm primary"
+                type="button"
+                title="运行探测到的安全工程校验"
+              >
+                运行校验
+              </button>
+              <button id="wb-btn-term-clear" class="btn-sm" type="button" title="清空终端输出">
+                清空
+              </button>
+            </div>
+            <div
+              id="wb-terminal-log"
+              class="wb-terminal-log mono"
+              role="log"
+              aria-live="polite"
+              aria-label="工程命令实时输出"
+            >
+              <div class="wb-pane-empty muted">等待命令流或点击「运行校验」执行受控工程检查</div>
+            </div>
+          </div>
+
+          <div class="wb-ops-section wb-ops-section-services">
+            <div class="wb-pane-toolbar">
+              <span class="wb-pane-heading">运行时服务槽</span>
+              <span class="grow"></span>
+              <button
+                id="wb-btn-services-refresh"
+                class="btn-sm"
+                type="button"
+                title="刷新运行时服务与校验配置"
+              >
+                刷新
+              </button>
+              <button
+                id="wb-btn-export-md"
+                class="btn-sm"
+                type="button"
+                title="导出当前会话执行轨迹为 Markdown"
+              >
+                导出 MD
+              </button>
+              <button
+                id="wb-btn-export-json"
+                class="btn-sm"
+                type="button"
+                title="导出当前会话执行轨迹为 JSON"
+              >
+                导出 JSON
+              </button>
+            </div>
+            <div id="wb-services-list" class="wb-services-list" aria-label="运行时服务槽状态">
+              <div class="wb-pane-empty muted">切换到此面板或点击「刷新」查看服务槽状态</div>
             </div>
           </div>
         </section>
@@ -1118,6 +1208,35 @@
         </div>
         <div id="web-diff-desc" class="web-diff-desc" hidden></div>
         <div id="web-diff-body" class="web-diff-body"></div>
+      </div>
+    </div>
+
+    <!-- =================================================================
+         全局命令面板（Ctrl+K / Cmd+K）
+         ================================================================= -->
+    <div
+      id="wb-cmd-palette"
+      class="wb-cmd-palette"
+      role="dialog"
+      aria-modal="true"
+      aria-label="全局命令面板"
+      hidden
+    >
+      <div class="wb-cmd-backdrop" data-cmd-backdrop="true"></div>
+      <div class="wb-cmd-dialog">
+        <div class="wb-cmd-input-wrap">
+          <input
+            id="wb-cmd-input"
+            class="wb-cmd-input"
+            type="text"
+            placeholder="输入命令或关键词（↑↓ 选择，Enter 执行，Esc 关闭）…"
+            aria-label="搜索命令"
+            autocomplete="off"
+            spellcheck="false"
+          />
+          <kbd class="wb-cmd-kbd">Esc</kbd>
+        </div>
+        <div id="wb-cmd-list" class="wb-cmd-list" role="listbox" aria-label="命令列表"></div>
       </div>
     </div>
 
