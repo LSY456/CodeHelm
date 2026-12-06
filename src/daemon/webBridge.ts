@@ -23,6 +23,7 @@ import {
   type EventMessageDelta,
   type EventSessionEnded,
   type EventSessionStarted,
+  type EventTrajectory,
   type InitializeResult,
   type JsonRpcNotification,
   type JsonRpcRequest,
@@ -45,7 +46,17 @@ import { loadProjectRulesSection } from './projectRules';
 import { emptyUsageSummary, formatTokens, summarizeTrajectory } from '../usageSummary';
 import { formatRollbackReport } from '../rollbackReport';
 import { assertPathInside, assertPathInsideAny, canonicalize } from './paths';
-import { globFiles, readTextCapped } from './tools';
+import {
+  evaluateCommandPolicy,
+  executeCommand,
+  globFiles,
+  isDevModeAutoApprovable,
+  readTextCapped,
+  type CommandRunner,
+} from './tools';
+import { loadHarnessConfig } from './harnessConfig';
+import { detectVerifyCommands, formatVerifyDigest, type VerifyCheckResult } from './harnessVerify';
+import { detectSandbox } from './sandbox';
 import { detectModelPreset, getModelPreset } from '../modelPresets';
 import {
   buildModelCatalog,
@@ -96,6 +107,8 @@ export interface WebBridgeOptions {
   };
   /** 覆盖系统文件夹选择弹窗（测试注入用）。 */
   pickWorkspaceDir?: () => Promise<string | null>;
+  /** 覆盖工作台一键校验执行器（测试注入用）。 */
+  verifyRunner?: CommandRunner;
 }
 
 interface BrowserMessage {
@@ -121,6 +134,8 @@ interface BrowserMessage {
   model?: string;
   dir?: string;
   path?: string;
+  checks?: string[];
+  format?: 'json' | 'markdown' | string;
   probe?: {
     baseURL?: string;
     apiKey?: string;
@@ -1596,6 +1611,127 @@ export function attachWebBridge(
         return;
       }
 
+      case 'web.services.status': {
+        const harness = loadHarnessConfig(activeWorkspaceRoot);
+        const detected = detectVerifyCommands(activeWorkspaceRoot, harness.config);
+        const { sandbox, warnings } = detectSandbox(roots);
+        sendClient({
+          kind: 'event',
+          method: 'web.services.status',
+          params: {
+            workspaceRoot: activeWorkspaceRoot,
+            harnessConfigSource: harness.source ?? null,
+            harnessWarnings: harness.warnings,
+            protectedPaths: harness.config.protectedPaths ?? [],
+            verifyCommands: detected.map((d) => ({
+              name: d.name,
+              command: d.command,
+              source: d.source,
+            })),
+            sandboxMode: sandbox.kind,
+            sandboxWarnings: warnings,
+            worktreeSupported,
+            agent: agent ?? 'mock',
+            model: model ?? '',
+            slots: [
+              { name: 'tools', label: '内置工具与校验槽', status: 'ready', count: 11 },
+              {
+                name: 'context',
+                label: '上下文注入槽（规范/索引/记忆/Harness）',
+                status: 'ready',
+                count: 4,
+              },
+              { name: 'subagent', label: '只读调研子代理槽（depth=1）', status: 'ready', count: 1 },
+              {
+                name: 'verify',
+                label: '工程校验槽',
+                status: detected.length > 0 ? 'ready' : 'idle',
+                count: detected.length,
+              },
+            ],
+          },
+        });
+        return;
+      }
+
+      case 'web.verify.run': {
+        const harness = loadHarnessConfig(activeWorkspaceRoot);
+        const allSpecs = detectVerifyCommands(activeWorkspaceRoot, harness.config);
+        const requested = Array.isArray(msg.checks)
+          ? msg.checks
+              .filter((c): c is string => typeof c === 'string' && c.trim().length > 0)
+              .map((c) => c.trim())
+          : [];
+        const specs =
+          requested.length > 0 ? allSpecs.filter((s) => requested.includes(s.name)) : allSpecs;
+        const { sandbox } = detectSandbox(roots);
+        const results: VerifyCheckResult[] = [];
+        for (const spec of specs) {
+          const policy = evaluateCommandPolicy(spec.command, {});
+          if (!policy.allowed || !isDevModeAutoApprovable(spec.command)) {
+            results.push({
+              name: spec.name,
+              command: spec.command,
+              ok: false,
+              exitCode: -1,
+              durationMs: 0,
+              output: '非安全只读/验证命令，已拒绝在工作台一键直跑，请在对话中经审批执行',
+            });
+            continue;
+          }
+          const run = await executeCommand(spec.command, activeWorkspaceRoot, {
+            sandbox,
+            runner: opts.verifyRunner,
+            timeoutMs: 60_000,
+          });
+          results.push({
+            name: spec.name,
+            command: spec.command,
+            ok: run.ok,
+            exitCode: run.ok ? 0 : 1,
+            durationMs: run.durationMs,
+            output: run.output,
+          });
+        }
+        const ok = results.length > 0 && results.every((r) => r.ok);
+        const digest = formatVerifyDigest(results);
+        sendClient({
+          kind: 'event',
+          method: 'web.verify.result',
+          params: { ok, results, digest },
+        });
+        return;
+      }
+
+      case 'web.trace.export': {
+        const format: 'json' | 'markdown' = msg.format === 'json' ? 'json' : 'markdown';
+        const sid = (typeof msg.sessionId === 'string' && msg.sessionId.trim()) || currentSessionId;
+        let records: EventTrajectory[] = [];
+        if (sid && isDaemonOpen()) {
+          try {
+            const traj = await request<TrajectoryListResult>(METHODS.TrajectoryList, {
+              sessionId: sid,
+            });
+            records = Array.isArray(traj?.records) ? traj.records : [];
+          } catch {
+            records = [];
+          }
+        }
+        const { filename, content } = formatTraceExport(sid, records, format);
+        sendClient({
+          kind: 'event',
+          method: 'web.trace.exported',
+          params: {
+            sessionId: sid,
+            format,
+            filename,
+            content,
+            count: records.length,
+          },
+        });
+        return;
+      }
+
       default:
         return;
     }
@@ -1692,6 +1828,81 @@ function buildUntrackedDiff(relPath: string, content: string): string {
   const lines = content.split(/\r?\n/);
   const body = lines.map((l) => `+${l}`).join('\n');
   return `--- /dev/null\n+++ b/${relPath}\n@@ -0,0 +1,${lines.length} @@\n${body}`;
+}
+
+function formatTraceExport(
+  sessionId: string,
+  records: readonly EventTrajectory[],
+  format: 'json' | 'markdown',
+): { filename: string; content: string } {
+  const safeSid = (sessionId || 'session').replace(/[^a-zA-Z0-9._-]/g, '_');
+  const exportedAt = new Date().toISOString();
+  const summary = summarizeTrajectory(records);
+
+  if (format === 'json') {
+    return {
+      filename: `codehelm-trace-${safeSid}.json`,
+      content: JSON.stringify(
+        {
+          sessionId,
+          exportedAt,
+          count: records.length,
+          summary,
+          records,
+        },
+        null,
+        2,
+      ),
+    };
+  }
+
+  const lines: string[] = [
+    '# CodeHelm 执行轨迹审计报告',
+    '',
+    `- **会话 ID**：\`${sessionId || '(unknown)'}\``,
+    `- **导出时间**：${exportedAt}`,
+    `- **轨迹条目数**：${records.length}`,
+    '',
+    '## 用量与过程汇总',
+    '',
+    `- 模型调用：${summary.calls} 次`,
+    `- 总 Token：${summary.estimated ? '≈ ' : ''}${formatTokens(summary.total)}` +
+      `（Prompt ${formatTokens(summary.prompt)} / Completion ${formatTokens(summary.completion)}` +
+      `${summary.cached > 0 ? ` / Cached ${formatTokens(summary.cached)}` : ''}）`,
+    `- 工具调用：${summary.tools.calls} 次（失败 ${summary.tools.failures} 次` +
+      `${summary.tools.avgMs !== null ? `，平均耗时 ${summary.tools.avgMs}ms` : ''}）`,
+    `- 审批记录：请求 ${summary.approvals.requested} 次，拒绝 ${summary.approvals.denied} 次`,
+    '',
+    '## 执行时间线',
+    '',
+  ];
+
+  if (records.length === 0) {
+    lines.push('（当前会话暂无轨迹记录）');
+  } else {
+    for (const r of records) {
+      const time = Number.isFinite(r.ts) ? new Date(r.ts).toISOString() : '';
+      const meta: string[] = [];
+      if (r.tool) meta.push(`tool=${r.tool}`);
+      if (typeof r.ok === 'boolean') meta.push(r.ok ? 'PASS' : 'FAIL');
+      if (typeof r.durationMs === 'number' && Number.isFinite(r.durationMs)) {
+        meta.push(`${Math.round(r.durationMs)}ms`);
+      }
+      if (r.errorKind) meta.push(`error=${r.errorKind}`);
+      if (r.tokens && typeof r.tokens.total === 'number') {
+        meta.push(`tokens=${formatTokens(r.tokens.total)}`);
+      }
+      const metaSuffix = meta.length > 0 ? ` (${meta.join(', ')})` : '';
+      lines.push(
+        `- **#${r.step}** \`[${r.kind}]\`${metaSuffix} ${time ? `_${time}_ ` : ''}— ${r.detail}`,
+      );
+    }
+  }
+
+  return {
+    filename: `codehelm-trace-${safeSid}.md`,
+    content: lines.join('\n'),
+  };
 }
 
 async function pickLocalDirectory(): Promise<string | null> {

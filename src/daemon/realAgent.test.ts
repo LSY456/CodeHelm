@@ -24,6 +24,7 @@ import {
   TITLE_SYSTEM_PROMPT,
 } from './realAgent';
 import { PLAN_MODE_MARKER } from './planMode';
+import { ServiceRegistry } from './serviceRegistry';
 
 let root = '';
 let file = '';
@@ -2675,5 +2676,63 @@ describe('realAgent：长期记忆', () => {
 
     const patchEvt = ctx.events.find((e) => e.method === EVENTS.FilePatchPending);
     expect(String(patchEvt?.params.description)).toContain('[受保护路径]');
+  });
+
+  it('Spec 007：ServiceRegistry 扩展工具、上下文槽与生命周期钩子生效且异常隔离', async () => {
+    const ctx = makeCtx();
+    const registry = new ServiceRegistry();
+    const hookLog: string[] = [];
+    registry.registerContextProvider({
+      name: 'custom-ctx',
+      priority: 10,
+      provide: () => '自定义扩展上下文：使用 pnpm',
+    });
+    registry.registerTool({
+      name: 'custom_ping',
+      readOnly: true,
+      definition: {
+        name: 'custom_ping',
+        description: '测试扩展槽工具',
+        parameters: { type: 'object', properties: { msg: { type: 'string' } } },
+      },
+      handler: async (input) => ({ ok: true, text: `pong:${String(input.msg ?? '')}` }),
+    });
+    registry.registerHook({
+      name: 'audit-hook',
+      beforeTool: (t) => {
+        hookLog.push(`before:${t}`);
+      },
+      afterTool: (t, ok) => {
+        hookLog.push(`after:${t}:${ok}`);
+      },
+      onSessionEnd: (reason) => {
+        hookLog.push(`end:${reason}`);
+      },
+    });
+
+    let seenSystem = '';
+    const baseModel = scripted([
+      { toolcall: { tool: 'custom_ping', input: { msg: 'hi' } } },
+      { content: '扩展工具调用完成' },
+    ]);
+    const model: ChatModel = {
+      chat: async (messages, opts) => {
+        const sys = typeof messages[0]?.content === 'string' ? messages[0].content : '';
+        if (sys && !sys.includes('标题生成器')) {
+          seenSystem = sys;
+        }
+        return baseModel.chat(messages, opts);
+      },
+    };
+
+    await runRealAgent(ctx, baseParams, { model, serviceRegistry: registry });
+
+    expect(seenSystem).toContain('自定义扩展上下文：使用 pnpm');
+    const execEvt = ctx.events.find(
+      (e) => e.method === EVENTS.ToolExecuted && e.params.tool === 'custom_ping',
+    );
+    expect(execEvt?.params.ok).toBe(true);
+    expect(execEvt?.params.output).toBe('pong:hi');
+    expect(hookLog).toEqual(['before:custom_ping', 'after:custom_ping:true', 'end:completed']);
   });
 });

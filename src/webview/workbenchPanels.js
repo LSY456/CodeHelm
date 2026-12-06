@@ -18,7 +18,9 @@ const THEME_STORAGE_KEY = 'codehelm.web.theme';
 const RIGHT_SIDEBAR_MIN_WIDTH = 280;
 const RIGHT_SIDEBAR_MAX_WIDTH = 720;
 const RIGHT_SIDEBAR_DEFAULT_WIDTH = 420;
-const VALID_TABS = new Set(['files', 'changes', 'trace']);
+const VALID_TABS = new Set(['files', 'changes', 'trace', 'ops']);
+const TERMINAL_TOOL_NAMES = new Set(['bash_execute', 'verify_checks']);
+const MAX_TERMINAL_ENTRIES = 60;
 
 /**
  * @typedef {{
@@ -295,7 +297,16 @@ export function createWorkbenchPanels(ctx) {
   const loadingDirs = new Set();
   /** @type {Map<string, { task: string; focusPath?: string }>} */
   const activeSubagents = new Map();
+  /**
+   * @type {Map<
+   *   string,
+   *   { entry: HTMLElement; body: HTMLElement; badge: HTMLElement; dur: HTMLElement; hasStreamed: boolean }
+   * >}
+   */
+  const terminalBlocks = new Map();
 
+  let terminalSeq = 0;
+  let activeTerminalRunId = '';
   let selectedFilePath = '';
   let selectedGitPath = '';
   let activeTab = 'files';
@@ -407,6 +418,7 @@ export function createWorkbenchPanels(ctx) {
       ['files', 'wb-pane-files'],
       ['changes', 'wb-pane-changes'],
       ['trace', 'wb-pane-trace'],
+      ['ops', 'wb-pane-ops'],
     ];
     for (const [key, paneId] of paneMap) {
       const pane = byId(paneId);
@@ -418,6 +430,8 @@ export function createWorkbenchPanels(ctx) {
 
     if (tabName === 'trace') {
       renderCostCards();
+    } else if (tabName === 'ops') {
+      post({ kind: 'web.services.status' });
     }
   }
 
@@ -1400,6 +1414,389 @@ export function createWorkbenchPanels(ctx) {
   }
 
   // -------------------------------------------------------------------------
+  // Tab 4：受控工程终端、运行时服务槽与轨迹导出（Spec 007）
+  // -------------------------------------------------------------------------
+
+  function clearTerminal() {
+    terminalBlocks.clear();
+    activeTerminalRunId = '';
+    const logEl = byId('wb-terminal-log');
+    if (!logEl) return;
+    logEl.textContent = '';
+    const empty = document.createElement('div');
+    empty.className = 'wb-pane-empty muted';
+    empty.textContent = '等待命令流或点击「运行校验」执行受控工程检查';
+    logEl.appendChild(empty);
+  }
+
+  /**
+   * 去除终端空态提示并限制最大输出块数量，防止长会话 DOM 膨胀。
+   *
+   * @param {HTMLElement} logEl
+   */
+  function pruneTerminalContainer(logEl) {
+    const emptyEl = logEl.querySelector('.wb-pane-empty');
+    if (emptyEl) emptyEl.remove();
+    while (logEl.children.length >= MAX_TERMINAL_ENTRIES) {
+      const first = /** @type {HTMLElement | null} */ (logEl.firstElementChild);
+      if (!first) break;
+      const staleId = first.dataset.termId;
+      if (staleId) terminalBlocks.delete(staleId);
+      first.remove();
+    }
+  }
+
+  /**
+   * 向受控工程终端 `#wb-terminal-log` 追加或更新流式命令输出块。
+   *
+   * @param {string | {
+   *   id?: string;
+   *   tool?: string;
+   *   command?: string;
+   *   text?: string;
+   *   stream?: string;
+   *   done?: boolean;
+   *   ok?: boolean;
+   *   durationMs?: number;
+   * }} chunk
+   */
+  function appendTerminalChunk(chunk) {
+    const logEl = byId('wb-terminal-log');
+    if (!logEl) return;
+
+    const data = typeof chunk === 'string' ? { text: chunk } : chunk || {};
+    const id =
+      typeof data.id === 'string' && data.id.trim() ? data.id.trim() : `term-${(terminalSeq += 1)}`;
+    const text = typeof data.text === 'string' ? data.text : '';
+
+    let block = terminalBlocks.get(id);
+    if (!block) {
+      pruneTerminalContainer(logEl);
+
+      const entry = document.createElement('div');
+      entry.className = 'wb-term-entry';
+      entry.dataset.termId = id;
+
+      const head = document.createElement('div');
+      head.className = 'wb-term-head';
+
+      const cmdEl = document.createElement('span');
+      cmdEl.className = 'wb-term-cmd mono';
+      const titleText =
+        (typeof data.command === 'string' && data.command.trim()) ||
+        (typeof data.tool === 'string' && data.tool.trim()) ||
+        'command';
+      cmdEl.textContent = titleText;
+      cmdEl.title = titleText;
+
+      const durEl = document.createElement('span');
+      durEl.className = 'wb-term-dur mono';
+
+      const badge = document.createElement('span');
+      badge.className = 'wb-term-badge running';
+      badge.textContent = '运行中';
+
+      head.appendChild(cmdEl);
+      head.appendChild(durEl);
+      head.appendChild(badge);
+
+      const body = document.createElement('pre');
+      body.className = 'wb-term-body mono';
+
+      entry.appendChild(head);
+      entry.appendChild(body);
+      logEl.appendChild(entry);
+
+      block = { entry, body, badge, dur: durEl, hasStreamed: false };
+      terminalBlocks.set(id, block);
+    }
+
+    if (text) {
+      block.body.textContent = `${block.body.textContent || ''}${text}`;
+      block.hasStreamed = true;
+    }
+
+    if (typeof data.durationMs === 'number' && Number.isFinite(data.durationMs)) {
+      block.dur.textContent = formatDurationMs(data.durationMs);
+    }
+
+    if (data.done) {
+      const ok = data.ok !== false;
+      block.badge.className = ok ? 'wb-term-badge ok' : 'wb-term-badge fail';
+      block.badge.textContent = ok ? '通过' : '失败';
+      block.entry.dataset.status = ok ? 'ok' : 'fail';
+      if (!block.body.textContent) {
+        block.body.textContent = ok ? '（无输出）' : '（执行失败，无输出）';
+      }
+    }
+
+    logEl.scrollTop = logEl.scrollHeight;
+  }
+
+  /**
+   * 渲染 `web.verify.result` 工程校验结果到 `#wb-terminal-log`。
+   *
+   * @param {{
+   *   ok?: boolean;
+   *   digest?: string;
+   *   results?: Array<{
+   *     name?: string;
+   *     command?: string;
+   *     ok?: boolean;
+   *     output?: string;
+   *     durationMs?: number;
+   *   }>;
+   * } | null | undefined} payload
+   */
+  function renderVerifyResult(payload) {
+    const btnVerify = /** @type {HTMLButtonElement | null} */ (byId('wb-btn-verify-run'));
+    if (btnVerify) btnVerify.disabled = false;
+
+    const data = payload && typeof payload === 'object' ? payload : {};
+    const results = Array.isArray(data.results) ? data.results : [];
+    const batchId = `verify-${(terminalSeq += 1)}`;
+
+    if (results.length === 0) {
+      const digest =
+        typeof data.digest === 'string' && data.digest.trim()
+          ? data.digest.trim()
+          : data.ok
+            ? '工程校验通过'
+            : '未探测到可执行的安全校验命令';
+      appendTerminalChunk({
+        id: batchId,
+        command: 'verify_checks',
+        text: digest,
+        done: true,
+        ok: Boolean(data.ok),
+      });
+      return;
+    }
+
+    for (let i = 0; i < results.length; i += 1) {
+      const item = results[i] || {};
+      const label = [item.name, item.command].filter(Boolean).join(' · ') || `校验 #${i + 1}`;
+      appendTerminalChunk({
+        id: `${batchId}-${i}`,
+        tool: 'verify_checks',
+        command: label,
+        text: typeof item.output === 'string' ? item.output : '',
+        done: true,
+        ok: item.ok !== false,
+        durationMs: item.durationMs,
+      });
+    }
+  }
+
+  /**
+   * 渲染 `web.services.status` 返回的运行时服务槽、校验项与沙箱状态。
+   *
+   * @param {{
+   *   workspaceRoot?: string;
+   *   harnessConfigSource?: string | null;
+   *   harnessWarnings?: string[];
+   *   protectedPaths?: string[];
+   *   verifyCommands?: Array<{ name?: string; command?: string; source?: string }>;
+   *   sandboxMode?: string;
+   *   sandboxWarnings?: string[];
+   *   worktreeSupported?: boolean;
+   *   agent?: string;
+   *   model?: string;
+   *   slots?: Array<{ name?: string; label?: string; status?: string; count?: number }>;
+   * } | null | undefined} payload
+   */
+  function renderServicesStatus(payload) {
+    const listEl = byId('wb-services-list');
+    if (!listEl) return;
+    listEl.textContent = '';
+
+    const data = payload && typeof payload === 'object' ? payload : {};
+
+    // 1. 紧凑运行态概览（Agent/模型、沙箱、Worktree、Harness 配置来源）
+    const metaGrid = document.createElement('div');
+    metaGrid.className = 'wb-svc-meta-grid';
+    /** @type {Array<[string, string]>} */
+    const metaPairs = [
+      [
+        '沙箱隔离',
+        typeof data.sandboxMode === 'string' && data.sandboxMode ? data.sandboxMode : 'none',
+      ],
+      ['Worktree', data.worktreeSupported ? '支持' : '不可用'],
+      [
+        'Agent / 模型',
+        [data.agent, data.model].filter((v) => typeof v === 'string' && v.trim()).join(' · ') ||
+          '—',
+      ],
+      [
+        'Harness 配置',
+        typeof data.harnessConfigSource === 'string' && data.harnessConfigSource
+          ? basenameOf(data.harnessConfigSource)
+          : '默认规则',
+      ],
+    ];
+    for (const [label, value] of metaPairs) {
+      const card = document.createElement('div');
+      card.className = 'wb-svc-meta-card';
+      const labelEl = document.createElement('span');
+      labelEl.className = 'wb-svc-meta-label';
+      labelEl.textContent = label;
+      const valEl = document.createElement('span');
+      valEl.className = 'wb-svc-meta-value';
+      valEl.textContent = value;
+      valEl.title = value;
+      card.appendChild(labelEl);
+      card.appendChild(valEl);
+      metaGrid.appendChild(card);
+    }
+    listEl.appendChild(metaGrid);
+
+    // 2. 扩展槽健康列表
+    const slots = Array.isArray(data.slots) ? data.slots : [];
+    if (slots.length > 0) {
+      const slotWrap = document.createElement('div');
+      const title = document.createElement('div');
+      title.className = 'wb-svc-group-title';
+      title.textContent = '扩展槽状态';
+      slotWrap.appendChild(title);
+
+      const slotsEl = document.createElement('div');
+      slotsEl.className = 'wb-svc-slots';
+      for (const slot of slots) {
+        if (!slot || typeof slot !== 'object') continue;
+        const row = document.createElement('div');
+        row.className = 'wb-svc-slot';
+        if (slot.name) row.dataset.slot = String(slot.name);
+
+        const dot = document.createElement('span');
+        const status =
+          slot.status === 'ready' ||
+          slot.status === 'idle' ||
+          slot.status === 'degraded' ||
+          slot.status === 'disabled'
+            ? slot.status
+            : 'idle';
+        dot.className = `wb-svc-dot ${status}`;
+        dot.title = status;
+
+        const labelEl = document.createElement('span');
+        labelEl.className = 'wb-svc-slot-label';
+        labelEl.textContent =
+          (typeof slot.label === 'string' && slot.label) ||
+          (typeof slot.name === 'string' && slot.name) ||
+          'slot';
+
+        row.appendChild(dot);
+        row.appendChild(labelEl);
+
+        if (typeof slot.count === 'number' && Number.isFinite(slot.count)) {
+          const countEl = document.createElement('span');
+          countEl.className = 'wb-svc-slot-count';
+          countEl.textContent = String(slot.count);
+          row.appendChild(countEl);
+        }
+
+        slotsEl.appendChild(row);
+      }
+      slotWrap.appendChild(slotsEl);
+      listEl.appendChild(slotWrap);
+    }
+
+    // 3. 探测到的校验项
+    const verifyCommands = Array.isArray(data.verifyCommands) ? data.verifyCommands : [];
+    const verifyWrap = document.createElement('div');
+    const verifyTitle = document.createElement('div');
+    verifyTitle.className = 'wb-svc-group-title';
+    verifyTitle.textContent = `已探测校验项 (${verifyCommands.length})`;
+    verifyWrap.appendChild(verifyTitle);
+
+    if (verifyCommands.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'muted';
+      empty.textContent = '当前工作区未探测到校验脚本';
+      verifyWrap.appendChild(empty);
+    } else {
+      const verifyList = document.createElement('div');
+      verifyList.className = 'wb-svc-verify-list';
+      for (const vc of verifyCommands) {
+        if (!vc || typeof vc !== 'object') continue;
+        const row = document.createElement('div');
+        row.className = 'wb-svc-verify-item';
+        const nameEl = document.createElement('span');
+        nameEl.className = 'wb-svc-verify-name';
+        nameEl.textContent = typeof vc.name === 'string' && vc.name ? vc.name : 'check';
+        const cmdEl = document.createElement('span');
+        cmdEl.className = 'wb-svc-verify-cmd';
+        cmdEl.textContent = typeof vc.command === 'string' ? vc.command : '';
+        cmdEl.title = cmdEl.textContent;
+        row.appendChild(nameEl);
+        row.appendChild(cmdEl);
+        verifyList.appendChild(row);
+      }
+      verifyWrap.appendChild(verifyList);
+    }
+    listEl.appendChild(verifyWrap);
+
+    // 4. 警告（沙箱 / Harness）
+    const warnings = [
+      ...(Array.isArray(data.sandboxWarnings) ? data.sandboxWarnings : []),
+      ...(Array.isArray(data.harnessWarnings) ? data.harnessWarnings : []),
+    ].filter((w) => typeof w === 'string' && w.trim());
+
+    if (warnings.length > 0) {
+      const warnBox = document.createElement('div');
+      warnBox.className = 'wb-svc-warn-box';
+      warnBox.textContent = warnings.join(' · ');
+      listEl.appendChild(warnBox);
+    }
+  }
+
+  /**
+   * 收到 `web.trace.exported` 后通过 Blob + `<a download>` 触发本地下载。
+   *
+   * @param {{
+   *   format?: string;
+   *   filename?: string;
+   *   content?: string;
+   * } | null | undefined} payload
+   * @returns {boolean}
+   */
+  function triggerTraceDownload(payload) {
+    if (
+      !payload ||
+      typeof payload.content !== 'string' ||
+      typeof Blob === 'undefined' ||
+      typeof URL === 'undefined' ||
+      typeof URL.createObjectURL !== 'function'
+    ) {
+      return false;
+    }
+    const isJson = payload.format === 'json';
+    const filename =
+      typeof payload.filename === 'string' && payload.filename.trim()
+        ? payload.filename.trim()
+        : isJson
+          ? 'codehelm-trace.json'
+          : 'codehelm-trace.md';
+    const mimeType = isJson ? 'application/json;charset=utf-8' : 'text/markdown;charset=utf-8';
+    const blob = new Blob([payload.content], { type: mimeType });
+    const url = URL.createObjectURL(blob);
+    try {
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = filename;
+      link.style.display = 'none';
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      return true;
+    } finally {
+      if (typeof URL.revokeObjectURL === 'function') {
+        URL.revokeObjectURL(url);
+      }
+    }
+  }
+
+  // -------------------------------------------------------------------------
   // 事件路由（web.* / harness 运行时事件）
   // -------------------------------------------------------------------------
 
@@ -1470,6 +1867,91 @@ export function createWorkbenchPanels(ctx) {
         applyWorkspaceState(params);
         setWorkspacePopoverOpen(false);
         return true;
+      case 'web.services.status':
+        renderServicesStatus(params);
+        return true;
+      case 'web.verify.result':
+        renderVerifyResult(params);
+        return true;
+      case 'web.trace.exported':
+        triggerTraceDownload(params);
+        return true;
+      case 'tool.started': {
+        const tool = params && typeof params.tool === 'string' ? params.tool : '';
+        if (!TERMINAL_TOOL_NAMES.has(tool)) return false;
+        const callId =
+          params && typeof params.callId === 'string' && params.callId
+            ? params.callId
+            : `tool-${(terminalSeq += 1)}`;
+        activeTerminalRunId = callId;
+        const command =
+          params && params.input && typeof params.input.command === 'string' && params.input.command
+            ? params.input.command
+            : tool;
+        appendTerminalChunk({
+          id: callId,
+          tool,
+          command,
+          text: '',
+          done: false,
+        });
+        return true;
+      }
+      case 'tool.output.delta': {
+        const tool = params && typeof params.tool === 'string' ? params.tool : '';
+        const callId =
+          params && typeof params.callId === 'string' && params.callId
+            ? params.callId
+            : activeTerminalRunId;
+        const isTracked = Boolean(callId && terminalBlocks.has(callId));
+        if (!TERMINAL_TOOL_NAMES.has(tool) && !isTracked) return false;
+        const delta =
+          params && typeof params.delta === 'string'
+            ? params.delta
+            : params && typeof params.chunk === 'string'
+              ? params.chunk
+              : params && typeof params.text === 'string'
+                ? params.text
+                : '';
+        if (!delta) return true;
+        appendTerminalChunk({
+          id: callId || `tool-${(terminalSeq += 1)}`,
+          tool: tool || 'bash_execute',
+          text: delta,
+          stream: params && typeof params.stream === 'string' ? params.stream : 'stdout',
+        });
+        return true;
+      }
+      case 'tool.executed': {
+        const tool = params && typeof params.tool === 'string' ? params.tool : '';
+        const callId =
+          params && typeof params.callId === 'string' && params.callId
+            ? params.callId
+            : activeTerminalRunId;
+        const isTracked = Boolean(callId && terminalBlocks.has(callId));
+        if (!TERMINAL_TOOL_NAMES.has(tool) && !isTracked) return false;
+        const existing = callId ? terminalBlocks.get(callId) : undefined;
+        const fallbackText =
+          !existing || !existing.hasStreamed
+            ? (params && typeof params.output === 'string' && params.output) ||
+              (params && typeof params.summary === 'string' && params.summary) ||
+              (params && typeof params.error === 'string' && params.error) ||
+              ''
+            : '';
+        appendTerminalChunk({
+          id: callId || `tool-${(terminalSeq += 1)}`,
+          tool: tool || 'bash_execute',
+          text: fallbackText,
+          done: true,
+          ok: !(params && (params.ok === false || params.error)),
+          durationMs:
+            params && typeof params.durationMs === 'number' ? params.durationMs : undefined,
+        });
+        if (callId && callId === activeTerminalRunId) {
+          activeTerminalRunId = '';
+        }
+        return true;
+      }
       default:
         return false;
     }
@@ -1611,6 +2093,50 @@ export function createWorkbenchPanels(ctx) {
     });
   }
 
+  const btnVerifyRun = /** @type {HTMLButtonElement | null} */ (byId('wb-btn-verify-run'));
+  if (btnVerifyRun) {
+    btnVerifyRun.addEventListener('click', () => {
+      btnVerifyRun.disabled = true;
+      post({ kind: 'web.verify.run' });
+    });
+  }
+
+  const btnTermClear = byId('wb-btn-term-clear');
+  if (btnTermClear) {
+    btnTermClear.addEventListener('click', () => {
+      clearTerminal();
+    });
+  }
+
+  const btnServicesRefresh = byId('wb-btn-services-refresh');
+  if (btnServicesRefresh) {
+    btnServicesRefresh.addEventListener('click', () => {
+      post({ kind: 'web.services.status' });
+    });
+  }
+
+  const btnExportMd = byId('wb-btn-export-md');
+  if (btnExportMd) {
+    btnExportMd.addEventListener('click', () => {
+      post({
+        kind: 'web.trace.export',
+        format: 'markdown',
+        sessionId: safeCtx.state ? safeCtx.state.currentSessionId : undefined,
+      });
+    });
+  }
+
+  const btnExportJson = byId('wb-btn-export-json');
+  if (btnExportJson) {
+    btnExportJson.addEventListener('click', () => {
+      post({
+        kind: 'web.trace.export',
+        format: 'json',
+        sessionId: safeCtx.state ? safeCtx.state.currentSessionId : undefined,
+      });
+    });
+  }
+
   return {
     applyTheme,
     toggleTheme,
@@ -1627,6 +2153,11 @@ export function createWorkbenchPanels(ctx) {
     openInlinePatchDiff,
     renderCostCards,
     renderTodoBar,
+    appendTerminalChunk,
+    clearTerminal,
+    renderVerifyResult,
+    renderServicesStatus,
+    triggerTraceDownload,
     handleWorkbenchEvent,
   };
 }

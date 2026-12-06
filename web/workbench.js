@@ -18,6 +18,7 @@ import { createComposer } from '../src/webview/composer.js';
 import { createEvents } from '../src/webview/events.js';
 import { createWebDiff } from '../src/webview/webDiff.js';
 import { createWorkbenchPanels } from '../src/webview/workbenchPanels.js';
+import { createCommandPalette } from '../src/webview/commandPalette.js';
 
 (function () {
   'use strict';
@@ -37,6 +38,145 @@ import { createWorkbenchPanels } from '../src/webview/workbenchPanels.js';
   // 装配独立 Web 三栏工作台右栏与壳层控制器
   const wbPanels = createWorkbenchPanels(ctx);
   Object.assign(api, wbPanels);
+
+  // 装配全局命令面板（Ctrl+K / Cmd+K）
+  const cmdPalette = createCommandPalette({
+    getCommands: () => [
+      {
+        id: 'session.new',
+        label: '新建会话',
+        group: '会话',
+        keywords: ['new', 'chat', 'session', '重置'],
+        run: () => {
+          vscode.postMessage({ kind: 'session.new', worktree: !!ctx.state.worktreeModeEnabled });
+        },
+      },
+      {
+        id: 'workspace.switch',
+        label: '添加 / 切换工作区',
+        group: '工作区',
+        keywords: ['workspace', 'folder', 'repo', '目录'],
+        run: () => {
+          const btnAddWs = document.getElementById('btn-add-workspace');
+          if (btnAddWs) {
+            btnAddWs.click();
+          } else {
+            vscode.postMessage({ kind: 'web.workspace.pick' });
+          }
+        },
+      },
+      {
+        id: 'theme.toggle',
+        label: '切换深色 / 浅色主题',
+        group: '外观',
+        keywords: ['theme', 'dark', 'light', '外观'],
+        run: () => {
+          wbPanels.toggleTheme();
+        },
+      },
+      {
+        id: 'panel.files',
+        label: '切换到「文件」面板',
+        group: '面板',
+        keywords: ['files', 'tree', 'explorer', '文件树'],
+        run: () => {
+          wbPanels.setRightCollapsed(false);
+          wbPanels.activateTab('files');
+        },
+      },
+      {
+        id: 'panel.changes',
+        label: '切换到「变更 & Diff」面板',
+        group: '面板',
+        keywords: ['changes', 'git', 'diff', '补丁'],
+        run: () => {
+          wbPanels.setRightCollapsed(false);
+          wbPanels.activateTab('changes');
+        },
+      },
+      {
+        id: 'panel.trace',
+        label: '切换到「执行迹线」面板',
+        group: '面板',
+        keywords: ['trace', 'trajectory', 'cost', '成本', '迹线'],
+        run: () => {
+          wbPanels.setRightCollapsed(false);
+          wbPanels.activateTab('trace');
+        },
+      },
+      {
+        id: 'panel.ops',
+        label: '切换到「终端 & 服务」面板',
+        group: '面板',
+        keywords: ['ops', 'terminal', 'services', '终端', '服务槽'],
+        run: () => {
+          wbPanels.setRightCollapsed(false);
+          wbPanels.activateTab('ops');
+        },
+      },
+      {
+        id: 'verify.run',
+        label: '运行工程校验',
+        group: '工程',
+        keywords: ['verify', 'test', 'lint', 'typecheck', '校验'],
+        run: () => {
+          wbPanels.setRightCollapsed(false);
+          wbPanels.activateTab('ops');
+          vscode.postMessage({ kind: 'web.verify.run' });
+        },
+      },
+      {
+        id: 'trace.export.md',
+        label: '导出执行轨迹 (Markdown)',
+        group: '导出',
+        keywords: ['export', 'markdown', 'md', 'trace', '轨迹'],
+        run: () => {
+          vscode.postMessage({
+            kind: 'web.trace.export',
+            format: 'markdown',
+            sessionId: ctx.state.currentSessionId,
+          });
+        },
+      },
+      {
+        id: 'trace.export.json',
+        label: '导出执行轨迹 (JSON)',
+        group: '导出',
+        keywords: ['export', 'json', 'trace', '轨迹'],
+        run: () => {
+          vscode.postMessage({
+            kind: 'web.trace.export',
+            format: 'json',
+            sessionId: ctx.state.currentSessionId,
+          });
+        },
+      },
+      {
+        id: 'settings.open',
+        label: '打开模型与规则设置',
+        group: '设置',
+        keywords: ['settings', 'model', 'api', '配置', '模型'],
+        run: () => {
+          api.openSheet('settings');
+        },
+      },
+      {
+        id: 'worktree.toggle',
+        label: ctx.state.worktreeModeEnabled ? '关闭隔离 Worktree 模式' : '开启隔离 Worktree 模式',
+        group: '工程',
+        keywords: ['worktree', 'git', 'isolate', '隔离'],
+        run: () => {
+          api.setWorktreeMode(!ctx.state.worktreeModeEnabled);
+        },
+      },
+    ],
+    onClose: () => {
+      if (dom.inputEl && typeof dom.inputEl.focus === 'function') {
+        dom.inputEl.focus();
+      }
+    },
+  });
+  api.commandPalette = cmdPalette;
 
   // 覆写 openWebDiff：优先走右栏内联审阅，仅当右栏容器不存在时回落弹窗
   const fallbackOpenWebDiff = api.openWebDiff;
@@ -135,6 +275,13 @@ import { createWorkbenchPanels } from '../src/webview/workbenchPanels.js';
   if (btnNew) {
     btnNew.addEventListener('click', () => {
       vscode.postMessage({ kind: 'session.new', worktree: !!ctx.state.worktreeModeEnabled });
+    });
+  }
+
+  const btnCmdPalette = document.getElementById('btn-cmd-palette');
+  if (btnCmdPalette) {
+    btnCmdPalette.addEventListener('click', () => {
+      cmdPalette.toggle();
     });
   }
 
@@ -361,6 +508,10 @@ import { createWorkbenchPanels } from '../src/webview/workbenchPanels.js';
   // Esc：优先关闭浮层，其次停止正在进行的会话
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
+    if (cmdPalette.isOpen()) {
+      cmdPalette.close();
+      return;
+    }
     if (api.isWebDiffOpen && api.isWebDiffOpen()) {
       api.closeWebDiff();
       return;
@@ -444,7 +595,10 @@ import { createWorkbenchPanels } from '../src/webview/workbenchPanels.js';
         method.startsWith('web.') ||
         method === 'todo.updated' ||
         method === 'subagent.started' ||
-        method === 'subagent.ended'
+        method === 'subagent.ended' ||
+        method === 'tool.started' ||
+        method === 'tool.output.delta' ||
+        method === 'tool.executed'
       ) {
         wbPanels.handleWorkbenchEvent(method, msg.params);
       }

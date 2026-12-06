@@ -43,6 +43,7 @@ function buildWorkbenchDom() {
           <button class="wb-tab-btn active" data-tab="files" type="button">文件</button>
           <button class="wb-tab-btn" data-tab="changes" type="button">变更</button>
           <button class="wb-tab-btn" data-tab="trace" type="button">迹线</button>
+          <button class="wb-tab-btn" data-tab="ops" type="button">终端 &amp; 服务</button>
         </div>
         <section id="wb-pane-files">
           <button id="wb-btn-fs-refresh" type="button">刷新</button>
@@ -65,6 +66,15 @@ function buildWorkbenchDom() {
         </section>
         <section id="wb-pane-trace" hidden>
           <div id="wb-cost-cards"></div>
+        </section>
+        <section id="wb-pane-ops" hidden>
+          <button id="wb-btn-verify-run" type="button">运行校验</button>
+          <button id="wb-btn-term-clear" type="button">清空</button>
+          <div id="wb-terminal-log"></div>
+          <button id="wb-btn-services-refresh" type="button">刷新</button>
+          <button id="wb-btn-export-md" type="button">导出 MD</button>
+          <button id="wb-btn-export-json" type="button">导出 JSON</button>
+          <div id="wb-services-list"></div>
         </section>
       </aside>
     </div>
@@ -602,5 +612,181 @@ describe('任务进度清单条（#wb-todo-bar）与子代理状态', () => {
     });
     expect(ended).toBe(true);
     expect(badge.hidden).toBe(true);
+  });
+});
+
+describe('Tab 4：终端 & 服务（受控工程终端、服务槽与轨迹导出）', () => {
+  it('切到 ops Tab 时自动请求 web.services.status 并显示面板', () => {
+    const { ctx, posted } = makeCtx();
+    const panels = createWorkbenchPanels(ctx);
+
+    const opsTab = document.querySelector('.wb-tab-btn[data-tab="ops"]');
+    opsTab.click();
+
+    expect(panels.getActiveTab()).toBe('ops');
+    expect(document.getElementById('wb-pane-ops').hidden).toBe(false);
+    expect(document.getElementById('wb-pane-files').hidden).toBe(true);
+    expect(posted).toContainEqual({ kind: 'web.services.status' });
+  });
+
+  it('聚合 bash_execute / verify_checks 流式输出块，忽略只读工具并支持清空', () => {
+    const { ctx } = makeCtx();
+    const panels = createWorkbenchPanels(ctx);
+
+    // 非终端工具被忽略
+    expect(panels.handleWorkbenchEvent('tool.started', { tool: 'read_file', callId: 'c0' })).toBe(
+      false,
+    );
+
+    // bash_execute 流式聚合
+    expect(
+      panels.handleWorkbenchEvent('tool.started', {
+        tool: 'bash_execute',
+        callId: 'c1',
+        input: { command: 'npm test' },
+      }),
+    ).toBe(true);
+    expect(
+      panels.handleWorkbenchEvent('tool.output.delta', {
+        tool: 'bash_execute',
+        callId: 'c1',
+        delta: 'PASS src/a.test.ts\n',
+      }),
+    ).toBe(true);
+    expect(
+      panels.handleWorkbenchEvent('tool.output.delta', {
+        tool: 'bash_execute',
+        callId: 'c1',
+        delta: 'PASS src/b.test.ts\n',
+      }),
+    ).toBe(true);
+    expect(
+      panels.handleWorkbenchEvent('tool.executed', {
+        tool: 'bash_execute',
+        callId: 'c1',
+        ok: true,
+        durationMs: 420,
+      }),
+    ).toBe(true);
+
+    const logEl = document.getElementById('wb-terminal-log');
+    const entries = logEl.querySelectorAll('.wb-term-entry');
+    expect(entries).toHaveLength(1);
+    expect(entries[0].querySelector('.wb-term-cmd').textContent).toBe('npm test');
+    expect(entries[0].querySelector('.wb-term-body').textContent).toBe(
+      'PASS src/a.test.ts\nPASS src/b.test.ts\n',
+    );
+    expect(entries[0].querySelector('.wb-term-badge').textContent).toBe('通过');
+    expect(entries[0].querySelector('.wb-term-dur').textContent).toBe('420ms');
+
+    // 点击清空复位终端
+    document.getElementById('wb-btn-term-clear').click();
+    expect(logEl.querySelectorAll('.wb-term-entry')).toHaveLength(0);
+    expect(logEl.querySelector('.wb-pane-empty')).not.toBeNull();
+  });
+
+  it('点击运行校验发送 web.verify.run，收到 web.verify.result 渲染各项结果并恢复按钮', () => {
+    const { ctx, posted } = makeCtx();
+    const panels = createWorkbenchPanels(ctx);
+
+    const btnVerify = /** @type {HTMLButtonElement} */ (
+      document.getElementById('wb-btn-verify-run')
+    );
+    btnVerify.click();
+    expect(btnVerify.disabled).toBe(true);
+    expect(posted).toContainEqual({ kind: 'web.verify.run' });
+
+    const handled = panels.handleWorkbenchEvent('web.verify.result', {
+      ok: false,
+      digest: '1 passed, 1 failed',
+      results: [
+        {
+          name: 'typecheck',
+          command: 'npm run typecheck',
+          ok: true,
+          output: '0 errors',
+          durationMs: 850,
+        },
+        {
+          name: 'danger',
+          command: 'rm -rf tmp',
+          ok: false,
+          output: '非安全只读/验证命令，已拒绝在工作台一键直跑',
+          durationMs: 0,
+        },
+      ],
+    });
+    expect(handled).toBe(true);
+    expect(btnVerify.disabled).toBe(false);
+
+    const entries = document.querySelectorAll('#wb-terminal-log .wb-term-entry');
+    expect(entries).toHaveLength(2);
+    expect(entries[0].dataset.status).toBe('ok');
+    expect(entries[1].dataset.status).toBe('fail');
+    expect(entries[1].textContent).toContain('非安全只读/验证命令');
+  });
+
+  it('渲染 web.services.status 扩展槽、校验项、沙箱状态与警告，并支持导出轨迹', () => {
+    const { ctx, posted } = makeCtx({ currentSessionId: 'sess-42' });
+    const panels = createWorkbenchPanels(ctx);
+
+    const handled = panels.handleWorkbenchEvent('web.services.status', {
+      workspaceRoot: 'D:\\repo\\demo',
+      harnessConfigSource: 'D:\\repo\\demo\\.codehelm\\harness.json',
+      harnessWarnings: ['protectedPaths 包含空项'],
+      verifyCommands: [{ name: 'test', command: 'npm test', source: 'package.json' }],
+      sandboxMode: 'seatbelt',
+      sandboxWarnings: [],
+      worktreeSupported: true,
+      agent: 'deepseek',
+      model: 'deepseek-chat',
+      slots: [
+        { name: 'tools', label: '内置工具与校验槽', status: 'ready', count: 11 },
+        { name: 'verify', label: '工程校验槽', status: 'ready', count: 1 },
+      ],
+    });
+    expect(handled).toBe(true);
+
+    const listEl = document.getElementById('wb-services-list');
+    expect(listEl.textContent).toContain('seatbelt');
+    expect(listEl.textContent).toContain('支持');
+    expect(listEl.textContent).toContain('内置工具与校验槽');
+    expect(listEl.textContent).toContain('npm test');
+    expect(listEl.textContent).toContain('protectedPaths 包含空项');
+    expect(listEl.querySelectorAll('.wb-svc-slot')).toHaveLength(2);
+
+    // 导出按钮发送 web.trace.export
+    document.getElementById('wb-btn-export-md').click();
+    document.getElementById('wb-btn-export-json').click();
+    expect(posted).toContainEqual({
+      kind: 'web.trace.export',
+      format: 'markdown',
+      sessionId: 'sess-42',
+    });
+    expect(posted).toContainEqual({
+      kind: 'web.trace.export',
+      format: 'json',
+      sessionId: 'sess-42',
+    });
+
+    // 收到 web.trace.exported 触发 Blob 下载
+    const createUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:mock-trace');
+    const revokeUrl = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+
+    expect(
+      panels.handleWorkbenchEvent('web.trace.exported', {
+        format: 'json',
+        filename: 'trace-sess-42.json',
+        content: '{"records":[]}',
+      }),
+    ).toBe(true);
+    expect(createUrl).toHaveBeenCalledTimes(1);
+    expect(clickSpy).toHaveBeenCalledTimes(1);
+    expect(revokeUrl).toHaveBeenCalledWith('blob:mock-trace');
+
+    createUrl.mockRestore();
+    revokeUrl.mockRestore();
+    clickSpy.mockRestore();
   });
 });
