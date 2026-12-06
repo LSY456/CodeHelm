@@ -4,8 +4,8 @@
 
 | 版本 | 支持状态 |
 | --- | --- |
-| `1.2.x` | ✅ 活跃支持 |
-| `1.0.x` | ⚠️ 仅限安全修复 |
+| `1.3.x` | ✅ 活跃支持 |
+| `1.2.x` | ⚠️ 仅限安全修复 |
 
 ## 安全模型与信任边界
 
@@ -57,12 +57,20 @@
      因此它无法改写工具白名单、路径护栏或审批策略——记忆影响的是措辞偏好，不是权限。
    - 读盘失败（JSON 损坏）保留内存中已有条目并记日志，一次读坏不会静默清空用户批准过的偏好。
 10. **免审批白名单（信任记忆）只有两种粒度**：点「批准并记住」时不存命令全文，而是存「程序 + 首个参数」
-   的 prefix 模板（`npm run build` → `npm run`）；**高危程序**（`rm`/`del`/`format`/`kill`/`chmod`…）与
-   **任何复合命令**（`&&`、`;`、`|`、`$()`、重定向、换行）只存整条 exact —— 连接符能在前缀之后追加
-   任意命令，放行一次就等于关掉此后的审批。
-   判定高危前程序名先**规范化**：取路径最后一段、剥掉尾部点与空格、剥掉 `.exe/.com/.cmd/.bat`、统一
-   小写、引号开头的按成对引号取 —— 这样 `/bin/rm`、`rm.exe`、`DEL.CMD`、`'rm'` 与 `rm` 同等对待，
+   的 prefix 模板（`npm run build` → `npm run`）；**高危程序**（`rm`/`del`/`format`/`kill`/`chmod`…）、
+   **34 个解释器与命令包装器**（`INTERPRETER_PROGRAMS`，含 `sh`/`bash`/`cmd`/`powershell`/`pwsh`/`node`/
+   `python`/`env`/`xargs`/`sudo` 等）以及**任何复合命令**（`&&`、`;`、`|`、`$()`、重定向、换行）只存整条
+   exact —— 连接符或解释器内联代码可在前缀后执行任意逻辑，放行一次等于绕过后续审批。
+   判定前程序名先**规范化**：取路径最后一段、剥掉尾部点与空格、剥掉 `.exe/.com/.cmd/.bat`、统一
+   小写、引号开头的按成对引号取 —— 这样 `/bin/rm`、`rm.exe`、`DEL.CMD`、`PY.EXE` 与原名同等对待，
    不会因为写法变形而漏掉分级。规范化只会让判定更严，规则模板仍用原始 token，旧 `trust.json` 无需迁移。
+11. **独立本地 Web 网关安全护栏（`src/daemon/webGateway.ts`）**：
+    - 仅绑定 `127.0.0.1` 随机端口；全部 HTTP 与 WebSocket 请求强制校验回环 `Host` 白名单，防御 DNS Rebinding。
+    - 首次访问需凭一次性 24 字节随机 `ticket`（常量时间比对，使用后立即失效，重放返 401）换取 `HttpOnly; SameSite=Strict` 会话 Cookie。
+    - WebSocket 升级执行 `Host` + 回环 `Origin` + 会话 `Cookie` 三重门禁；静态页面下发严格 CSP（`default-src 'none'`、nonce 脚本/样式、`connect-src` 锁定本端口、`frame-ancestors 'none'`、`Referrer-Policy: no-referrer`）。
+    - 独立用户配置 `~/.codehelm/config.json` 按平台收紧可读范围（POSIX `0600` / Windows DACL）。
+12. **只读调研子代理隔离（`spawn_subagent`）**：硬性 depth=1，工具清单仅暴露 `read_file`/`list_dir`/`grep`/`glob`/`repo_map`，不含写盘、命令执行或递归子代理工具；白名单外调用一律 fail-closed 拒绝，并支持 `AbortSignal` 随时中止。
+13. **工作台一键校验双重门控与受保护路径标注**：`web.verify.run` 执行前逐条强制同时通过 `evaluateCommandPolicy`（内置高危拒绝）与 `isDevModeAutoApprovable`（严格非复合只读/验证命令白名单），不满足则拒绝直跑并提示回对话审批；`.codehelm/harness.json` 与 `contextFiles` 读盘均受 canonical 路径护栏与单文件 64 KB 上限约束，`protectedPaths` 命中文件在补丁审查卡显式标注 `[受保护路径]`。
 
 ## 已知残余风险（诚实披露）
 

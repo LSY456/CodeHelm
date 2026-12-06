@@ -160,6 +160,9 @@ jobs:
       - name: Protocol second-implementation smoke（Python daemon）
         run: npm run smoke:protocol -- --require
 
+      - name: Standalone Web Workbench E2E smoke
+        run: npm run smoke:web
+
   integration:
     name: integration test（vscode extension host）
     needs: test

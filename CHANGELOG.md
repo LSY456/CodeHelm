@@ -5,21 +5,35 @@
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-06
+
 ### 新增
 
-- **Web 工作台入口剥离与 `services.list` 运行时快照（Plan A 瘦身）**（`src/daemon/webMain.ts`、`src/daemon/index.ts`、`shared/protocol.ts`、`scripts/smokeWeb.js`）：把 `--web` 模式从 daemon 入口剥离为独立入口 `node out/web/server.js`（`npm run web` / `web:open` 同步改写；旧 `--web` 参数给出迁移提示后退出），daemon 打包体积随之回落；新增 `services.list` RPC，暴露核心服务与 ToolSlot / ContextSlot / LifecycleHookSlot 快照及健康状态，`web.services.status` 改为读取实时注册表（对不支持该方法的 daemon 优雅降级）；新增 `npm run smoke:web` 端到端冒烟（票据换 Cookie、DNS-Rebinding 防护、严格 CSP、WS 三重门禁、完整会话流、轨迹导出），并纳入 `check:runtime` 由 CI 执行。
-- **服务注册表与三类扩展槽、命令面板与受控校验终端（Spec 007）**（`src/daemon/serviceRegistry.ts`、`src/webview/commandPalette.js`、`src/daemon/webBridge.ts`、`web/`）：新增运行时服务容器 `ServiceRegistry`（注册 / 查询 / 逆序释放）与三类隔离扩展槽——`ToolSlot`（可插拔工具定义与执行器）、`ContextSlot`（按优先级排序、带字符预算与异常隔离的上下文提供者）、`LifecycleHookSlot`（工具与会话生命周期钩子，异常只降级为告警、不阻断主循环）；Web 工作台新增 `Ctrl+K` / `Cmd+K` 全局命令面板（模糊过滤、方向键选中、`Enter` 执行）与受控工程终端，新增 `web.services.status` / `web.verify.run` / `web.trace.export` 三条 RPC，可把执行轨迹按需导出为 JSON 或 Markdown。
-- **Harness 运行时：结构化任务清单、只读调研子代理与工程校验闭环（Spec 006）**（`src/daemon/todoState.ts`、`src/daemon/subagent.ts`、`src/daemon/harnessVerify.ts`、`src/daemon/harnessConfig.ts`）：新增 `todo_write` 维护 `pending` / `in_progress` / `completed` / `cancelled` 四态任务清单（上限 30 项、单条 200 字符），并在上下文压缩后以紧凑 Markdown 重新注入未完成项，避免长会话丢失子目标；新增 `spawn_subagent` 提供 depth=1 只读调研子代理，工具清单硬性限定为 `read_file` / `list_dir` / `grep` / `glob` / `repo_map`，白名单外调用 fail-closed 拒绝，支持 `AbortSignal` 中止与摘要截断；新增 `verify_checks` 优先读取配置、否则按 `package.json` / `Cargo.toml` / `go.mod` / `pyproject.toml` 自动探测校验命令，逐条走同一命令策略与审批门控，输出 PASS/FAIL 紧凑摘要（失败项仅保留末尾 35 行）；支持 `.codehelm/harness.json` 配置轮次上限、压缩模式、校验命令、受保护路径与 `contextFiles` 上下文注入，配置损坏或越界一律安全降级并显式告警。
-- **独立三栏本地 Web Harness 工作台与用户级配置闭环（Spec 005）**（`out/web/`、`src/daemon/userConfig.ts`、`src/webview/workbenchPanels.js`、`npm run web:open`）：将独立 Web 工作台构建分包至 `out/web/`（由 `.vscodeignore` 与包守卫排除出 VSIX，VS Code 插件体积零增长）；打造左（工作区与常驻会话搜索）/中（对话与 Copilot 输入区）/右（懒加载文件树与预览、Git 变更与内联 Diff 审阅、实时 Token 与缓存命中率看板）三栏工程界面；新增 `~/.codehelm/config.json`（POSIX `0600` / Windows DACL 加固）独立模型配置持久化，支持通过扩展后的 `model.update` 免重启热切换至真实模型模式。
-- **前端 Transport 抽象与独立本地 Web 工作台原型（Spec 004）**（`src/webview/transport.js`、`src/webview/webDiff.js`、`src/daemon/webGateway.ts`、`src/daemon/webBridge.ts`、`npm run web`）：抽离统一 `PanelTransport` 接口，前端一套 UI 同时兼容 VS Code `postMessage` 与浏览器同源 `WebSocket`；新增独立 `127.0.0.1` 本地 Web 安全网关（Host 防 DNS Rebinding、一次性 `ticket` 换 `HttpOnly; SameSite=Strict` 会话 Cookie、WS 升级三重校验、严格 CSP）及零依赖轻量行级 Diff 审阅浮层与宽屏自适应布局，可通过 `npm run web`（或 `node out/daemon/index.js --web`）脱离 VS Code 在浏览器直接打开本地工作台。
-- **`apply_patch` 多块原子编辑与失配诊断**（`src/daemon/multiPatch.ts`）：支持单文件 `edits: [{ search, replace, replaceAll? }]` 原子多块替换（向后兼容旧 `search`/`replace` 参数），自动兼容 CRLF/LF 并按原文件主换行符写回；重复命中报告所有行号，失配时返回最接近行号及 ±2 行上下文片段，任一块失败整体不产出半截补丁。
-- **`bash_execute` 实时流式输出与取消联动**（`tool.output.delta`、`src/daemon/tools.ts`、`src/webview/messages.js`）：命令执行期间按 120ms 节流推送经 `redactSecrets` 脱敏的 `stdout`/`stderr` 增量，在过程面板内实时滚屏展示（保留尾部 4000 字符），并支持 `AbortSignal` 提前终止整棵进程树。
-- **真实 Token 用量与提示词缓存统计**（`src/daemon/model.ts`、`src/usageSummary.ts`）：默认开启 OpenAI `stream_options.include_usage`（遇到不兼容的 400/422 端点自动降级关闭并重试）及 Anthropic `message_start` / `message_delta` 解析；精确记录与汇总缓存命中数（`estimated: false` / `cached`），状态行用量提示自动区分精确值与估算值。
-- **`/` 斜杠命令与历史会话检索 / Markdown 导出**（`src/webview/slashCommands.js`、`src/webview/history.js`、`src/webviewPanel.ts`）：支持 `/plan`、`/dev`、`/compact`、`/clear`、`/rollback`、`/rules`、`/export` 补全与发送拦截（含 `/plan <任务>` / `/dev <任务>` 单轮临时模式覆盖）；历史面板新增实时关键词检索框 `#history-search` 与一键导出 Markdown 文档入口。
+- **多块原子补丁、命令流式输出、真实 Token 统计与 `/` 斜杠命令（Spec 003）**（`src/daemon/multiPatch.ts`、`src/daemon/tools.ts`、`src/daemon/model.ts`、`src/webview/slashCommands.js`）：
+  - `apply_patch` 支持单文件 `edits: [{ search, replace, replaceAll? }]` 多块原子替换（兼容旧单块参数），自动保持 CRLF/LF，失配输出最接近行号与上下文片段，任一块失败整体不产补丁；
+  - `bash_execute` 按 120ms 节流推送脱敏后的 `tool.output.delta` 实时流式输出（尾部保留 4000 字符），联动 `AbortSignal` 终止进程树；
+  - 默认启用 OpenAI `stream_options.include_usage`（遇不兼容 400/422 端点自动降级重试）与 Anthropic 用量解析，精确统计真实 Token 与提示词缓存命中（`estimated: false` / `cached`）；
+  - 新增 `/plan` `/dev` `/compact` `/clear` `/rollback` `/rules` `/export` 斜杠命令（支持 `/plan <任务>` / `/dev <任务>` 单轮覆盖）及历史会话实时搜索与 Markdown 导出。
+- **独立三栏本地 Web Harness 工作台与配置闭环（Spec 004 / Spec 005）**（`src/webview/transport.js`、`src/daemon/webGateway.ts`、`src/daemon/webBridge.ts`、`src/daemon/userConfig.ts`、`out/web/`）：
+  - 抽离统一 `PanelTransport` 适配层，一套前端同时运行于 VS Code `postMessage` 与浏览器同源 `WebSocket`；独立工作台产物分包至 `out/web/`（排除出 VSIX，插件体积零增长）；
+  - 提供仅绑定 `127.0.0.1` 的本地安全网关（防 DNS Rebinding Host 校验、一次性 `ticket` 换 `HttpOnly; SameSite=Strict` Cookie、WS Host+Origin+Cookie 三重门禁、严格 CSP）及左（动态工作区切换与会话检索）/中（对话与输入）/右（懒加载文件树与预览、Git 内联 Diff、实时用量看板）三栏工程界面；
+  - 模型与主题配置持久化至 `~/.codehelm/config.json`（POSIX `0600` / Windows DACL 加固），支持扩展版 `model.update` 免重启热切换。
+- **Harness 工程运行时：任务清单、只读子代理与校验闭环（Spec 006）**（`src/daemon/todoState.ts`、`src/daemon/subagent.ts`、`src/daemon/harnessVerify.ts`、`src/daemon/harnessConfig.ts`）：
+  - 新增 `todo_write` 与 `todo.updated` 事件维护四态任务清单（≤30 项、单条 ≤200 字符），上下文压缩后自动保留未完成项；
+  - 新增 `spawn_subagent` 与 `subagent.started`/`subagent.ended` 事件，提供 depth=1 只读隔离调研子代理（硬限定 5 个只读工具，白名单外 fail-closed 拒绝）；
+  - 新增 `verify_checks` 优先读 `.codehelm/harness.json` 配置、否则自动探测 `package.json`/`Cargo.toml`/`go.mod`/`pyproject.toml`，逐条经命令策略与审批门控执行并输出紧凑 PASS/FAIL 摘要（失败保留末尾 35 行）；
+  - 支持 `.codehelm/harness.json` 配置 `verify`/`protectedPaths`/`contextFiles`/`maxToolRounds`/`maxSessionTokens`/`compactionMode`，损坏或越界安全降级并告警。
+- **服务化扩展槽、命令面板、终端与服务面板及轨迹导出（Spec 007）**（`src/daemon/serviceRegistry.ts`、`src/webview/commandPalette.js`、`web/`）：
+  - 新增 `ServiceRegistry` 运行时服务容器及 `ToolSlot` / `ContextSlot` / `LifecycleHookSlot` 三类异常隔离扩展槽；
+  - 工作台新增 `Ctrl+K`/`Cmd+K` 全局命令面板与「终端 & 服务」面板，新增 `web.services.status` / `web.verify.run`（双重安全门控）/ `web.trace.export`（JSON/Markdown 轨迹导出）。
+- **独立入口瘦身、`services.list` 实时闭环、双端对齐与 CI `smoke:web` 门禁**（`src/daemon/webMain.ts`、`shared/protocol.ts`、`scripts/smokeWeb.js`、`.github/workflows/ci.yml`）：
+  - 剥离独立 Web 入口为 `node out/web/server.js`（`npm run web` / `web:open` 同步更新，旧 `--web` 参数提示迁移），显著收紧 daemon 打包体积；
+  - 新增 `services.list` RPC 暴露实时 `ServiceRegistry` 快照，`web.services.status` 对接实时注册表并兼容外部 daemon 降级；
+  - VS Code 侧边栏与 Web 工作台双端对齐 Commit Graph 迹线与 Todo/Subagent 展示；新增 `npm run smoke:web` 端到端冒烟并纳入 CI `test` 门禁。
 
 ### 安全
 
-- **解释器/包装器免审批白名单降级为精确匹配**（`src/daemon/trust.ts`、`SECURITY.md`）：将 `sh`/`bash`/`zsh`/`cmd`/`powershell`/`pwsh`/`node`/`python`/`env`/`xargs`/`sudo` 等 34 个解释器与包装器纳入 `INTERPRETER_PROGRAMS`，命中后强制只生成整条 `exact` 信任规则，封堵「批准一条 `sh -c ...` 后所有任意内联命令免审批」的白名单放大风险。
+- **解释器/包装器免审批白名单降级为精确匹配**（`src/daemon/trust.ts`、`SECURITY.md`）：将 `sh`/`bash`/`zsh`/`cmd`/`powershell`/`pwsh`/`node`/`python`/`env`/`xargs`/`sudo` 等 34 个解释器与包装器纳入 `INTERPRETER_PROGRAMS`，命中后强制只生成整条 `exact` 规则，封堵内联代码免审批放大风险。
 
 ## [1.2.0] - 2026-12-01
 

@@ -2840,3 +2840,156 @@ describe('Spec 004：轻量 Diff 审阅浮层与浏览器宽屏主题契约', ()
     expect(css).toContain('body.vscode-high-contrast');
   });
 });
+
+describe('VS Code 侧边栏双端对齐：任务进度条、子代理徽标与迹线着色', () => {
+  const css = readFileSync(path.join(repoRoot, 'media', 'webview.css'), 'utf8');
+
+  it('todo.updated 渲染进度摘要/四类状态、支持折叠切换并在空列表时自动隐藏', () => {
+    emitRaw({ kind: 'session.reset', sessionId: 'sess_todo_parity', reason: 'new' });
+
+    const bar = document.getElementById('wb-todo-bar');
+    const toggle = document.getElementById('wb-todo-toggle');
+    const summary = document.getElementById('wb-todo-summary');
+    const active = document.getElementById('wb-todo-active');
+    const list = document.getElementById('wb-todo-list');
+
+    expect(bar).not.toBeNull();
+    expect(bar.hidden).toBe(true);
+    expect(list.hidden).toBe(true);
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+
+    emitEvent('todo.updated', {
+      todos: [
+        { id: 't1', content: '调研现有模块', status: 'completed' },
+        { id: 't2', content: '实现 <script>alert(1)</script> 进度条', status: 'in_progress' },
+        { id: 't3', content: '补充单测', status: 'pending' },
+        { id: 't4', content: '废弃旧方案', status: 'cancelled' },
+      ],
+    });
+
+    expect(bar.hidden).toBe(false);
+    expect(summary.textContent).toBe('任务进度 1/4');
+    expect(active.textContent).toBe('实现 <script>alert(1)</script> 进度条');
+    expect(list.querySelector('script')).toBeNull();
+
+    const items = [...list.querySelectorAll('.wb-todo-item')];
+    expect(items).toHaveLength(4);
+    expect(items.map((el) => el.dataset.status)).toEqual([
+      'completed',
+      'in_progress',
+      'pending',
+      'cancelled',
+    ]);
+
+    // 点击头部按钮展开与收起，子节点不被覆盖
+    toggle.click();
+    expect(list.hidden).toBe(false);
+    expect(bar.classList.contains('expanded')).toBe(true);
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    expect(document.getElementById('wb-todo-summary')).toBe(summary);
+
+    toggle.click();
+    expect(list.hidden).toBe(true);
+    expect(bar.classList.contains('expanded')).toBe(false);
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+
+    // 空列表时隐藏并清空
+    emitEvent('todo.updated', { todos: [] });
+    expect(bar.hidden).toBe(true);
+    expect(list.hidden).toBe(true);
+    expect(list.querySelectorAll('.wb-todo-item')).toHaveLength(0);
+  });
+
+  it('subagent.started / subagent.ended 正确更新徽标并在有/无任务时联动任务栏可见性', () => {
+    emitRaw({ kind: 'session.reset', sessionId: 'sess_subagent_parity', reason: 'new' });
+
+    const bar = document.getElementById('wb-todo-bar');
+    const badge = document.getElementById('wb-subagent-badge');
+
+    // 无 todo 时收到 subagent.started：展示栏位与徽标
+    emitEvent('subagent.started', {
+      subagentId: 'sa-1',
+      task: '检索核心事件路由实现',
+      focusPath: 'src/webview',
+    });
+    expect(bar.hidden).toBe(false);
+    expect(badge.hidden).toBe(false);
+    expect(badge.textContent).toContain('子代理:');
+    expect(badge.textContent).toContain('检索核心事件路由实现');
+
+    // 多子代理并发时附带计数
+    emitEvent('subagent.started', {
+      subagentId: 'sa-2',
+      task: '核对主题语义变量',
+    });
+    expect(badge.textContent).toContain('(2)');
+
+    // 结束一个后剩余一个仍显示
+    emitEvent('subagent.ended', { subagentId: 'sa-2', ok: true });
+    expect(badge.hidden).toBe(false);
+    expect(badge.textContent).not.toContain('(2)');
+
+    // 全部结束且无 todo 时自动隐藏整条栏位
+    emitEvent('subagent.ended', { subagentId: 'sa-1', ok: true });
+    expect(badge.hidden).toBe(true);
+    expect(bar.hidden).toBe(true);
+
+    // 有 todo 时子代理结束后保留任务栏、仅隐藏徽标
+    emitEvent('todo.updated', {
+      todos: [{ id: 't1', content: '执行回归校验', status: 'in_progress' }],
+    });
+    emitEvent('subagent.started', { subagentId: 'sa-3', task: '检查 CSS 兼容' });
+    expect(badge.hidden).toBe(false);
+    emitEvent('subagent.ended', { subagentId: 'sa-3', ok: true });
+    expect(badge.hidden).toBe(true);
+    expect(bar.hidden).toBe(false);
+  });
+
+  it('session.reset 清空任务条与子代理徽标，且 subagent / verify 迹线按语义渲染与着色', () => {
+    emitRaw({ kind: 'session.reset', sessionId: 'sess_reset_parity', reason: 'new' });
+
+    const bar = document.getElementById('wb-todo-bar');
+    const badge = document.getElementById('wb-subagent-badge');
+    const list = document.getElementById('wb-todo-list');
+
+    emitEvent('todo.updated', {
+      todos: [{ id: 't1', content: '待重置任务', status: 'in_progress' }],
+    });
+    emitEvent('subagent.started', { subagentId: 'sa-reset', task: '运行中子代理' });
+    expect(bar.hidden).toBe(false);
+    expect(badge.hidden).toBe(false);
+
+    // session.reset 必须一并清空任务条与子代理状态
+    emitRaw({ kind: 'session.reset', sessionId: 'sess_after_reset', reason: 'new' });
+    expect(bar.hidden).toBe(true);
+    expect(badge.hidden).toBe(true);
+    expect(list.querySelectorAll('.wb-todo-item')).toHaveLength(0);
+
+    // subagent / verify 迹线渲染与语义样式校验
+    emitEvent('trajectory.record', {
+      step: 1,
+      kind: 'subagent',
+      detail: '子代理调研完成',
+      durationMs: 320,
+    });
+    emitEvent('trajectory.record', {
+      step: 2,
+      kind: 'verify',
+      detail: 'npm run typecheck 通过',
+      ok: true,
+      durationMs: 850,
+    });
+
+    const subagentKind = document.querySelector("#trajectory .traj-kind[data-kind='subagent']");
+    const verifyKind = document.querySelector("#trajectory .traj-kind[data-kind='verify']");
+    expect(subagentKind).not.toBeNull();
+    expect(subagentKind.textContent).toBe('子代理');
+    expect(verifyKind).not.toBeNull();
+    expect(verifyKind.textContent).toBe('验证');
+
+    expect(css).toMatch(/\.traj-kind\[data-kind='subagent'\]\s*\{[^}]*var\(--/);
+    expect(css).toMatch(/\.traj-kind\[data-kind='verify'\]\s*\{[^}]*var\(--/);
+    expect(css).toContain('.wb-todo-bar');
+    expect(css).toContain('.wb-subagent-badge');
+  });
+});
