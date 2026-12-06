@@ -13,21 +13,11 @@
  * Token 优先取环境变量 CODEHELM_DAEMON_TOKEN，其次 --token 参数。
  * 端口就绪后向 stdout 输出一行 `CODEHELM_DAEMON_PORT=<port>`，便于父进程捕获。
  */
-import * as cp from 'child_process';
-import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 import { startDaemonServer } from './server';
 import { attachStreamLog } from './logFile';
 import { codehelmDirPath, ensureCodeHelmDir } from '../../shared/codehelmDir';
-import { startWebGateway, WebGatewayHandle } from './webGateway';
-import { attachWebBridge } from './webBridge';
-import {
-  loadRecentWorkspaces,
-  loadUserConfig,
-  recordRecentWorkspace,
-  saveUserConfig,
-} from './userConfig';
 
 interface CliArgs {
   port: number;
@@ -47,14 +37,8 @@ interface CliArgs {
   fakeModel: boolean;
   /** C2：日志落盘路径（缺省 <workspace>/.codehelm/logs/daemon.log） */
   logFile: string;
-  /** Spec 004：启用独立本地 Web 工作台网关（默认关闭） */
+  /** 仅用于识别旧的 `--web` 参数并引导用户改用独立入口 out/web/server.js */
   web: boolean;
-  /** Spec 004：本地 Web 工作台端口（默认 0 随机） */
-  webPort: number;
-  /** Spec 004：自定义静态资源目录（默认优先 ../web，回落 ../media） */
-  webMediaDir?: string;
-  /** Spec 005：启动本地 Web 工作台后自动打开系统默认浏览器 */
-  openBrowser: boolean;
 }
 
 function parseArgs(argv: string[]): CliArgs {
@@ -68,8 +52,6 @@ function parseArgs(argv: string[]): CliArgs {
     fakeModel: false,
     logFile: '',
     web: false,
-    webPort: 0,
-    openBrowser: false,
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -109,45 +91,21 @@ function parseArgs(argv: string[]): CliArgs {
       case '--web':
         args.web = true;
         break;
-      case '--web-port':
-        args.webPort = Number(next());
-        break;
-      case '--web-media-dir':
-        args.webMediaDir = next();
-        break;
-      case '--open':
-        args.openBrowser = true;
-        break;
     }
   }
   return args;
 }
 
-function openExternalUrl(url: string): void {
-  try {
-    if (process.platform === 'win32') {
-      const child = cp.spawn('cmd', ['/c', 'start', '', url], {
-        detached: true,
-        stdio: 'ignore',
-        windowsHide: true,
-      });
-      child.unref();
-    } else if (process.platform === 'darwin') {
-      const child = cp.spawn('open', [url], { detached: true, stdio: 'ignore' });
-      child.unref();
-    } else {
-      const child = cp.spawn('xdg-open', [url], { detached: true, stdio: 'ignore' });
-      child.unref();
-    }
-  } catch (err) {
-    console.warn(
-      `[codehelm-web] 自动打开浏览器失败: ${err instanceof Error ? err.message : String(err)}`,
-    );
-  }
-}
-
 async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2));
+  if (args.web) {
+    console.error(
+      '[codehelm-daemon] 独立本地 Web 工作台已剥离至专用入口，' +
+        '请改用 `node out/web/server.js` 或 `npm run web`（自动打开浏览器请用 `npm run web:open`）。',
+    );
+    process.exit(1);
+  }
+
   // 没给 --workspace 时退回进程 cwd（与改动前一致，单独跑 daemon 调试时用得上）
   if (args.workspaces.length === 0) args.workspaces.push(process.cwd());
   const primary = args.workspaces[0];
@@ -163,16 +121,11 @@ async function main(): Promise<void> {
   const restoreLog = attachStreamLog(logFile);
 
   if (!args.token) {
-    if (args.web) {
-      // 独立本地 Web 模式下未传外部 token 时，自动生成仅进程内使用的随机 24 字节凭证
-      args.token = crypto.randomBytes(24).toString('hex');
-    } else {
-      console.error(
-        '[codehelm-daemon] 缺少 token：请通过环境变量 CODEHELM_DAEMON_TOKEN 或 --token 提供。',
-      );
-      restoreLog();
-      process.exit(1);
-    }
+    console.error(
+      '[codehelm-daemon] 缺少 token：请通过环境变量 CODEHELM_DAEMON_TOKEN 或 --token 提供。',
+    );
+    restoreLog();
+    process.exit(1);
   }
 
   const handle = await startDaemonServer({
@@ -208,58 +161,6 @@ async function main(): Promise<void> {
     },
   });
 
-  let webHandle: WebGatewayHandle | undefined;
-  if (args.web) {
-    const webOutDir = path.resolve(__dirname, '../web');
-    const mediaOutDir = path.resolve(__dirname, '../media');
-    const mediaDir =
-      args.webMediaDir ||
-      (fs.existsSync(path.join(webOutDir, 'index.html')) ? webOutDir : mediaOutDir);
-    let activeWorkspace = primary;
-    const activeWorkspaces = [...args.workspaces];
-    let recentWorkspaces = recordRecentWorkspace(primary);
-    const configStore = {
-      load: () => loadUserConfig(),
-      save: (patch: Parameters<typeof saveUserConfig>[0]) => saveUserConfig(patch),
-    };
-    webHandle = await startWebGateway({
-      port: args.webPort,
-      mediaDir,
-      onClient: (ws) => {
-        attachWebBridge(ws, {
-          daemonPort: handle.port,
-          daemonToken: args.token,
-          workspaceRoot: activeWorkspace,
-          workspaceRoots: activeWorkspaces,
-          configStore,
-          recentWorkspaces: recentWorkspaces.length ? recentWorkspaces : loadRecentWorkspaces(),
-          onWorkspaceSelect: (dir) => {
-            const resolved = handle.addWorkspaceRoot
-              ? handle.addWorkspaceRoot(dir)
-              : path.resolve(dir);
-            activeWorkspace = resolved;
-            if (!activeWorkspaces.includes(resolved)) {
-              activeWorkspaces.push(resolved);
-            }
-            recentWorkspaces = recordRecentWorkspace(resolved);
-            return {
-              workspaceRoot: resolved,
-              workspaceRoots: [...activeWorkspaces],
-              recentWorkspaces,
-            };
-          },
-        });
-      },
-    });
-    console.log(`CODEHELM_WEB_URL=${webHandle.bootstrapUrl}`);
-    console.log(
-      `[codehelm-web] 本地 Web 工作台已就绪（一次性登录链接）：${webHandle.bootstrapUrl}`,
-    );
-    if (args.openBrowser) {
-      openExternalUrl(webHandle.bootstrapUrl);
-    }
-  }
-
   const shutdown = async (signal: string) => {
     console.log(`[codehelm-daemon] received ${signal}, shutting down`);
     if (args.portFile) {
@@ -269,7 +170,6 @@ async function main(): Promise<void> {
         /* ignore */
       }
     }
-    if (webHandle) await webHandle.close();
     await handle.close();
     restoreLog();
     process.exit(0);

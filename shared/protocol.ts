@@ -65,6 +65,7 @@ export const METHODS = {
   WorktreeDiff: 'worktree.diff',
   WorktreeMerge: 'worktree.merge',
   WorktreeDiscard: 'worktree.discard',
+  ServicesList: 'services.list',
   Ping: 'ping',
   Shutdown: 'shutdown',
 } as const;
@@ -1040,6 +1041,25 @@ export interface TrajectoryListParams {
 
 export interface TrajectoryListResult {
   records: EventTrajectory[];
+}
+
+// ---------------------------------------------------------------------------
+// 运行时服务注册表查询（Spec 007：services.list —— 暴露 Daemon 实时服务与扩展槽快照）
+// ---------------------------------------------------------------------------
+
+export interface ServiceDescriptorData {
+  name: string;
+  kind: 'core' | 'tool' | 'context' | 'hook';
+  description?: string;
+  status: 'ready' | 'degraded' | 'disabled';
+  meta?: Record<string, unknown>;
+}
+
+export interface ServicesListResult {
+  services: ServiceDescriptorData[];
+  tools: Array<{ name: string; readOnly: boolean }>;
+  contextProviders: string[];
+  hooks: string[];
 }
 
 export interface EventSessionEnded {

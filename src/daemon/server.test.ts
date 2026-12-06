@@ -4,7 +4,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { WebSocket } from 'ws';
-import { ERROR_CODES, EVENTS, METHODS } from '../../shared/protocol';
+import { ERROR_CODES, EVENTS, METHODS, type ServicesListResult } from '../../shared/protocol';
 import {
   createConnectionRuntime,
   resolveAgentDecision,
@@ -13,6 +13,7 @@ import {
   startDaemonServer,
   withChangedFiles,
 } from './server';
+import { ServiceRegistry } from './serviceRegistry';
 import { DEFAULT_APPROVAL_TTL_MS } from './sessionManager';
 
 /**
@@ -510,5 +511,124 @@ describe('maxConcurrency 并发闸门（server.ts 真实 RPC 回归）', () => {
 
     await rpc.request(METHODS.SessionCancel, { sessionId: s1.sessionId });
     await rpc.waitEvent((m, p) => m === EVENTS.SessionEnded && p.sessionId === s1.sessionId);
+  });
+});
+
+describe('Spec 007：services.list 实时服务注册表 RPC 与生命周期释放', () => {
+  const cleanups: Array<() => Promise<void> | void> = [];
+
+  afterEach(async () => {
+    while (cleanups.length > 0) {
+      const fn = cleanups.pop()!;
+      try {
+        await fn();
+      } catch (err) {
+        // diffsonar-ignore: 清理测试服务器/临时目录失败不影响断言
+        void err;
+      }
+    }
+  });
+
+  it('services.list 返回真实核心服务与自定义 ToolSlot / ContextSlot / LifecycleHookSlot，且 close() 触发 disposeAll()', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'codehelm-srv-reg-'));
+    cleanups.push(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
+
+    const disposed: string[] = [];
+    const registry = new ServiceRegistry();
+    registry.registerService(
+      'custom-cache',
+      { ready: true },
+      { kind: 'core', status: 'ready', description: '测试自定义服务' },
+      () => {
+        disposed.push('custom-cache');
+      },
+    );
+    registry.registerTool({
+      name: 'lookup_ticket',
+      readOnly: true,
+      definition: {
+        name: 'lookup_ticket',
+        description: '查询工单详情',
+        parameters: { type: 'object', properties: {} },
+      },
+      handler: async () => ({ ok: true, text: 'ticket-1' }),
+    });
+    registry.registerContextProvider({
+      name: 'custom-env',
+      priority: 10,
+      provide: () => 'ENV=test',
+    });
+    registry.registerHook({
+      name: 'audit-metrics',
+      afterTool: () => {},
+    });
+
+    const token = 'test-services-list-token';
+    const srv = await startDaemonServer({
+      token,
+      workspaceRoot: tmpDir,
+      agent: 'mock',
+      serviceRegistry: registry,
+    });
+    cleanups.push(() => srv.close());
+
+    expect(srv.serviceRegistry).toBe(registry);
+
+    const rpc = await makeRpcClient(srv.port, token);
+    cleanups.push(() => rpc.close());
+
+    const snap = await rpc.request<ServicesListResult>(METHODS.ServicesList, {});
+    const serviceNames = snap.services.map((s) => s.name);
+    for (const coreName of [
+      'sessions',
+      'trajectory',
+      'trust',
+      'memory',
+      'snapshots',
+      'repoMap',
+      'worktree',
+      'sandbox',
+      'custom-cache',
+    ]) {
+      expect(serviceNames).toContain(coreName);
+    }
+
+    const worktreeSvc = snap.services.find((s) => s.name === 'worktree');
+    expect(worktreeSvc?.kind).toBe('core');
+    expect(worktreeSvc?.status).toBe('disabled');
+
+    const sandboxSvc = snap.services.find((s) => s.name === 'sandbox');
+    expect(sandboxSvc?.kind).toBe('core');
+    expect(['ready', 'degraded']).toContain(sandboxSvc?.status);
+    expect(Array.isArray(sandboxSvc?.meta?.warnings)).toBe(true);
+
+    expect(snap.tools).toEqual([{ name: 'lookup_ticket', readOnly: true }]);
+    expect(snap.contextProviders).toEqual(['custom-env']);
+    expect(snap.hooks).toEqual(['audit-metrics']);
+
+    rpc.close();
+    await srv.close();
+    expect(disposed).toEqual(['custom-cache']);
+    expect(registry.hasService('sessions')).toBe(false);
+    expect(registry.hasService('trajectory')).toBe(false);
+    // 幂等关闭不抛错
+    await expect(srv.close()).resolves.toBeUndefined();
+  });
+
+  it('在单根 Git 仓库内启动时 worktree 核心服务状态为 ready', async () => {
+    const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'codehelm-srv-reg-git-'));
+    cleanups.push(() => fs.rmSync(repo, { recursive: true, force: true }));
+    execFileSync('git', ['init'], { cwd: repo, windowsHide: true });
+
+    const token = 'test-services-git-token';
+    const srv = await startDaemonServer({ token, workspaceRoot: repo, agent: 'mock' });
+    cleanups.push(() => srv.close());
+
+    const rpc = await makeRpcClient(srv.port, token);
+    cleanups.push(() => rpc.close());
+
+    const snap = await rpc.request<ServicesListResult>(METHODS.ServicesList, {});
+    const worktreeSvc = snap.services.find((s) => s.name === 'worktree');
+    expect(worktreeSvc).toMatchObject({ name: 'worktree', kind: 'core', status: 'ready' });
   });
 });
