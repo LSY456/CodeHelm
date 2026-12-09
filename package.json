@@ -490,6 +490,7 @@
     "smoke:protocol": "node scripts/smokeProtocol.js",
     "smoke:real": "node esbuild.js && node scripts/smokeReal.js",
     "smoke:web": "node esbuild.js && node scripts/smokeWeb.js",
+    "smoke:browser": "node esbuild.js && node scripts/smokeBrowser.js",
     "test:integration": "node scripts/runIntegrationTests.js",
     "check:static": "npm run format:check && npm run lint && npm run typecheck && npm run typecheck:web",
     "check:runtime": "npm run build && npm test && npm run smoke && node scripts/smokeWeb.js",
