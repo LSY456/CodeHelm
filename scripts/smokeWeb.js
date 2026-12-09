@@ -329,7 +329,7 @@ async function main() {
   let activeWs = null;
 
   try {
-    // 准备临时工作区：源文件 + 安全可一键验证的 .codehelm/harness.json
+    // 准备临时工作区：源文件 + 安全可一键验证的 .codehelm/harness.json + 声明式钩子 .codehelm/hooks.json
     fs.writeFileSync(
       path.join(tmpDir, 'hello.ts'),
       "export const greeting = 'hello from smokeWeb';\n",
@@ -339,6 +339,17 @@ async function main() {
     fs.writeFileSync(
       path.join(tmpDir, '.codehelm', 'harness.json'),
       JSON.stringify({ verify: { check: 'node --version' } }, null, 2),
+      'utf8',
+    );
+    fs.writeFileSync(
+      path.join(tmpDir, '.codehelm', 'hooks.json'),
+      JSON.stringify(
+        {
+          hooks: [{ name: 'after-check', event: 'afterTool', command: 'node --version' }],
+        },
+        null,
+        2,
+      ),
       'utf8',
     );
 
@@ -434,8 +445,10 @@ async function main() {
     assert(
       indexRes.body.includes('wb-shell') &&
         indexRes.body.includes('wb-todo-bar') &&
-        indexRes.body.includes('wb-pane-ops'),
-      'GET / 正文含工作台核心锚点（wb-shell / wb-todo-bar / wb-pane-ops）',
+        indexRes.body.includes('wb-pane-ops') &&
+        indexRes.body.includes('wb-active-sessions-section') &&
+        indexRes.body.includes('wb-btn-new-concurrent'),
+      'GET / 正文含工作台核心锚点（wb-shell / wb-todo-bar / wb-pane-ops / wb-active-sessions-section）',
     );
 
     const jsRes = await httpGet({
@@ -493,6 +506,10 @@ async function main() {
     const verifyCommands = Array.isArray(servicesMsg.params?.verifyCommands)
       ? servicesMsg.params.verifyCommands
       : [];
+    const registeredHooks = Array.isArray(servicesMsg.params?.registeredHooks)
+      ? servicesMsg.params.registeredHooks
+      : [];
+    const declarativeHooks = servicesMsg.params?.declarativeHooks;
     assert(
       servicesMsg.params?.liveRegistry === true && daemonServices.length >= 6,
       `web.services.status 返回 liveRegistry=true 且 daemonServices.length=${daemonServices.length} (>=6)`,
@@ -505,6 +522,11 @@ async function main() {
       verifyCommands.some((v) => v.name === 'check' && v.command === 'node --version'),
       'web.services.status 正确加载 .codehelm/harness.json 中的 verify.check',
       JSON.stringify(verifyCommands),
+    );
+    assert(
+      declarativeHooks?.count === 1 && registeredHooks.includes('after-check'),
+      'web.services.status 返回 declarativeHooks.count === 1 且 registeredHooks 含 after-check',
+      JSON.stringify({ declarativeHooks, registeredHooks }),
     );
 
     // 4.3 web.verify.run（验证安全命令可直跑）
@@ -575,6 +597,68 @@ async function main() {
         filename: traceMsg.params?.filename,
         len: traceMsg.params?.content?.length,
       }),
+    );
+
+    // 4.7 并发多会话回归：create 会话 B -> switch 切回会话 A -> close 关闭会话 B
+    const sessionA = typeof initMsg.state?.sessionId === 'string' ? initMsg.state.sessionId : '';
+    assert(Boolean(sessionA), `初始会话 A 已就绪（${sessionA}）`, initMsg.state?.sessionId);
+
+    const seenBeforeCreate = new Set(client.messages);
+    client.send({ kind: 'web.sessions.create' });
+    const createdSessionsMsg = await client.waitFor(
+      (m) =>
+        !seenBeforeCreate.has(m) &&
+        m.kind === 'event' &&
+        m.method === 'web.sessions.updated' &&
+        Array.isArray(m.params?.sessions) &&
+        m.params.sessions.length >= 2 &&
+        typeof m.params?.currentSessionId === 'string' &&
+        m.params.currentSessionId !== sessionA,
+      'web.sessions.updated (create)',
+    );
+    const sessionB = String(createdSessionsMsg.params.currentSessionId);
+    const countAfterCreate = createdSessionsMsg.params.sessions.length;
+    assert(
+      countAfterCreate >= 2 && sessionB !== sessionA,
+      `web.sessions.create 创建并发会话 B（sessions.length=${countAfterCreate}, B=${sessionB}）`,
+      JSON.stringify(createdSessionsMsg.params),
+    );
+
+    const seenBeforeSwitch = new Set(client.messages);
+    client.send({ kind: 'web.sessions.switch', sessionId: sessionA });
+    const switchedSessionsMsg = await client.waitFor(
+      (m) =>
+        !seenBeforeSwitch.has(m) &&
+        m.kind === 'event' &&
+        m.method === 'web.sessions.updated' &&
+        m.params?.currentSessionId === sessionA,
+      'web.sessions.updated (switch back to A)',
+    );
+    assert(
+      switchedSessionsMsg.params?.currentSessionId === sessionA &&
+        Array.isArray(switchedSessionsMsg.params?.sessions) &&
+        switchedSessionsMsg.params.sessions.some((s) => s.sessionId === sessionB),
+      `web.sessions.switch 成功切回会话 A（currentSessionId=${switchedSessionsMsg.params?.currentSessionId}）`,
+      JSON.stringify(switchedSessionsMsg.params),
+    );
+
+    const seenBeforeClose = new Set(client.messages);
+    client.send({ kind: 'web.sessions.close', sessionId: sessionB });
+    const closedSessionsMsg = await client.waitFor(
+      (m) =>
+        !seenBeforeClose.has(m) &&
+        m.kind === 'event' &&
+        m.method === 'web.sessions.updated' &&
+        Array.isArray(m.params?.sessions) &&
+        m.params.sessions.length === countAfterCreate - 1 &&
+        !m.params.sessions.some((s) => s.sessionId === sessionB),
+      'web.sessions.updated (close B)',
+    );
+    assert(
+      closedSessionsMsg.params?.currentSessionId === sessionA &&
+        closedSessionsMsg.params.sessions.length === countAfterCreate - 1,
+      `web.sessions.close 关闭会话 B 并回落列表（sessions.length=${closedSessionsMsg.params.sessions.length}）`,
+      JSON.stringify(closedSessionsMsg.params),
     );
 
     section('5. 优雅退出与清理');

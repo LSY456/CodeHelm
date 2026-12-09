@@ -32,6 +32,8 @@ export interface ContextSlot {
 
 export interface LifecycleHookSlot {
   name: string;
+  /** 可选来源分组（如 `'declarative'`），用于按组热重载替换而不影响其它来源钩子。 */
+  group?: string;
   beforeTool?: (tool: string, input: Record<string, unknown>) => Promise<void> | void;
   afterTool?: (tool: string, ok: boolean, durationMs: number) => Promise<void> | void;
   onSessionEnd?: (reason: string) => Promise<void> | void;
@@ -171,6 +173,18 @@ export class ServiceRegistry {
 
   registerHook(slot: LifecycleHookSlot): void {
     this.hooks.set(slot.name, slot);
+  }
+
+  /** 按分组原子替换该组全部钩子，保留其它分组与未分组钩子，避免热重载或切换工作区残留旧钩子。 */
+  replaceHooksByGroup(group: string, slots: LifecycleHookSlot[]): void {
+    for (const [name, existing] of this.hooks.entries()) {
+      if (existing.group === group) {
+        this.hooks.delete(name);
+      }
+    }
+    for (const slot of slots) {
+      this.hooks.set(slot.name, { ...slot, group });
+    }
   }
 
   private async runHooks(

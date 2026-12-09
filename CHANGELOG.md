@@ -5,6 +5,17 @@
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-09
+
+### 新增
+
+- **并发多会话工作台与前后台流严格隔离（Spec 008）**（`src/daemon/webBridge.ts`、`src/webview/workbenchPanels.js`、`web/`）：
+  - 新增 `web.sessions.list` / `create` / `switch` / `close` 并发协调器：并行新建会话不中断后台任务，后台会话事件不串流污染前台对话，切回活跃会话经 `session.resume` 无损恢复挂起审批/补丁卡且不重复落库；
+  - 独立 Web 工作台左栏新增「活跃会话」管理区（`+ 并行` 按钮、8 态状态圆点、`WT` 隔离徽标、待审批/补丁数字徽标与悬停关闭），`Ctrl+K` 命令面板同步支持「新建并行会话」。
+- **声明式工作区插件钩子与热重载闭环（Spec 008）**（`src/daemon/declarativeHooks.ts`、`src/daemon/serviceRegistry.ts`、`src/daemon/server.ts`）：
+  - 支持 `<workspace>/.codehelm/hooks.json`（≤16 条，`beforeTool` / `afterTool` / `onSessionEnd` + `toolMatch` 通配 + `timeoutMs` 钳制），加载与执行前双重 fail-closed 拦截非安全命令，经沙箱执行并剥离凭据环境变量；
+  - `ServiceRegistry` 新增 `replaceHooksByGroup` 按分组原子替换钩子，daemon 新增 `hooks.reload` RPC 并在 `addWorkspaceRoot` 切换工作区时自动重载目标目录钩子；Web 工作台「终端 & 服务」面板支持展示声明式钩子状态、告警与一键「重载钩子」。
+
 ## [1.3.0] - 2026-12-06
 
 ### 新增

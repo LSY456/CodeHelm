@@ -4,7 +4,13 @@ import * as os from 'os';
 import * as path from 'path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { WebSocket } from 'ws';
-import { ERROR_CODES, EVENTS, METHODS, type ServicesListResult } from '../../shared/protocol';
+import {
+  ERROR_CODES,
+  EVENTS,
+  METHODS,
+  type HooksReloadResult,
+  type ServicesListResult,
+} from '../../shared/protocol';
 import {
   createConnectionRuntime,
   resolveAgentDecision,
@@ -630,5 +636,110 @@ describe('Spec 007：services.list 实时服务注册表 RPC 与生命周期释�
     const snap = await rpc.request<ServicesListResult>(METHODS.ServicesList, {});
     const worktreeSvc = snap.services.find((s) => s.name === 'worktree');
     expect(worktreeSvc).toMatchObject({ name: 'worktree', kind: 'core', status: 'ready' });
+  });
+
+  it('带 .codehelm/hooks.json 启动 daemon 时 services.list 包含已注册钩子与 declarativeHooks 描述符', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'codehelm-srv-hooks-'));
+    cleanups.push(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
+    const hooksDir = path.join(tmpDir, '.codehelm');
+    fs.mkdirSync(hooksDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(hooksDir, 'hooks.json'),
+      JSON.stringify({
+        hooks: [
+          {
+            name: 'post-edit-lint',
+            event: 'afterTool',
+            toolMatch: 'edit_*',
+            command: 'npm run lint',
+          },
+          {
+            name: 'blocked-compound',
+            event: 'afterTool',
+            command: 'git status && echo evil',
+          },
+        ],
+      }),
+      'utf8',
+    );
+
+    const token = 'test-services-hooks-token';
+    const srv = await startDaemonServer({ token, workspaceRoot: tmpDir, agent: 'mock' });
+    cleanups.push(() => srv.close());
+
+    const rpc = await makeRpcClient(srv.port, token);
+    cleanups.push(() => rpc.close());
+
+    const snap = await rpc.request<ServicesListResult>(METHODS.ServicesList, {});
+    expect(snap.hooks).toContain('post-edit-lint');
+    expect(snap.hooks).not.toContain('blocked-compound');
+
+    const hookSvc = snap.services.find((s) => s.name === 'declarativeHooks');
+    expect(hookSvc).toMatchObject({
+      name: 'declarativeHooks',
+      kind: 'hook',
+      status: 'degraded',
+      meta: {
+        source: '.codehelm/hooks.json',
+        count: 1,
+      },
+    });
+    expect(Array.isArray(hookSvc?.meta?.warnings)).toBe(true);
+    expect((hookSvc?.meta?.warnings as string[]).length).toBe(1);
+    expect((hookSvc?.meta?.warnings as string[])[0]).toContain('blocked-compound');
+  });
+
+  it('hooks.reload RPC 支持热重载，且 addWorkspaceRoot 切换工作区时自动替换声明式钩子', async () => {
+    const wsA = fs.mkdtempSync(path.join(os.tmpdir(), 'codehelm-hooks-a-'));
+    const wsB = fs.mkdtempSync(path.join(os.tmpdir(), 'codehelm-hooks-b-'));
+    cleanups.push(() => fs.rmSync(wsA, { recursive: true, force: true }));
+    cleanups.push(() => fs.rmSync(wsB, { recursive: true, force: true }));
+
+    fs.mkdirSync(path.join(wsA, '.codehelm'), { recursive: true });
+    fs.writeFileSync(
+      path.join(wsA, '.codehelm', 'hooks.json'),
+      JSON.stringify({
+        hooks: [{ name: 'hook-a1', event: 'afterTool', command: 'node --version' }],
+      }),
+      'utf8',
+    );
+    fs.mkdirSync(path.join(wsB, '.codehelm'), { recursive: true });
+    fs.writeFileSync(
+      path.join(wsB, '.codehelm', 'hooks.json'),
+      JSON.stringify({
+        hooks: [{ name: 'hook-b1', event: 'onSessionEnd', command: 'git status' }],
+      }),
+      'utf8',
+    );
+
+    const token = 'test-hooks-reload-token';
+    const srv = await startDaemonServer({ token, workspaceRoot: wsA, agent: 'mock' });
+    cleanups.push(() => srv.close());
+
+    const rpc = await makeRpcClient(srv.port, token);
+    cleanups.push(() => rpc.close());
+
+    const initSnap = await rpc.request<ServicesListResult>(METHODS.ServicesList, {});
+    expect(initSnap.hooks).toEqual(['hook-a1']);
+
+    // 原地修改 wsA/.codehelm/hooks.json 后调用 hooks.reload 热更新
+    fs.writeFileSync(
+      path.join(wsA, '.codehelm', 'hooks.json'),
+      JSON.stringify({
+        hooks: [{ name: 'hook-a2', event: 'afterTool', command: 'git status' }],
+      }),
+      'utf8',
+    );
+    const reloaded = await rpc.request<HooksReloadResult>(METHODS.HooksReload, {});
+    expect(reloaded.count).toBe(1);
+    expect(reloaded.hooks).toEqual(['hook-a2']);
+
+    const afterReload = await rpc.request<ServicesListResult>(METHODS.ServicesList, {});
+    expect(afterReload.hooks).toEqual(['hook-a2']);
+
+    // 切换主工作区到 wsB 自动重载为 hook-b1，无旧钩子残留
+    srv.addWorkspaceRoot?.(wsB);
+    const afterSwitch = await rpc.request<ServicesListResult>(METHODS.ServicesList, {});
+    expect(afterSwitch.hooks).toEqual(['hook-b1']);
   });
 });

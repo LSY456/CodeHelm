@@ -4,8 +4,8 @@
 
 | 版本 | 支持状态 |
 | --- | --- |
-| `1.3.x` | ✅ 活跃支持 |
-| `1.2.x` | ⚠️ 仅限安全修复 |
+| `1.4.x` | ✅ 活跃支持 |
+| `1.3.x` | ⚠️ 仅限安全修复 |
 
 ## 安全模型与信任边界
 
@@ -71,6 +71,7 @@
     - 独立用户配置 `~/.codehelm/config.json` 按平台收紧可读范围（POSIX `0600` / Windows DACL）。
 12. **只读调研子代理隔离（`spawn_subagent`）**：硬性 depth=1，工具清单仅暴露 `read_file`/`list_dir`/`grep`/`glob`/`repo_map`，不含写盘、命令执行或递归子代理工具；白名单外调用一律 fail-closed 拒绝，并支持 `AbortSignal` 随时中止。
 13. **工作台一键校验双重门控与受保护路径标注**：`web.verify.run` 执行前逐条强制同时通过 `evaluateCommandPolicy`（内置高危拒绝）与 `isDevModeAutoApprovable`（严格非复合只读/验证命令白名单），不满足则拒绝直跑并提示回对话审批；`.codehelm/harness.json` 与 `contextFiles` 读盘均受 canonical 路径护栏与单文件 64 KB 上限约束，`protectedPaths` 命中文件在补丁审查卡显式标注 `[受保护路径]`。
+14. **声明式插件钩子安全护栏（`.codehelm/hooks.json`）**：加载与每次触发前均执行 fail-closed 双重校验（`evaluateCommandPolicy` + `isDevModeAutoApprovable`），拒绝复合 shell、写盘与高危命令并记录告警；命令经沙箱执行且严格剥离 API Key/Token 环境变量，超时钳制 `500–15000ms`，单条钩子失败经 `ServiceRegistry` 隔离为告警不中断主循环。
 
 ## 已知残余风险（诚实披露）
 

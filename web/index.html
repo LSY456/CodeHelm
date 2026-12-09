@@ -73,6 +73,27 @@
           </button>
         </div>
 
+        <section
+          id="wb-active-sessions-section"
+          class="wb-active-sessions-section"
+          aria-label="活跃会话"
+        >
+          <div class="wb-active-sessions-head">
+            <span class="wb-active-sessions-title">活跃会话</span>
+            <span id="wb-active-sessions-count" class="wb-active-sessions-count">0</span>
+            <span class="grow"></span>
+            <button
+              id="wb-btn-new-concurrent"
+              class="wb-new-concurrent-btn"
+              type="button"
+              title="新建并行会话，不中断当前运行中任务"
+            >
+              + 并行
+            </button>
+          </div>
+          <div id="wb-active-sessions" class="wb-active-sessions" role="list"></div>
+        </section>
+
         <div class="wb-left-search">
           <input
             id="history-search"
@@ -972,6 +993,14 @@
             <div class="wb-pane-toolbar">
               <span class="wb-pane-heading">运行时服务槽</span>
               <span class="grow"></span>
+              <button
+                id="wb-btn-hooks-reload"
+                class="btn-sm"
+                type="button"
+                title="重新加载当前工作区的 .codehelm/hooks.json"
+              >
+                重载钩子
+              </button>
               <button
                 id="wb-btn-services-refresh"
                 class="btn-sm"

@@ -51,6 +51,7 @@ VSCode 扩展与 CodeHelm Daemon 之间通过 **JSON-RPC 2.0 over WebSocket** �
 | `worktree.discard` | `{ sessionId? }` | `{ ok, removedPath, removedBranch, message }` |
 | `model.update` | `{ model, apiKey?, baseURL?, provider?, temperature?, maxToolRounds? }` | `{ model, agent, agentReason? }`（热切换当前连接运行期模型与配置，不重启 daemon；空 `model` 回 `-32602`） |
 | `services.list` | `{}` | `{ services: ServiceDescriptorData[], tools: [{ name, readOnly }], contextProviders: string[], hooks: string[] }`（返回实时 `ServiceRegistry` 服务与三类扩展槽快照） |
+| `hooks.reload` | `{}` | `{ source: string \| null, count: number, hooks: string[], warnings: string[] }`（热重载当前主工作区的 `.codehelm/hooks.json`，按分组替换声明式钩子且保留其它来源钩子） |
 | `approval.respond` | `{ sessionId, approvalId, approved, note? }` | `{ ok }` |
 | `plan.respond` | `{ sessionId, planId, approved, note? }` | `{ ok }` |
 | `file.patch.respond` | `{ sessionId, patchId, accept, content?, applyInEditor? }` | `{ ok }` |

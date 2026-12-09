@@ -18,9 +18,11 @@ import {
   isJsonRpcNotification,
   isJsonRpcResponse,
   type Attachment,
+  type EventApprovalRequest,
   type EventFilePatchPending,
   type EventFilePatchResult,
   type EventMessageDelta,
+  type EventPlanRequest,
   type EventSessionEnded,
   type EventSessionStarted,
   type EventTrajectory,
@@ -30,8 +32,10 @@ import {
   type MemoryListResult,
   type ModelUpdateResult,
   type SessionCreateResult,
+  type SessionResumeResult,
   type SessionRollbackResult,
   type ServicesListResult,
+  type HooksReloadResult,
   type TrajectoryListResult,
   type TrustListResult,
   type WorktreeDiffResult,
@@ -56,6 +60,7 @@ import {
   type CommandRunner,
 } from './tools';
 import { loadHarnessConfig } from './harnessConfig';
+import { loadDeclarativeHooks } from './declarativeHooks';
 import { detectVerifyCommands, formatVerifyDigest, type VerifyCheckResult } from './harnessVerify';
 import { detectSandbox } from './sandbox';
 import { detectModelPreset, getModelPreset } from '../modelPresets';
@@ -75,6 +80,57 @@ import {
 import { fetchModelIds } from '../modelCatalogFetch';
 
 const execFileAsync = promisify(execFile);
+
+export type ActiveSessionStatus =
+  | 'idle'
+  | 'running'
+  | 'pending_approval'
+  | 'pending_patch'
+  | 'pending_plan'
+  | 'completed'
+  | 'error'
+  | 'canceled';
+
+export interface ActiveSessionSummary {
+  sessionId: string;
+  title: string;
+  status: ActiveSessionStatus;
+  worktree: WorktreeInfo | null;
+  pendingCount: number;
+  updatedAt: number;
+}
+
+const SESSION_STATE_CHANGE_EVENTS = new Set<string>([
+  EVENTS.SessionStarted,
+  EVENTS.ApprovalRequest,
+  'approval.responded',
+  'approval.expired',
+  EVENTS.FilePatchPending,
+  EVENTS.FilePatchResult,
+  EVENTS.PlanRequest,
+  'plan.responded',
+  'plan.expired',
+  EVENTS.SessionEnded,
+  EVENTS.Error,
+]);
+
+function isActiveSessionStatus(status: ActiveSessionStatus): boolean {
+  return (
+    status === 'running' ||
+    status === 'pending_approval' ||
+    status === 'pending_patch' ||
+    status === 'pending_plan'
+  );
+}
+
+function isPendingSessionStatus(status: ActiveSessionStatus): boolean {
+  return status === 'pending_approval' || status === 'pending_patch' || status === 'pending_plan';
+}
+
+function summarizeSessionTitle(raw: string): string {
+  const cleaned = raw.replace(/\s+/g, ' ').trim();
+  return cleaned.length > 48 ? `${cleaned.slice(0, 47)}…` : cleaned;
+}
 
 export interface WebBridgeConfig {
   apiKey?: string;
@@ -240,7 +296,14 @@ export function attachWebBridge(
     path.join(opts.workspaceRoot, '.codehelm', 'history.json'),
   );
   const history = new SessionHistoryStore(historyMemento);
+  const activeSessions = new Map<string, ActiveSessionSummary>();
+  const closedSessions = new Set<string>();
   const pendingPatches = new Map<string, EventFilePatchPending>();
+  const pendingApprovals = new Map<string, { sessionId: string }>();
+  const pendingPlans = new Map<string, { sessionId: string }>();
+  let replayingSessionId = '';
+  let replayedPendingKeys: Set<string> | null = null;
+  let lastSessionTs = 0;
   let pendingCompactSummary: { sessionId: string; summary: string } | undefined;
   let catalogCache: ModelCatalogCache | undefined;
   let catalogRefresh: Promise<void> | undefined;
@@ -252,6 +315,94 @@ export function attachWebBridge(
   let daemonVersion: string | undefined;
   let worktreeSupported = false;
   let closed = false;
+
+  function nextSessionTs(): number {
+    const now = Date.now();
+    lastSessionTs = now > lastSessionTs ? now : lastSessionTs + 1;
+    return lastSessionTs;
+  }
+
+  function countPendingForSession(sid: string): number {
+    let count = 0;
+    for (const p of pendingPatches.values()) {
+      if (p.sessionId === sid) count += 1;
+    }
+    for (const a of pendingApprovals.values()) {
+      if (a.sessionId === sid) count += 1;
+    }
+    for (const pl of pendingPlans.values()) {
+      if (pl.sessionId === sid) count += 1;
+    }
+    return count;
+  }
+
+  function clearPendingForSession(sid: string): void {
+    for (const [id, p] of pendingPatches) {
+      if (p.sessionId === sid) pendingPatches.delete(id);
+    }
+    for (const [id, a] of pendingApprovals) {
+      if (a.sessionId === sid) pendingApprovals.delete(id);
+    }
+    for (const [id, pl] of pendingPlans) {
+      if (pl.sessionId === sid) pendingPlans.delete(id);
+    }
+  }
+
+  function ensureActiveSession(
+    sid: string,
+    patch?: Partial<Omit<ActiveSessionSummary, 'sessionId'>>,
+  ): ActiveSessionSummary {
+    let entry = activeSessions.get(sid);
+    if (!entry) {
+      entry = {
+        sessionId: sid,
+        title: patch?.title ?? '',
+        status: patch?.status ?? 'idle',
+        worktree: patch?.worktree ?? null,
+        pendingCount: patch?.pendingCount ?? countPendingForSession(sid),
+        updatedAt: patch?.updatedAt ?? nextSessionTs(),
+      };
+      activeSessions.set(sid, entry);
+    } else if (patch) {
+      if (patch.title !== undefined) entry.title = patch.title;
+      if (patch.status !== undefined) entry.status = patch.status;
+      if (patch.worktree !== undefined) entry.worktree = patch.worktree;
+      if (patch.pendingCount !== undefined) entry.pendingCount = patch.pendingCount;
+      entry.updatedAt = patch.updatedAt ?? nextSessionTs();
+    }
+    return entry;
+  }
+
+  function syncSessionAfterPendingResolved(sid: string): void {
+    const entry = activeSessions.get(sid);
+    if (!entry) return;
+    const remaining = countPendingForSession(sid);
+    entry.pendingCount = remaining;
+    entry.updatedAt = nextSessionTs();
+    if (remaining === 0 && isPendingSessionStatus(entry.status)) {
+      entry.status = 'running';
+    }
+  }
+
+  function listActiveSessions(): ActiveSessionSummary[] {
+    return [...activeSessions.values()]
+      .sort((a, b) => b.updatedAt - a.updatedAt)
+      .map((s) => ({
+        ...s,
+        worktree: s.worktree ? { ...s.worktree } : null,
+      }));
+  }
+
+  function emitSessionsList(): void {
+    sendClient({
+      kind: 'event',
+      method: 'web.sessions.updated',
+      params: {
+        currentSessionId,
+        sessions: listActiveSessions(),
+      },
+    });
+  }
 
   // ---------------------------------------------------------------------------
   // 轻量 Daemon JSON-RPC 客户端
@@ -373,10 +524,18 @@ export function attachWebBridge(
         worktreeSupported = !!initRes.capabilities?.worktree;
         if (initRes.sessionId) {
           currentSessionId = initRes.sessionId;
+          currentWorktree = null;
         } else {
           const created = await request<SessionCreateResult>(METHODS.SessionCreate, {});
           currentSessionId = created.sessionId;
           currentWorktree = created.worktree ?? null;
+        }
+        if (currentSessionId) {
+          ensureActiveSession(currentSessionId, {
+            status: 'idle',
+            worktree: currentWorktree,
+            pendingCount: 0,
+          });
         }
         resolveReady();
       } catch (err) {
@@ -429,39 +588,79 @@ export function attachWebBridge(
   });
 
   // ---------------------------------------------------------------------------
-  // Daemon 通知转发与历史落盘
+  // Daemon 通知转发、多会话隔离与历史落盘
   // ---------------------------------------------------------------------------
   function handleDaemonNotification(n: JsonRpcNotification): void {
     const { method, params } = n;
+    const p =
+      params && typeof params === 'object' ? (params as Record<string, unknown>) : undefined;
+    const eventSid = typeof p?.sessionId === 'string' ? p.sessionId : '';
+    const isReplaying = Boolean(eventSid && replayingSessionId && eventSid === replayingSessionId);
+    const isClosed = Boolean(eventSid && closedSessions.has(eventSid));
+    const isBackground = Boolean(eventSid && currentSessionId && eventSid !== currentSessionId);
     let rollbackNotice: { changed: number; sid: string } | undefined;
+    let shouldEmitSessions = false;
 
-    if (method === EVENTS.FilePatchPending) {
-      const p = params as EventFilePatchPending;
-      if (p?.patchId) pendingPatches.set(p.patchId, p);
-    } else if (method === EVENTS.FilePatchResult) {
-      const r = params as EventFilePatchResult;
-      if (r?.patchId) pendingPatches.delete(r.patchId);
-    } else if (method === EVENTS.SessionEnded) {
-      pendingPatches.clear();
+    if (!isReplaying) {
+      if (method === EVENTS.FilePatchPending) {
+        const patch = params as EventFilePatchPending;
+        if (patch?.patchId) {
+          pendingPatches.set(patch.patchId, patch);
+        }
+      } else if (method === EVENTS.FilePatchResult) {
+        const res = params as EventFilePatchResult;
+        if (res?.patchId) {
+          pendingPatches.delete(res.patchId);
+        }
+      } else if (method === EVENTS.ApprovalRequest) {
+        const approval = params as EventApprovalRequest;
+        if (approval?.approvalId) {
+          pendingApprovals.set(approval.approvalId, {
+            sessionId: approval.sessionId || eventSid,
+          });
+        }
+      } else if (method === 'approval.responded' || method === 'approval.expired') {
+        const approvalId = typeof p?.approvalId === 'string' ? p.approvalId : '';
+        if (approvalId) pendingApprovals.delete(approvalId);
+      } else if (method === EVENTS.PlanRequest) {
+        const plan = params as EventPlanRequest;
+        if (plan?.planId) {
+          pendingPlans.set(plan.planId, {
+            sessionId: plan.sessionId || eventSid,
+          });
+        }
+      } else if (method === 'plan.responded' || method === 'plan.expired') {
+        const planId = typeof p?.planId === 'string' ? p.planId : '';
+        if (planId) pendingPlans.delete(planId);
+      } else if (method === EVENTS.SessionEnded && eventSid) {
+        clearPendingForSession(eventSid);
+      }
+    } else if (eventSid === currentSessionId && replayedPendingKeys) {
+      if (method === EVENTS.FilePatchPending && typeof p?.patchId === 'string') {
+        replayedPendingKeys.add(`patch:${p.patchId}`);
+      } else if (method === EVENTS.ApprovalRequest && typeof p?.approvalId === 'string') {
+        replayedPendingKeys.add(`approval:${p.approvalId}`);
+      } else if (method === EVENTS.PlanRequest && typeof p?.planId === 'string') {
+        replayedPendingKeys.add(`plan:${p.planId}`);
+      }
     }
 
-    const sid = (params as { sessionId?: string } | null)?.sessionId;
-    if (sid) {
+    if (eventSid && !isReplaying) {
       switch (method) {
         case EVENTS.SessionStarted:
-          history.startSession(sid, (params as EventSessionStarted).title);
+          history.startSession(eventSid, (params as EventSessionStarted).title);
           break;
         case EVENTS.MessageDelta:
-          history.appendAssistantDelta(sid, (params as EventMessageDelta).delta);
+          history.appendAssistantDelta(eventSid, (params as EventMessageDelta).delta);
           break;
         case EVENTS.MessageDone:
-          history.finishAssistant(sid);
+          history.finishAssistant(eventSid);
           break;
         case EVENTS.SessionEnded: {
-          history.endSession(sid);
+          history.endSession(eventSid);
           const changed = (params as EventSessionEnded).changedFiles;
-          if (typeof changed === 'number' && changed > 0) {
-            rollbackNotice = { changed, sid };
+          if (typeof changed === 'number' && changed > 0 && !isBackground && !isClosed) {
+            rollbackNotice = { changed, sid: eventSid };
           }
           break;
         }
@@ -470,7 +669,101 @@ export function attachWebBridge(
       }
     }
 
+    if (eventSid && !isClosed && !isReplaying) {
+      const existing = activeSessions.get(eventSid);
+      const prevStatus = existing?.status;
+      const prevTitle = existing?.title;
+      const prevPending = existing?.pendingCount;
+      const entry = ensureActiveSession(eventSid);
+      entry.updatedAt = nextSessionTs();
+
+      switch (method) {
+        case EVENTS.SessionStarted: {
+          const started = params as EventSessionStarted;
+          entry.status = 'running';
+          if (typeof started?.title === 'string' && started.title.trim()) {
+            entry.title = summarizeSessionTitle(started.title);
+          }
+          break;
+        }
+        case EVENTS.ApprovalRequest:
+          entry.status = 'pending_approval';
+          break;
+        case 'approval.responded':
+        case 'approval.expired':
+          if (entry.status === 'pending_approval') entry.status = 'running';
+          break;
+        case EVENTS.FilePatchPending:
+          entry.status = 'pending_patch';
+          break;
+        case EVENTS.FilePatchResult:
+          if (entry.status === 'pending_patch') entry.status = 'running';
+          break;
+        case EVENTS.PlanRequest:
+          entry.status = 'pending_plan';
+          break;
+        case 'plan.responded':
+        case 'plan.expired':
+          if (entry.status === 'pending_plan') entry.status = 'running';
+          break;
+        case EVENTS.SessionEnded: {
+          const ended = params as EventSessionEnded;
+          entry.status =
+            ended?.reason === 'canceled'
+              ? 'canceled'
+              : ended?.reason === 'error'
+                ? 'error'
+                : 'completed';
+          break;
+        }
+        case EVENTS.Error:
+          entry.status = 'error';
+          break;
+        default:
+          break;
+      }
+
+      if (p && 'worktree' in p && (p.worktree === null || typeof p.worktree === 'object')) {
+        entry.worktree = (p.worktree as WorktreeInfo | null) ?? null;
+      }
+      entry.pendingCount = countPendingForSession(eventSid);
+      if (
+        entry.pendingCount === 0 &&
+        isPendingSessionStatus(entry.status) &&
+        method !== EVENTS.ApprovalRequest &&
+        method !== EVENTS.FilePatchPending &&
+        method !== EVENTS.PlanRequest
+      ) {
+        entry.status = 'running';
+      }
+
+      const stateChanged =
+        !existing ||
+        entry.status !== prevStatus ||
+        entry.title !== prevTitle ||
+        entry.pendingCount !== prevPending;
+      if (stateChanged || SESSION_STATE_CHANGE_EVENTS.has(method)) {
+        shouldEmitSessions = true;
+      }
+    }
+
+    if (isClosed) {
+      return;
+    }
+
+    // 后台会话事件严禁串流到前台聊天流，仅推送会话列表快照更新侧边状态徽标
+    if (isBackground) {
+      if (shouldEmitSessions) {
+        emitSessionsList();
+      }
+      return;
+    }
+
     sendClient({ kind: 'event', method, params });
+
+    if (shouldEmitSessions) {
+      emitSessionsList();
+    }
 
     if (rollbackNotice) {
       sendNotice(
@@ -491,14 +784,143 @@ export function attachWebBridge(
     );
     currentSessionId = res.sessionId;
     currentWorktree = res.worktree ?? null;
-    pendingPatches.clear();
+    closedSessions.delete(currentSessionId);
+    ensureActiveSession(currentSessionId, {
+      title: res.title ? summarizeSessionTitle(res.title) : '',
+      status: 'idle',
+      worktree: currentWorktree,
+      pendingCount: 0,
+    });
     sendClient({
       kind: 'session.reset',
       sessionId: currentSessionId,
       reason: 'new',
       worktree: currentWorktree,
     });
+    sendClient({
+      kind: 'event',
+      method: 'worktree.info',
+      params: { worktree: currentWorktree },
+    });
+    emitSessionsList();
     return currentSessionId;
+  }
+
+  async function switchToSession(target: string): Promise<void> {
+    const entry = target ? activeSessions.get(target) : undefined;
+    if (!entry) {
+      sendError(`会话不存在或已关闭：${target || '(空)'}`);
+      return;
+    }
+
+    currentSessionId = target;
+    currentWorktree = entry.worktree ? { ...entry.worktree } : null;
+
+    sendClient({
+      kind: 'session.reset',
+      sessionId: currentSessionId,
+      reason: 'switch',
+      worktree: currentWorktree,
+    });
+    sendClient({
+      kind: 'event',
+      method: 'worktree.info',
+      params: { worktree: currentWorktree },
+    });
+
+    const rec = history.get(target);
+    if (rec) {
+      sendClient({ kind: 'event', method: 'history.loaded', params: rec });
+    }
+
+    if (isActiveSessionStatus(entry.status) && isDaemonOpen()) {
+      const seenPending = new Set<string>();
+      replayingSessionId = target;
+      replayedPendingKeys = seenPending;
+      try {
+        const resumed = await request<SessionResumeResult>(METHODS.SessionResume, {
+          sessionId: target,
+          lastSeq: 0,
+        });
+        if (resumed && typeof resumed === 'object') {
+          clearPendingForSession(target);
+          if (resumed.pendingApproval) {
+            const approvalPayload: EventApprovalRequest = {
+              sessionId: target,
+              ...resumed.pendingApproval,
+            };
+            pendingApprovals.set(approvalPayload.approvalId, { sessionId: target });
+            if (!seenPending.has(`approval:${approvalPayload.approvalId}`)) {
+              sendClient({
+                kind: 'event',
+                method: EVENTS.ApprovalRequest,
+                params: approvalPayload,
+              });
+            }
+          }
+          if (resumed.pendingPatch) {
+            const patchPayload: EventFilePatchPending = {
+              sessionId: target,
+              ...resumed.pendingPatch,
+            };
+            pendingPatches.set(patchPayload.patchId, patchPayload);
+            if (!seenPending.has(`patch:${patchPayload.patchId}`)) {
+              sendClient({
+                kind: 'event',
+                method: EVENTS.FilePatchPending,
+                params: patchPayload,
+              });
+            }
+          }
+          if (resumed.pendingPlan) {
+            const planPayload: EventPlanRequest = {
+              sessionId: target,
+              ...resumed.pendingPlan,
+            };
+            pendingPlans.set(planPayload.planId, { sessionId: target });
+            if (!seenPending.has(`plan:${planPayload.planId}`)) {
+              sendClient({
+                kind: 'event',
+                method: EVENTS.PlanRequest,
+                params: planPayload,
+              });
+            }
+          }
+          if (resumed.worktree !== undefined) {
+            entry.worktree = resumed.worktree ? { ...resumed.worktree } : null;
+            currentWorktree = entry.worktree ? { ...entry.worktree } : null;
+            sendClient({
+              kind: 'event',
+              method: 'worktree.info',
+              params: { worktree: currentWorktree },
+            });
+          }
+          if (resumed.state && resumed.state !== 'idle') {
+            entry.status = resumed.state;
+          } else if (resumed.state === 'idle' && isActiveSessionStatus(entry.status)) {
+            entry.status = history.get(target)?.endedAt ? 'completed' : 'idle';
+          }
+          entry.pendingCount = countPendingForSession(target);
+          entry.updatedAt = nextSessionTs();
+        }
+      } catch {
+        // 第三方或陈旧 daemon 不支持 session.resume 时降级：保留本地已缓存的挂起补丁卡片
+        for (const patch of pendingPatches.values()) {
+          if (patch.sessionId === target && !seenPending.has(`patch:${patch.patchId}`)) {
+            sendClient({
+              kind: 'event',
+              method: EVENTS.FilePatchPending,
+              params: patch,
+            });
+          }
+        }
+      } finally {
+        if (replayingSessionId === target) replayingSessionId = '';
+        if (replayedPendingKeys === seenPending) replayedPendingKeys = null;
+      }
+    }
+
+    emitSessionsList();
   }
 
   async function refreshMemoryList(): Promise<void> {
@@ -821,6 +1243,127 @@ export function attachWebBridge(
     }
   }
 
+  async function emitServicesStatus(): Promise<void> {
+    const harness = loadHarnessConfig(activeWorkspaceRoot);
+    const decl = loadDeclarativeHooks(activeWorkspaceRoot);
+    const detected = detectVerifyCommands(activeWorkspaceRoot, harness.config);
+    const { sandbox, warnings } = detectSandbox(roots);
+
+    let daemonSnapshot: ServicesListResult | null = null;
+    if (isDaemonOpen()) {
+      try {
+        const res = await request<ServicesListResult>(METHODS.ServicesList, {});
+        if (res && Array.isArray(res.services)) {
+          daemonSnapshot = res;
+        }
+      } catch {
+        // 兼容外部第三方 daemon（未实现 services.list 时优雅降级）
+        daemonSnapshot = null;
+      }
+    }
+
+    const daemonServices = daemonSnapshot?.services ?? [];
+    const registeredTools = daemonSnapshot?.tools ?? [];
+    const registeredContextProviders = daemonSnapshot?.contextProviders ?? [];
+    const registeredHooks = daemonSnapshot?.hooks ?? [];
+    const liveRegistry = Boolean(daemonSnapshot);
+
+    const coreServices = daemonServices.filter((s) => s.kind === 'core');
+    const readyCoreCount = coreServices.filter((s) => s.status === 'ready').length;
+    const hasDegradedCore = coreServices.some((s) => s.status === 'degraded');
+    const coreStatus: 'ready' | 'degraded' | 'idle' | 'disabled' = !liveRegistry
+      ? 'degraded'
+      : coreServices.length === 0
+        ? 'idle'
+        : hasDegradedCore
+          ? 'degraded'
+          : readyCoreCount > 0
+            ? 'ready'
+            : 'disabled';
+
+    const sandboxService = daemonServices.find((s) => s.name === 'sandbox');
+    const daemonSandboxMode =
+      typeof sandboxService?.meta?.mode === 'string' ? sandboxService.meta.mode : undefined;
+    const daemonSandboxWarnings = Array.isArray(sandboxService?.meta?.warnings)
+      ? sandboxService.meta.warnings.filter((w): w is string => typeof w === 'string')
+      : undefined;
+    const effectiveSandboxMode = daemonSandboxMode ?? sandbox.kind;
+    const effectiveSandboxWarnings = daemonSandboxWarnings ?? warnings;
+    const sandboxSlotStatus: 'ready' | 'degraded' | 'disabled' =
+      sandboxService?.status ?? (effectiveSandboxWarnings.length === 0 ? 'ready' : 'degraded');
+
+    sendClient({
+      kind: 'event',
+      method: 'web.services.status',
+      params: {
+        workspaceRoot: activeWorkspaceRoot,
+        harnessConfigSource: harness.source ?? null,
+        harnessWarnings: harness.warnings,
+        protectedPaths: harness.config.protectedPaths ?? [],
+        verifyCommands: detected.map((d) => ({
+          name: d.name,
+          command: d.command,
+          source: d.source,
+        })),
+        sandboxMode: effectiveSandboxMode,
+        sandboxWarnings: effectiveSandboxWarnings,
+        worktreeSupported,
+        agent: agent ?? 'mock',
+        model: model ?? '',
+        daemonServices,
+        registeredTools,
+        registeredContextProviders,
+        registeredHooks,
+        declarativeHooks: {
+          source: decl.source ?? null,
+          count: decl.hooks.length,
+          warnings: decl.warnings,
+        },
+        liveRegistry,
+        slots: [
+          {
+            name: 'core',
+            label: liveRegistry
+              ? `内核运行时服务（${readyCoreCount}/${coreServices.length} 就绪）`
+              : '内核运行时服务（未连接实时注册表）',
+            status: coreStatus,
+            count: readyCoreCount,
+          },
+          {
+            name: 'tools',
+            label: '扩展工具槽',
+            status: liveRegistry && registeredTools.length > 0 ? 'ready' : 'idle',
+            count: registeredTools.length,
+          },
+          {
+            name: 'context',
+            label: '上下文提供者槽',
+            status: liveRegistry && registeredContextProviders.length > 0 ? 'ready' : 'idle',
+            count: registeredContextProviders.length,
+          },
+          {
+            name: 'hooks',
+            label: '生命周期钩子槽',
+            status: liveRegistry && registeredHooks.length > 0 ? 'ready' : 'idle',
+            count: registeredHooks.length,
+          },
+          {
+            name: 'verify',
+            label: '工程校验槽',
+            status: detected.length > 0 ? 'ready' : 'idle',
+            count: detected.length,
+          },
+          {
+            name: 'sandbox',
+            label: `命令沙箱（${effectiveSandboxMode}）`,
+            status: sandboxSlotStatus,
+            count: sandboxSlotStatus === 'ready' ? 1 : 0,
+          },
+        ],
+      },
+    });
+  }
+
   // ---------------------------------------------------------------------------
   // 浏览器消息分发
   // ---------------------------------------------------------------------------
@@ -834,6 +1377,7 @@ export function attachWebBridge(
             sessionId: currentSessionId,
             connected: isDaemonOpen(),
             history: history.list(),
+            sessions: listActiveSessions(),
             agent,
             agentReason,
             model,
@@ -865,6 +1409,7 @@ export function attachWebBridge(
         }
         const mentionAttachments = resolveFileMentions(msg.mentions);
         let attachments: Attachment[] = [...imgCheck.images, ...mentionAttachments];
+        const targetSid = currentSessionId;
 
         sendClient({
           kind: 'event',
@@ -878,7 +1423,7 @@ export function attachWebBridge(
 
         if (
           pendingCompactSummary &&
-          (!pendingCompactSummary.sessionId || pendingCompactSummary.sessionId === currentSessionId)
+          (!pendingCompactSummary.sessionId || pendingCompactSummary.sessionId === targetSid)
         ) {
           attachments = [
             {
@@ -891,14 +1436,29 @@ export function attachWebBridge(
           pendingCompactSummary = undefined;
         }
 
-        if (currentSessionId) history.appendUser(currentSessionId, prompt);
+        if (targetSid) {
+          history.appendUser(targetSid, prompt);
+          const entry = ensureActiveSession(targetSid);
+          if (!entry.title && prompt) {
+            entry.title = summarizeSessionTitle(prompt);
+          }
+          entry.updatedAt = nextSessionTs();
+        }
         await request(METHODS.SessionSend, {
-          sessionId: currentSessionId,
+          sessionId: targetSid,
           prompt,
           attachments,
           planMode: !!msg.planMode,
           ...(msg.devMode ? { devMode: true } : {}),
         });
+        if (targetSid) {
+          const entry = activeSessions.get(targetSid);
+          if (entry && !isActiveSessionStatus(entry.status)) {
+            entry.status = 'running';
+            entry.updatedAt = nextSessionTs();
+            emitSessionsList();
+          }
+        }
         return;
       }
 
@@ -914,23 +1474,82 @@ export function attachWebBridge(
         return;
       }
 
+      case 'web.sessions.list': {
+        await readyPromise;
+        emitSessionsList();
+        return;
+      }
+
+      case 'web.sessions.create': {
+        await readyPromise;
+        await createSession(Boolean(msg.worktree));
+        return;
+      }
+
+      case 'web.sessions.switch': {
+        await readyPromise;
+        const target = typeof msg.sessionId === 'string' ? msg.sessionId.trim() : '';
+        await switchToSession(target);
+        return;
+      }
+
+      case 'web.sessions.close': {
+        await readyPromise;
+        const target =
+          (typeof msg.sessionId === 'string' && msg.sessionId.trim()) || currentSessionId;
+        const entry = target ? activeSessions.get(target) : undefined;
+        if (!entry) {
+          sendError(`会话不存在或已关闭：${target || '(空)'}`);
+          return;
+        }
+        if (isActiveSessionStatus(entry.status) && isDaemonOpen()) {
+          await request(METHODS.SessionCancel, { sessionId: target }).catch(() => {});
+        }
+        closedSessions.add(target);
+        clearPendingForSession(target);
+        activeSessions.delete(target);
+
+        if (target !== currentSessionId) {
+          emitSessionsList();
+          return;
+        }
+
+        const remaining = listActiveSessions();
+        if (remaining.length > 0) {
+          await switchToSession(remaining[0].sessionId);
+        } else {
+          await createSession(false);
+        }
+        return;
+      }
+
       case 'approval.respond': {
         if (!msg.approvalId) return;
+        const sid =
+          (typeof msg.sessionId === 'string' && msg.sessionId.trim()) ||
+          pendingApprovals.get(msg.approvalId)?.sessionId ||
+          currentSessionId;
         try {
           await request(METHODS.ApprovalRespond, {
-            sessionId: currentSessionId,
+            sessionId: sid,
             approvalId: msg.approvalId,
             approved: !!msg.approved,
             trust: msg.trust,
           });
+          pendingApprovals.delete(msg.approvalId);
+          syncSessionAfterPendingResolved(sid);
+          emitSessionsList();
         } catch (err) {
           const code = (err as { code?: number } | null)?.code;
           if (code === ERROR_CODES.Expired || code === ERROR_CODES.NotFound) {
+            pendingApprovals.delete(msg.approvalId);
+            syncSessionAfterPendingResolved(sid);
             sendClient({
               kind: 'event',
               method: 'approval.expired',
-              params: { approvalId: msg.approvalId },
+              params: { approvalId: msg.approvalId, sessionId: sid },
             });
+            emitSessionsList();
           } else {
             throw err;
           }
@@ -940,21 +1559,31 @@ export function attachWebBridge(
 
       case 'plan.respond': {
         if (!msg.planId) return;
+        const sid =
+          (typeof msg.sessionId === 'string' && msg.sessionId.trim()) ||
+          pendingPlans.get(msg.planId)?.sessionId ||
+          currentSessionId;
         try {
           await request(METHODS.PlanRespond, {
-            sessionId: currentSessionId,
+            sessionId: sid,
             planId: msg.planId,
             approved: !!msg.approved,
             note: msg.note,
           });
+          pendingPlans.delete(msg.planId);
+          syncSessionAfterPendingResolved(sid);
+          emitSessionsList();
         } catch (err) {
           const code = (err as { code?: number } | null)?.code;
           if (code === ERROR_CODES.Expired || code === ERROR_CODES.NotFound) {
+            pendingPlans.delete(msg.planId);
+            syncSessionAfterPendingResolved(sid);
             sendClient({
               kind: 'event',
               method: 'plan.expired',
-              params: { planId: msg.planId },
+              params: { planId: msg.planId, sessionId: sid },
             });
+            emitSessionsList();
           } else {
             throw err;
           }
@@ -966,14 +1595,28 @@ export function attachWebBridge(
       case 'patch.reject':
       case 'patch.applyEdited': {
         if (!msg.patchId) return;
-        await request(METHODS.FilePatchRespond, {
-          sessionId: currentSessionId,
-          patchId: msg.patchId,
-          accept: msg.kind !== 'patch.reject',
-          ...(msg.kind === 'patch.applyEdited' && typeof msg.content === 'string'
-            ? { content: msg.content }
-            : {}),
-        });
+        const sid =
+          (typeof msg.sessionId === 'string' && msg.sessionId.trim()) ||
+          pendingPatches.get(msg.patchId)?.sessionId ||
+          currentSessionId;
+        try {
+          await request(METHODS.FilePatchRespond, {
+            sessionId: sid,
+            patchId: msg.patchId,
+            accept: msg.kind !== 'patch.reject',
+            ...(msg.kind === 'patch.applyEdited' && typeof msg.content === 'string'
+              ? { content: msg.content }
+              : {}),
+          });
+        } catch (err) {
+          const code = (err as { code?: number } | null)?.code;
+          if (code === ERROR_CODES.Expired || code === ERROR_CODES.NotFound) {
+            pendingPatches.delete(msg.patchId);
+            syncSessionAfterPendingResolved(sid);
+            emitSessionsList();
+          }
+          throw err;
+        }
         return;
       }
 
@@ -1189,21 +1832,32 @@ export function attachWebBridge(
           strategy,
           cleanup: true,
         });
-        if (res.ok && res.cleanedUp && sid === currentSessionId) {
-          currentWorktree = null;
-          sendClient({ kind: 'event', method: 'worktree.info', params: { worktree: null } });
-        } else if (
-          !res.ok &&
-          res.conflictFiles.length > 0 &&
-          sid === currentSessionId &&
-          currentWorktree
-        ) {
-          currentWorktree = { ...currentWorktree, status: 'conflict' };
-          sendClient({
-            kind: 'event',
-            method: 'worktree.info',
-            params: { worktree: currentWorktree },
-          });
+        if (res.ok && res.cleanedUp) {
+          const entry = activeSessions.get(sid);
+          if (entry) {
+            entry.worktree = null;
+            entry.updatedAt = nextSessionTs();
+          }
+          if (sid === currentSessionId) {
+            currentWorktree = null;
+            sendClient({ kind: 'event', method: 'worktree.info', params: { worktree: null } });
+          }
+          emitSessionsList();
+        } else if (!res.ok && res.conflictFiles.length > 0) {
+          const entry = activeSessions.get(sid);
+          if (entry?.worktree) {
+            entry.worktree = { ...entry.worktree, status: 'conflict' };
+            entry.updatedAt = nextSessionTs();
+          }
+          if (sid === currentSessionId && currentWorktree) {
+            currentWorktree = { ...currentWorktree, status: 'conflict' };
+            sendClient({
+              kind: 'event',
+              method: 'worktree.info',
+              params: { worktree: currentWorktree },
+            });
+          }
+          emitSessionsList();
         }
         sendNotice(res.message);
         await refreshWorktreeList().catch(() => {});
@@ -1216,10 +1870,16 @@ export function attachWebBridge(
         const res = await request<WorktreeDiscardResult>(METHODS.WorktreeDiscard, {
           sessionId: sid,
         });
+        const entry = activeSessions.get(sid);
+        if (entry) {
+          entry.worktree = null;
+          entry.updatedAt = nextSessionTs();
+        }
         if (sid === currentSessionId) {
           currentWorktree = null;
           sendClient({ kind: 'event', method: 'worktree.info', params: { worktree: null } });
         }
+        emitSessionsList();
         sendNotice(res.message);
         await refreshWorktreeList().catch(() => {});
         return;
@@ -1408,6 +2068,7 @@ export function attachWebBridge(
         });
         emitFileListFor('.');
         await emitGitStatus();
+        await emitServicesStatus();
         return;
       }
 
@@ -1613,118 +2274,24 @@ export function attachWebBridge(
       }
 
       case 'web.services.status': {
-        const harness = loadHarnessConfig(activeWorkspaceRoot);
-        const detected = detectVerifyCommands(activeWorkspaceRoot, harness.config);
-        const { sandbox, warnings } = detectSandbox(roots);
+        await emitServicesStatus();
+        return;
+      }
 
-        let daemonSnapshot: ServicesListResult | null = null;
-        if (isDaemonOpen()) {
-          try {
-            const res = await request<ServicesListResult>(METHODS.ServicesList, {});
-            if (res && Array.isArray(res.services)) {
-              daemonSnapshot = res;
-            }
-          } catch {
-            // 兼容外部第三方 daemon（未实现 services.list 时优雅降级）
-            daemonSnapshot = null;
-          }
+      case 'web.hooks.reload': {
+        if (!isDaemonOpen()) {
+          sendNotice('Daemon 未连接，无法重载声明式钩子');
+          return;
         }
-
-        const daemonServices = daemonSnapshot?.services ?? [];
-        const registeredTools = daemonSnapshot?.tools ?? [];
-        const registeredContextProviders = daemonSnapshot?.contextProviders ?? [];
-        const registeredHooks = daemonSnapshot?.hooks ?? [];
-        const liveRegistry = Boolean(daemonSnapshot);
-
-        const coreServices = daemonServices.filter((s) => s.kind === 'core');
-        const readyCoreCount = coreServices.filter((s) => s.status === 'ready').length;
-        const hasDegradedCore = coreServices.some((s) => s.status === 'degraded');
-        const coreStatus: 'ready' | 'degraded' | 'idle' | 'disabled' = !liveRegistry
-          ? 'degraded'
-          : coreServices.length === 0
-            ? 'idle'
-            : hasDegradedCore
-              ? 'degraded'
-              : readyCoreCount > 0
-                ? 'ready'
-                : 'disabled';
-
-        const sandboxService = daemonServices.find((s) => s.name === 'sandbox');
-        const daemonSandboxMode =
-          typeof sandboxService?.meta?.mode === 'string' ? sandboxService.meta.mode : undefined;
-        const daemonSandboxWarnings = Array.isArray(sandboxService?.meta?.warnings)
-          ? sandboxService.meta.warnings.filter((w): w is string => typeof w === 'string')
-          : undefined;
-        const effectiveSandboxMode = daemonSandboxMode ?? sandbox.kind;
-        const effectiveSandboxWarnings = daemonSandboxWarnings ?? warnings;
-        const sandboxSlotStatus: 'ready' | 'degraded' | 'disabled' =
-          sandboxService?.status ?? (effectiveSandboxWarnings.length === 0 ? 'ready' : 'degraded');
-
-        sendClient({
-          kind: 'event',
-          method: 'web.services.status',
-          params: {
-            workspaceRoot: activeWorkspaceRoot,
-            harnessConfigSource: harness.source ?? null,
-            harnessWarnings: harness.warnings,
-            protectedPaths: harness.config.protectedPaths ?? [],
-            verifyCommands: detected.map((d) => ({
-              name: d.name,
-              command: d.command,
-              source: d.source,
-            })),
-            sandboxMode: effectiveSandboxMode,
-            sandboxWarnings: effectiveSandboxWarnings,
-            worktreeSupported,
-            agent: agent ?? 'mock',
-            model: model ?? '',
-            daemonServices,
-            registeredTools,
-            registeredContextProviders,
-            registeredHooks,
-            liveRegistry,
-            slots: [
-              {
-                name: 'core',
-                label: liveRegistry
-                  ? `内核运行时服务（${readyCoreCount}/${coreServices.length} 就绪）`
-                  : '内核运行时服务（未连接实时注册表）',
-                status: coreStatus,
-                count: readyCoreCount,
-              },
-              {
-                name: 'tools',
-                label: '扩展工具槽',
-                status: liveRegistry && registeredTools.length > 0 ? 'ready' : 'idle',
-                count: registeredTools.length,
-              },
-              {
-                name: 'context',
-                label: '上下文提供者槽',
-                status: liveRegistry && registeredContextProviders.length > 0 ? 'ready' : 'idle',
-                count: registeredContextProviders.length,
-              },
-              {
-                name: 'hooks',
-                label: '生命周期钩子槽',
-                status: liveRegistry && registeredHooks.length > 0 ? 'ready' : 'idle',
-                count: registeredHooks.length,
-              },
-              {
-                name: 'verify',
-                label: '工程校验槽',
-                status: detected.length > 0 ? 'ready' : 'idle',
-                count: detected.length,
-              },
-              {
-                name: 'sandbox',
-                label: `命令沙箱（${effectiveSandboxMode}）`,
-                status: sandboxSlotStatus,
-                count: sandboxSlotStatus === 'ready' ? 1 : 0,
-              },
-            ],
-          },
-        });
+        try {
+          const res = await request<HooksReloadResult>(METHODS.HooksReload, {});
+          const warnPart =
+            res.warnings && res.warnings.length > 0 ? `（告警 ${res.warnings.length} 条）` : '';
+          sendNotice(`已重载声明式钩子：${res.count} 条${warnPart}`);
+        } catch (err) {
+          sendNotice(`重载声明式钩子失败：${err instanceof Error ? err.message : String(err)}`);
+        }
+        await emitServicesStatus();
         return;
       }
 

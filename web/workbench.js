@@ -52,6 +52,18 @@ import { createCommandPalette } from '../src/webview/commandPalette.js';
         },
       },
       {
+        id: 'session.newConcurrent',
+        label: '新建并行会话',
+        group: '会话',
+        keywords: ['concurrent', 'parallel', 'new', 'session', '并行', '多会话'],
+        run: () => {
+          vscode.postMessage({
+            kind: 'web.sessions.create',
+            worktree: !!ctx.state.worktreeModeEnabled,
+          });
+        },
+      },
+      {
         id: 'workspace.switch',
         label: '添加 / 切换工作区',
         group: '工作区',

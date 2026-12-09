@@ -238,8 +238,8 @@ npm run web:open            # 启动并自动打开系统默认浏览器
 脱离 VS Code 在浏览器直接运行同一套本地 Agent 内核（产物分包至 `out/web/`，不入 VSIX）：
 
 - **启动入口**：`npm run web`（打印一次性登录链接）或 `npm run web:open`（自动打开默认浏览器），独立入口为 `node out/web/server.js`（仅绑定 `127.0.0.1`）。
-- **三栏工程界面**：左栏支持动态工作区切换与常驻会话检索；中栏提供对话流、`/` 斜杠命令（`/plan` `/dev` `/compact` `/clear` `/rollback` `/rules` `/export`）与结构化任务/子代理卡片；右栏集成懒加载 IDE 文件树与预览、Git 内联 Diff、Commit Graph 迹线视图与实时 Token/缓存命中率看板。
-- **效率与可观测**：`Ctrl+K` / `Cmd+K` 全局命令面板；**终端 & 服务**面板实时读取 `services.list` 展示 `ServiceRegistry` 扩展槽状态，支持受控一键校验与 JSON/Markdown 轨迹导出。
+- **三栏工程界面**：左栏支持动态工作区切换、**并发多会话管理（`+ 并行` 不中断后台任务、状态/待审批徽标与前后台流严格隔离）**及常驻会话检索；中栏提供对话流、`/` 斜杠命令（`/plan` `/dev` `/compact` `/clear` `/rollback` `/rules` `/export`）与结构化任务/子代理卡片；右栏集成懒加载 IDE 文件树与预览、Git 内联 Diff、Commit Graph 迹线视图与实时 Token/缓存命中率看板。
+- **效率与可观测**：`Ctrl+K` / `Cmd+K` 全局命令面板；**终端 & 服务**面板实时读取 `services.list` 展示 `ServiceRegistry` 扩展槽与 `.codehelm/hooks.json` 状态，支持受控一键校验、**热重载声明式钩子**与 JSON/Markdown 轨迹导出。
 - **独立配置闭环**：模型与主题配置持久化于 `~/.codehelm/config.json`（POSIX `0600` / Windows DACL 加固），通过 `model.update` 免重启热切换。
 
 ## Harness 运行时配置（`.codehelm/harness.json`）
@@ -256,6 +256,8 @@ npm run web:open            # 启动并自动打开系统默认浏览器
 | `compactionMode` | `auto` / `deterministic` / `off`，覆盖长会话上下文压缩策略 |
 
 配套 Agent 工程闭环能力：`todo_write` 维护结构化任务清单并在上下文压缩后保留未完成项；`spawn_subagent` 提供 depth=1 只读调研子代理（仅开放 5 个只读工具，防止主上下文膨胀）；`verify_checks` 逐条经命令策略与审批门控执行校验并输出紧凑 PASS/FAIL 摘要（失败项保留末尾 35 行）。
+
+工作区另支持声明式插件钩子 `.codehelm/hooks.json`（最多 16 条，`event` 支持 `beforeTool`/`afterTool`/`onSessionEnd`，可选 `toolMatch` 与 `timeoutMs` 500–15000ms）：仅放行安全只读/本机验证命令（fail-closed），经沙箱执行且异常隔离不阻断主循环，支持 `hooks.reload` 热重载与切换工作区自动重载。
 
 ## 目录结构
 
