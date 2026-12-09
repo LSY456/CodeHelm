@@ -45,6 +45,7 @@ import {
   SessionRollbackParams,
   SessionRollbackResult,
   ServicesListResult,
+  HooksReloadResult,
   WorktreeDiffParams,
   WorktreeDiscardParams,
   WorktreeMergeParams,
@@ -82,6 +83,7 @@ import { MemoryStore } from './memoryStore';
 import { detectSandbox } from './sandbox';
 import { loadProjectRulesSection } from './projectRules';
 import { ServiceRegistry } from './serviceRegistry';
+import { registerDeclarativeHooks } from './declarativeHooks';
 import { WorktreeError, WorktreeManager } from './worktreeManager';
 // 只借「按上限读前缀」这一个工具：file.read 的旧实现是整份 readFileSync 再截断，
 // 工作区里出现几百 MB 的文件时会把 daemon 打到 OOM（见 tools.ts#readTextCapped）
@@ -355,6 +357,15 @@ export async function startDaemonServer(opts: DaemonServerOptions): Promise<Daem
     status: warnings.length === 0 ? 'ready' : 'degraded',
     meta: { mode: sandbox.kind, warnings },
   });
+  // Spec 008：自动装配工作区声明式钩子（.codehelm/hooks.json，fail-closed 安全校验）
+  function reloadDeclarativeHooks() {
+    const loaded = registerDeclarativeHooks(serviceRegistry, primaryRoot, { sandbox });
+    if (loaded.warnings.length > 0) {
+      console.warn(`[codehelm-daemon] 声明式钩子：${loaded.warnings.join('；')}`);
+    }
+    return loaded;
+  }
+  reloadDeclarativeHooks();
 
   /**
    * 依据连接级运行时配置创建真实模型（auto 切换 + 集成假模型）。
@@ -1249,6 +1260,17 @@ export async function startDaemonServer(opts: DaemonServerOptions): Promise<Daem
           sendResult(conn.ws, req.id, result);
           return;
         }
+        case METHODS.HooksReload: {
+          const loaded = reloadDeclarativeHooks();
+          const result: HooksReloadResult = {
+            source: loaded.source ?? null,
+            count: loaded.hooks.length,
+            hooks: loaded.hooks.map((h) => h.name),
+            warnings: loaded.warnings,
+          };
+          sendResult(conn.ws, req.id, result);
+          return;
+        }
         case METHODS.Ping:
           sendResult(conn.ws, req.id, { pong: Date.now() });
           return;
@@ -1315,6 +1337,7 @@ export async function startDaemonServer(opts: DaemonServerOptions): Promise<Daem
         roots.push(resolved);
       }
       primaryRoot = resolved;
+      reloadDeclarativeHooks();
       return resolved;
     },
     close: () =>

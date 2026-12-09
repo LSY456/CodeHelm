@@ -4644,3 +4644,277 @@ body.wb-light .traj-kind[data-kind='verify'] {
   font-size: var(--codehelm-fs-xs);
   line-height: 1.45;
 }
+
+/* =========================================================================
+ * Spec 008：左栏活跃并发会话管理区与声明式钩子服务摘要
+ * ======================================================================= */
+.wb-active-sessions-section {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 6px 10px 8px;
+  border-bottom: 1px solid var(--codehelm-line-soft);
+}
+
+.wb-active-sessions-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 2px;
+}
+
+.wb-active-sessions-title {
+  font-size: var(--codehelm-fs-xs);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--codehelm-fg-dim);
+}
+
+.wb-active-sessions-count {
+  flex: 0 0 auto;
+  padding: 0 5px;
+  font-family: var(--codehelm-mono);
+  font-size: 10px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+  color: var(--wb-fg-dim);
+  background: var(--wb-bg-sunken);
+  border: 1px solid var(--wb-border-soft);
+  border-radius: var(--codehelm-r-xs);
+}
+
+.wb-new-concurrent-btn {
+  flex: 0 0 auto;
+  height: 22px;
+  padding: 0 7px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--wb-border);
+  border-radius: var(--codehelm-r-xs);
+  background: var(--wb-bg-card);
+  color: var(--wb-fg-dim);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    background-color 0.12s ease,
+    border-color 0.12s ease,
+    color 0.12s ease;
+}
+
+.wb-new-concurrent-btn:hover {
+  color: var(--wb-fg);
+  background: var(--wb-hover);
+  border-color: var(--vscode-input-border);
+}
+
+.wb-new-concurrent-btn:focus-visible {
+  outline: 1px solid var(--codehelm-focus);
+  outline-offset: -1px;
+}
+
+.wb-active-sessions {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 168px;
+  overflow-y: auto;
+}
+
+.wb-session-empty {
+  padding: 6px 8px;
+  font-size: var(--codehelm-fs-xs);
+  color: var(--codehelm-fg-dim);
+}
+
+.wb-session-item {
+  width: 100%;
+  height: 28px;
+  min-height: 28px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: var(--codehelm-r-sm);
+  background: transparent;
+  color: var(--wb-fg);
+  font-size: var(--codehelm-fs-sm);
+  cursor: pointer;
+  user-select: none;
+  transition:
+    background-color 0.1s ease,
+    border-color 0.1s ease;
+}
+
+.wb-session-item:hover {
+  background: var(--wb-hover);
+  border-color: var(--wb-border-soft);
+}
+
+.wb-session-item:focus-visible {
+  outline: 1px solid var(--codehelm-focus);
+  outline-offset: -1px;
+}
+
+.wb-session-item.active {
+  background: var(--wb-active);
+  border-color: var(--vscode-inputOption-activeBorder);
+  font-weight: 500;
+}
+
+.wb-session-dot {
+  flex: 0 0 auto;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--wb-fg-dim);
+}
+
+.wb-session-dot[data-status='idle'] {
+  background: var(--wb-fg-dim);
+  opacity: 0.65;
+}
+
+.wb-session-dot[data-status='running'] {
+  background: var(--wb-accent);
+  animation: wb-session-pulse 1.6s ease-in-out infinite;
+}
+
+.wb-session-dot[data-status='pending_approval'],
+.wb-session-dot[data-status='pending_patch'],
+.wb-session-dot[data-status='pending_plan'] {
+  background: var(--wb-warn);
+}
+
+.wb-session-dot[data-status='completed'] {
+  background: var(--wb-ok);
+}
+
+.wb-session-dot[data-status='error'] {
+  background: var(--wb-err);
+}
+
+.wb-session-dot[data-status='canceled'] {
+  background: var(--wb-fg-dim);
+  opacity: 0.45;
+}
+
+@keyframes wb-session-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wb-session-dot[data-status='running'] {
+    animation: none;
+  }
+}
+
+.wb-session-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--codehelm-fs-sm);
+  line-height: 1.3;
+  color: var(--wb-fg);
+}
+
+.wb-session-wt {
+  flex: 0 0 auto;
+  padding: 0 4px;
+  border-radius: var(--codehelm-r-xs);
+  font-family: var(--codehelm-mono);
+  font-size: 9.5px;
+  font-weight: 600;
+  line-height: 1.45;
+  letter-spacing: 0.02em;
+  color: var(--wb-ok);
+  background: var(--codehelm-ok-bg);
+  border: 1px solid transparent;
+}
+
+.wb-session-pending {
+  flex: 0 0 auto;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  font-family: var(--codehelm-mono);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  color: var(--codehelm-state-tag-fg);
+  background: var(--wb-warn);
+}
+
+.wb-session-close {
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: var(--codehelm-r-xs);
+  background: transparent;
+  color: var(--wb-fg-dim);
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0;
+  transition:
+    opacity 0.1s ease,
+    background-color 0.1s ease,
+    color 0.1s ease;
+}
+
+.wb-session-item:hover .wb-session-close,
+.wb-session-item:focus-within .wb-session-close,
+.wb-session-close:focus-visible {
+  opacity: 1;
+}
+
+.wb-session-close:hover {
+  background: var(--codehelm-err-bg);
+  color: var(--wb-err);
+}
+
+.wb-svc-hooks-section {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.wb-svc-hooks-names {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.wb-svc-hook-chip {
+  padding: 1px 6px;
+  border: 1px solid var(--wb-border-soft);
+  border-radius: var(--codehelm-r-xs);
+  background: var(--wb-bg-panel);
+  color: var(--wb-fg-dim);
+  font-family: var(--codehelm-mono);
+  font-size: 10px;
+  line-height: 1.45;
+}

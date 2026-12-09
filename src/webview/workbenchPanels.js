@@ -72,6 +72,28 @@ const MAX_TERMINAL_ENTRIES = 60;
  *   status?: TodoStatus | string;
  * }} TodoItemPayload
  *
+ * @typedef {'idle' | 'running' | 'pending_approval' | 'pending_patch' | 'pending_plan' | 'completed' | 'error' | 'canceled'} ActiveSessionStatus
+ *
+ * @typedef {{
+ *   sessionId?: string;
+ *   title?: string;
+ *   status?: ActiveSessionStatus | string;
+ *   worktree?: { branch?: string; path?: string } | null;
+ *   pendingCount?: number;
+ *   updatedAt?: number;
+ * }} ActiveSessionItem
+ *
+ * @typedef {{
+ *   currentSessionId?: string;
+ *   sessions?: ActiveSessionItem[];
+ * }} ActiveSessionsPayload
+ *
+ * @typedef {{
+ *   source?: string | null;
+ *   count?: number;
+ *   warnings?: string[];
+ * }} DeclarativeHooksStatus
+ *
  * @typedef {{
  *   vscode?: { postMessage: (msg: any) => void };
  *   transport?: { postMessage: (msg: any) => void };
@@ -144,6 +166,53 @@ function normalizeGitStatus(rawStatus) {
 }
 
 const VALID_TODO_STATUSES = new Set(['pending', 'in_progress', 'completed', 'cancelled']);
+const VALID_SESSION_STATUSES = new Set([
+  'idle',
+  'running',
+  'pending_approval',
+  'pending_patch',
+  'pending_plan',
+  'completed',
+  'error',
+  'canceled',
+]);
+
+/**
+ * 归一化并发活跃会话状态。
+ *
+ * @param {string | undefined} raw
+ * @returns {ActiveSessionStatus}
+ */
+function normalizeSessionStatus(raw) {
+  return raw && VALID_SESSION_STATUSES.has(raw) ? /** @type {ActiveSessionStatus} */ (raw) : 'idle';
+}
+
+/**
+ * 返回并发活跃会话状态的中文语义标签（用于 tooltip 与无障碍提示）。
+ *
+ * @param {ActiveSessionStatus} status
+ * @returns {string}
+ */
+function sessionStatusLabel(status) {
+  switch (status) {
+    case 'running':
+      return '运行中';
+    case 'pending_approval':
+      return '待审批';
+    case 'pending_patch':
+      return '待确认补丁';
+    case 'pending_plan':
+      return '待确认计划';
+    case 'completed':
+      return '已完成';
+    case 'error':
+      return '执行出错';
+    case 'canceled':
+      return '已取消';
+    default:
+      return '空闲';
+  }
+}
 
 /**
  * 归一化任务状态。
@@ -650,12 +719,138 @@ export function createWorkbenchPanels(ctx) {
   }
 
   /**
+   * 渲染左栏「活跃会话」并发列表（`#wb-active-sessions`）。
+   *
+   * @param {ActiveSessionsPayload | null | undefined} payload
+   */
+  function renderActiveSessions(payload) {
+    const data = payload && typeof payload === 'object' ? payload : {};
+    const currentSessionId =
+      typeof data.currentSessionId === 'string' ? data.currentSessionId.trim() : '';
+    const sessions = Array.isArray(data.sessions)
+      ? data.sessions.filter((item) => item && typeof item.sessionId === 'string' && item.sessionId)
+      : [];
+
+    const countEl = byId('wb-active-sessions-count');
+    if (countEl) {
+      countEl.textContent = String(sessions.length);
+    }
+
+    const listEl = byId('wb-active-sessions');
+    if (!listEl) return;
+    listEl.textContent = '';
+
+    if (sessions.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'wb-session-empty muted';
+      empty.textContent = '暂无活跃会话';
+      listEl.appendChild(empty);
+      return;
+    }
+
+    const frag = document.createDocumentFragment();
+    for (const session of sessions) {
+      const sid = String(session.sessionId || '');
+      if (!sid) continue;
+
+      const isCurrent = Boolean(currentSessionId && sid === currentSessionId);
+      const status = normalizeSessionStatus(session.status);
+      const statusText = sessionStatusLabel(status);
+      const rawTitle = typeof session.title === 'string' ? session.title.trim() : '';
+      const titleText = rawTitle || '新会话';
+      const pendingCount =
+        typeof session.pendingCount === 'number' &&
+        Number.isFinite(session.pendingCount) &&
+        session.pendingCount > 0
+          ? Math.floor(session.pendingCount)
+          : 0;
+
+      const row = document.createElement('div');
+      row.className = `wb-session-item${isCurrent ? ' active' : ''}`;
+      row.setAttribute('role', 'listitem');
+      row.tabIndex = 0;
+      row.dataset.sessionId = sid;
+      row.dataset.status = status;
+      if (isCurrent) {
+        row.setAttribute('aria-current', 'true');
+      }
+
+      const dot = document.createElement('span');
+      dot.className = 'wb-session-dot';
+      dot.dataset.status = status;
+      dot.title = statusText;
+      dot.setAttribute('aria-label', statusText);
+
+      const titleEl = document.createElement('span');
+      titleEl.className = 'wb-session-title';
+      titleEl.textContent = titleText;
+      titleEl.title = titleText;
+
+      row.append(dot, titleEl);
+
+      if (session.worktree) {
+        const wtBadge = document.createElement('span');
+        wtBadge.className = 'wb-session-wt';
+        wtBadge.textContent = 'WT';
+        const branch =
+          typeof session.worktree === 'object' && typeof session.worktree.branch === 'string'
+            ? session.worktree.branch.trim()
+            : '';
+        wtBadge.title = branch ? `Git Worktree: ${branch}` : 'Git Worktree 隔离工作树';
+        row.appendChild(wtBadge);
+      }
+
+      if (pendingCount > 0) {
+        const pendingBadge = document.createElement('span');
+        pendingBadge.className = 'wb-session-pending';
+        pendingBadge.textContent = String(pendingCount);
+        pendingBadge.title = '待审批或补丁确认';
+        row.appendChild(pendingBadge);
+      }
+
+      const closeBtn = document.createElement('button');
+      closeBtn.type = 'button';
+      closeBtn.className = 'wb-session-close';
+      closeBtn.textContent = '×';
+      closeBtn.title = '关闭会话';
+      closeBtn.setAttribute('aria-label', `关闭会话 ${titleText}`);
+      closeBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        post({ kind: 'web.sessions.close', sessionId: sid });
+      });
+      row.appendChild(closeBtn);
+
+      row.addEventListener('click', () => {
+        if (!isCurrent) {
+          post({ kind: 'web.sessions.switch', sessionId: sid });
+        }
+      });
+      row.addEventListener('keydown', (e) => {
+        if (e.target !== row) return;
+        if ((e.key === 'Enter' || e.key === ' ') && !isCurrent) {
+          e.preventDefault();
+          post({ kind: 'web.sessions.switch', sessionId: sid });
+        }
+      });
+
+      frag.appendChild(row);
+    }
+    listEl.appendChild(frag);
+  }
+
+  /**
    * 消费 `init` 快照中的工作区标识，并自动触发首次文件树与 Git 状态拉取。
    *
    * @param {Record<string, any> | null | undefined} initState
    */
   function applyWorkbenchInit(initState) {
     applyWorkspaceState(initState);
+    if (initState && Array.isArray(initState.sessions)) {
+      renderActiveSessions({
+        currentSessionId: typeof initState.sessionId === 'string' ? initState.sessionId : '',
+        sessions: initState.sessions,
+      });
+    }
     post({ kind: 'web.fs.list', dir: '' });
     post({ kind: 'web.git.status' });
     renderCostCards();
@@ -1602,6 +1797,8 @@ export function createWorkbenchPanels(ctx) {
    *   worktreeSupported?: boolean;
    *   agent?: string;
    *   model?: string;
+   *   registeredHooks?: string[];
+   *   declarativeHooks?: DeclarativeHooksStatus | null;
    *   slots?: Array<{ name?: string; label?: string; status?: string; count?: number }>;
    * } | null | undefined} payload
    */
@@ -1736,7 +1933,79 @@ export function createWorkbenchPanels(ctx) {
     }
     listEl.appendChild(verifyWrap);
 
-    // 4. 警告（沙箱 / Harness）
+    // 4. 声明式钩子状态（.codehelm/hooks.json）
+    if (data.declarativeHooks && typeof data.declarativeHooks === 'object') {
+      const decl = data.declarativeHooks;
+      const hookCount =
+        typeof decl.count === 'number' && Number.isFinite(decl.count) && decl.count >= 0
+          ? Math.floor(decl.count)
+          : 0;
+      const hookSource =
+        typeof decl.source === 'string' && decl.source.trim() ? decl.source.trim() : '';
+      const hookWarnings = Array.isArray(decl.warnings)
+        ? decl.warnings.filter((w) => typeof w === 'string' && w.trim())
+        : [];
+      const registeredHooks = Array.isArray(data.registeredHooks)
+        ? data.registeredHooks.filter((h) => typeof h === 'string' && h.trim())
+        : [];
+
+      const hooksWrap = document.createElement('div');
+      hooksWrap.className = 'wb-svc-hooks-section';
+
+      const hooksTitle = document.createElement('div');
+      hooksTitle.className = 'wb-svc-group-title';
+      hooksTitle.textContent = '声明式钩子 (.codehelm/hooks.json)';
+      hooksWrap.appendChild(hooksTitle);
+
+      const summaryRow = document.createElement('div');
+      summaryRow.className = 'wb-svc-slot wb-svc-hooks-summary';
+
+      const dot = document.createElement('span');
+      const hookStatus = hookWarnings.length > 0 ? 'degraded' : hookCount > 0 ? 'ready' : 'idle';
+      dot.className = `wb-svc-dot ${hookStatus}`;
+      dot.title = hookStatus;
+
+      const labelEl = document.createElement('span');
+      labelEl.className = 'wb-svc-slot-label';
+      if (hookSource) {
+        labelEl.textContent = `已加载 ${hookCount} 条 · ${hookSource}`;
+        labelEl.title = hookSource;
+      } else if (hookCount > 0) {
+        labelEl.textContent = `已加载 ${hookCount} 条声明式钩子`;
+      } else {
+        labelEl.textContent = '未配置 .codehelm/hooks.json';
+      }
+
+      const countBadge = document.createElement('span');
+      countBadge.className = 'wb-svc-slot-count';
+      countBadge.textContent = String(hookCount);
+
+      summaryRow.append(dot, labelEl, countBadge);
+      hooksWrap.appendChild(summaryRow);
+
+      if (registeredHooks.length > 0) {
+        const namesRow = document.createElement('div');
+        namesRow.className = 'wb-svc-hooks-names';
+        for (const hName of registeredHooks) {
+          const chip = document.createElement('span');
+          chip.className = 'wb-svc-hook-chip';
+          chip.textContent = hName;
+          namesRow.appendChild(chip);
+        }
+        hooksWrap.appendChild(namesRow);
+      }
+
+      if (hookWarnings.length > 0) {
+        const hookWarnBox = document.createElement('div');
+        hookWarnBox.className = 'wb-svc-warn-box wb-svc-hooks-warn';
+        hookWarnBox.textContent = `声明式钩子告警：${hookWarnings.join(' · ')}`;
+        hooksWrap.appendChild(hookWarnBox);
+      }
+
+      listEl.appendChild(hooksWrap);
+    }
+
+    // 5. 警告（沙箱 / Harness）
     const warnings = [
       ...(Array.isArray(data.sandboxWarnings) ? data.sandboxWarnings : []),
       ...(Array.isArray(data.harnessWarnings) ? data.harnessWarnings : []),
@@ -1869,6 +2138,9 @@ export function createWorkbenchPanels(ctx) {
         return true;
       case 'web.services.status':
         renderServicesStatus(params);
+        return true;
+      case 'web.sessions.updated':
+        renderActiveSessions(params);
         return true;
       case 'web.verify.result':
         renderVerifyResult(params);
@@ -2108,6 +2380,13 @@ export function createWorkbenchPanels(ctx) {
     });
   }
 
+  const btnHooksReload = byId('wb-btn-hooks-reload');
+  if (btnHooksReload) {
+    btnHooksReload.addEventListener('click', () => {
+      post({ kind: 'web.hooks.reload' });
+    });
+  }
+
   const btnServicesRefresh = byId('wb-btn-services-refresh');
   if (btnServicesRefresh) {
     btnServicesRefresh.addEventListener('click', () => {
@@ -2122,6 +2401,16 @@ export function createWorkbenchPanels(ctx) {
         kind: 'web.trace.export',
         format: 'markdown',
         sessionId: safeCtx.state ? safeCtx.state.currentSessionId : undefined,
+      });
+    });
+  }
+
+  const btnNewConcurrent = byId('wb-btn-new-concurrent');
+  if (btnNewConcurrent) {
+    btnNewConcurrent.addEventListener('click', () => {
+      post({
+        kind: 'web.sessions.create',
+        worktree: Boolean(safeCtx.state && safeCtx.state.worktreeModeEnabled),
       });
     });
   }
@@ -2145,6 +2434,7 @@ export function createWorkbenchPanels(ctx) {
     activateTab,
     getActiveTab: () => activeTab,
     applyWorkbenchInit,
+    renderActiveSessions,
     renderFileList,
     renderFilePreview,
     mentionCurrentFile,

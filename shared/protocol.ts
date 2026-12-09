@@ -66,6 +66,7 @@ export const METHODS = {
   WorktreeMerge: 'worktree.merge',
   WorktreeDiscard: 'worktree.discard',
   ServicesList: 'services.list',
+  HooksReload: 'hooks.reload',
   Ping: 'ping',
   Shutdown: 'shutdown',
 } as const;
@@ -1060,6 +1061,13 @@ export interface ServicesListResult {
   tools: Array<{ name: string; readOnly: boolean }>;
   contextProviders: string[];
   hooks: string[];
+}
+
+export interface HooksReloadResult {
+  source: string | null;
+  count: number;
+  hooks: string[];
+  warnings: string[];
 }
 
 export interface EventSessionEnded {
