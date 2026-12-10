@@ -5,6 +5,18 @@
 
 ## [Unreleased]
 
+### 新增
+
+- **统一 CLI 与 Headless Harness（Spec 009）**（`src/cli/`、`src/daemon/webRunner.ts`、`scripts/smokeCli.js`）：
+  - 新增独立 CLI 入口 `src/cli/index.ts` → `out/cli/codehelm.js`（排除出 VSIX，零扩展体积增量）并声明 `bin: { "codehelm": "out/cli/codehelm.js" }`；
+  - `codehelm web [--workspace .] [--open]`：一键启动本地三栏 Web Harness 工作台；
+  - `codehelm run "<prompt>" [--plan|--dev] [--verify] [--json]`：终端无头流式执行 `realAgent`（同核复用沙箱、`.codehelm/harness.json`、`protectedPaths`、`hooks.json` 与 `verify_checks`，默认审慎模式 fail-closed 拦截写盘与未授权命令，`--plan` 纯只读规划，`--dev` 自动应用非受保护路径补丁，`--verify` 后置工程校验，`--json`/`--ndjson` 适配脚本与 CI）；
+  - `codehelm doctor [--workspace .] [--json] [--offline]`：一键五维体检模型配置与在线连通性（全程密钥脱敏）、沙箱后端、Git Worktree、`harness.json` 与 `hooks.json` 合法性；新增 `npm run smoke:cli` 并纳入 CI 门禁。
+
+### 重构与质量加固
+
+- **核心大模块零行为变更拆分与真浏览器 CDP 视觉冒烟**：将 `realAgent.ts`、`webBridge.ts`、`workbenchPanels.js` 拆分为职责单一的子模块（`toolSchemas.ts`/`toolDispatcher.ts`、`webSessionCoordinator.ts`/`webWorkspaceOps.ts`、`workbenchFileTree.js`/`workbenchOpsPanel.js`），并新增 `scripts/smokeBrowser.js`（`npm run smoke:browser`）验证三栏几何边界、IDE 文件树、命令面板与深浅主题。
+
 ## [1.4.0] - 2026-12-09
 
 ### 新增

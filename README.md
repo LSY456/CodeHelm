@@ -242,6 +242,14 @@ npm run web:open            # 启动并自动打开系统默认浏览器
 - **效率与可观测**：`Ctrl+K` / `Cmd+K` 全局命令面板；**终端 & 服务**面板实时读取 `services.list` 展示 `ServiceRegistry` 扩展槽与 `.codehelm/hooks.json` 状态，支持受控一键校验、**热重载声明式钩子**与 JSON/Markdown 轨迹导出。
 - **独立配置闭环**：模型与主题配置持久化于 `~/.codehelm/config.json`（POSIX `0600` / Windows DACL 加固），通过 `model.update` 免重启热切换。
 
+## 统一 CLI 与无头 Harness（Spec 009）
+
+通过 `package.json` 的 `bin.codehelm`（编译至 `out/cli/codehelm.js`，排除出 VSIX，零扩展包体积增量）提供 **IDE + Web + CLI 三端同核**入口：
+
+- `codehelm web [--workspace .] [--open]`：一键启动本地三栏 Web Harness 工作台。
+- `codehelm run "<prompt>" [--plan|--dev] [--verify] [--json]`：终端无头流式执行 `realAgent`（复用同一 `CommandSandbox`、`.codehelm/harness.json`、`hooks.json` 与 `verify_checks`，`stdout` 纯净输出正文、过程走 `stderr`，`--json` 输出单行结构化结果便于脚本/CI 集成）。
+- `codehelm doctor [--workspace .] [--json] [--offline]`：一键执行五维体检（模型配置与连通性、命令沙箱后端、Git Worktree、`harness.json` 与 `hooks.json` 合法性，密钥全程脱敏）。
+
 ## Harness 运行时配置（`.codehelm/harness.json`）
 
 工作区可选配置 `.codehelm/harness.json`（配置损坏或越界自动降级并告警，不影响既有工作区）：
@@ -281,6 +289,7 @@ codehelm/
 │   ├── sessionHistory.ts   # 会话历史持久化（FileMemento，工作区 .codehelm/history.json）
 │   ├── configAccessor.ts   # 配置存取（apiKey SecretStorage 安全化 + 面板数据源）
 │   ├── logger.ts           # OutputChannel 分级日志
+│   ├── cli/                # 统一 CLI（web / run / doctor，产物 out/cli/codehelm.js 不入 VSIX）
 │   └── daemon/
 │       ├── index.ts        # daemon CLI 入口（--agent mock|real|auto --fake-model）
 │       ├── server.ts       # WS/JSON-RPC 服务端（安全握手/能力分级/resume/file.read/agent 切换）

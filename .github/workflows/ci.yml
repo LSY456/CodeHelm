@@ -163,6 +163,9 @@ jobs:
       - name: Standalone Web Workbench E2E smoke
         run: npm run smoke:web
 
+      - name: Unified CLI & Headless Harness E2E smoke
+        run: npm run smoke:cli
+
   integration:
     name: integration test（vscode extension host）
     needs: test

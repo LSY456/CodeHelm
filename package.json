@@ -75,6 +75,9 @@
     "onCommand:codehelm.debug.captureContext"
   ],
   "main": "./out/extension.js",
+  "bin": {
+    "codehelm": "out/cli/codehelm.js"
+  },
   "contributes": {
     "viewsContainers": {
       "activitybar": [
@@ -491,15 +494,18 @@
     "smoke:real": "node esbuild.js && node scripts/smokeReal.js",
     "smoke:web": "node esbuild.js && node scripts/smokeWeb.js",
     "smoke:browser": "node esbuild.js && node scripts/smokeBrowser.js",
+    "smoke:cli": "node esbuild.js && node scripts/smokeCli.js",
     "test:integration": "node scripts/runIntegrationTests.js",
     "check:static": "npm run format:check && npm run lint && npm run typecheck && npm run typecheck:web",
-    "check:runtime": "npm run build && npm test && npm run smoke && node scripts/smokeWeb.js",
+    "check:runtime": "npm run build && npm test && npm run smoke && node scripts/smokeWeb.js && node scripts/smokeCli.js",
     "check": "npm run check:workflows && npm run check:static && npm run check:runtime && npm run check:package",
     "check:package": "node scripts/checkPackage.js",
     "check:workflows": "node scripts/checkWorkflows.js",
     "package": "node scripts/packageVsix.js",
     "web": "node esbuild.js && node out/web/server.js",
     "web:open": "node esbuild.js && node out/web/server.js --open",
+    "cli": "node esbuild.js && node out/cli/codehelm.js",
+    "doctor": "node esbuild.js && node out/cli/codehelm.js doctor",
     "publish:marketplace": "vsce publish",
     "publish:openvsx": "npx ovsx publish",
     "vscode:prepublish": "npm run build"

@@ -72,6 +72,7 @@
 12. **只读调研子代理隔离（`spawn_subagent`）**：硬性 depth=1，工具清单仅暴露 `read_file`/`list_dir`/`grep`/`glob`/`repo_map`，不含写盘、命令执行或递归子代理工具；白名单外调用一律 fail-closed 拒绝，并支持 `AbortSignal` 随时中止。
 13. **工作台一键校验双重门控与受保护路径标注**：`web.verify.run` 执行前逐条强制同时通过 `evaluateCommandPolicy`（内置高危拒绝）与 `isDevModeAutoApprovable`（严格非复合只读/验证命令白名单），不满足则拒绝直跑并提示回对话审批；`.codehelm/harness.json` 与 `contextFiles` 读盘均受 canonical 路径护栏与单文件 64 KB 上限约束，`protectedPaths` 命中文件在补丁审查卡显式标注 `[受保护路径]`。
 14. **声明式插件钩子安全护栏（`.codehelm/hooks.json`）**：加载与每次触发前均执行 fail-closed 双重校验（`evaluateCommandPolicy` + `isDevModeAutoApprovable`），拒绝复合 shell、写盘与高危命令并记录告警；命令经沙箱执行且严格剥离 API Key/Token 环境变量，超时钳制 `500–15000ms`，单条钩子失败经 `ServiceRegistry` 隔离为告警不中断主循环。
+15. **无头 CLI 安全门控与密钥擦除（`src/cli/`）**：`codehelm run` 绝不阻塞等待交互输入；默认审慎模式 fail-closed 拒绝一切文件写入与未信任命令，`--plan` 硬限制只读工具集，`--dev` 仅放行安全只读/验证命令与非 `protectedPaths` 工作区补丁（命中受保护路径一律拒绝），`--verify` 复用双重命令门控与 `CommandSandbox`；`codehelm doctor` 全程剥离 URL 凭据并擦除 `apiKey` 明文。
 
 ## 已知残余风险（诚实披露）
 
