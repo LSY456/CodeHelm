@@ -5,21 +5,15 @@
  * CodeHelm Daemon 的 JSON-RPC 2.0 WebSocket，并复用扩展侧的会话历史、项目规范、
  * 图片校验与用量聚合逻辑，使浏览器端与 VSCode Webview 共享同一套消息契约。
  */
-import { execFile } from 'child_process';
-import * as fs from 'fs';
 import * as path from 'path';
-import { promisify } from 'util';
 import { WebSocket, type RawData } from 'ws';
 import {
-  DEFAULT_MAX_TOOL_ROUNDS,
   ERROR_CODES,
   EVENTS,
   METHODS,
   isJsonRpcNotification,
   isJsonRpcResponse,
   type Attachment,
-  type EventFilePatchPending,
-  type EventFilePatchResult,
   type EventMessageDelta,
   type EventSessionEnded,
   type EventSessionStarted,
@@ -30,8 +24,10 @@ import {
   type MemoryListResult,
   type ModelUpdateResult,
   type SessionCreateResult,
+  type SessionResumeResult,
   type SessionRollbackResult,
   type ServicesListResult,
+  type HooksReloadResult,
   type TrajectoryListResult,
   type TrustListResult,
   type WorktreeDiffResult,
@@ -46,18 +42,7 @@ import { FileMemento, SessionHistoryStore } from '../sessionHistory';
 import { loadProjectRulesSection } from './projectRules';
 import { emptyUsageSummary, formatTokens, summarizeTrajectory } from '../usageSummary';
 import { formatRollbackReport } from '../rollbackReport';
-import { assertPathInside, assertPathInsideAny, canonicalize } from './paths';
-import {
-  evaluateCommandPolicy,
-  executeCommand,
-  globFiles,
-  isDevModeAutoApprovable,
-  readTextCapped,
-  type CommandRunner,
-} from './tools';
-import { loadHarnessConfig } from './harnessConfig';
-import { detectVerifyCommands, formatVerifyDigest, type VerifyCheckResult } from './harnessVerify';
-import { detectSandbox } from './sandbox';
+import type { CommandRunner } from './tools';
 import { detectModelPreset, getModelPreset } from '../modelPresets';
 import {
   buildModelCatalog,
@@ -73,24 +58,34 @@ import {
   type ModelOption,
 } from '../modelCatalog';
 import { fetchModelIds } from '../modelCatalogFetch';
+import {
+  WebSessionCoordinator,
+  formatTraceExport,
+  isActiveSessionStatus,
+  summarizeAttachments,
+  type ActiveSessionStatus,
+  type ActiveSessionSummary,
+} from './webSessionCoordinator';
+import {
+  applyLocalWorkspaceSelection,
+  buildServicesStatusPayload,
+  createMemoryConfigStore,
+  listWorkspaceDirectory,
+  pickLocalDirectory,
+  queryGitDiff,
+  queryGitStatus,
+  queryWorkspaceMentions,
+  readWorkspaceFilePreview,
+  resolveWorkspaceFileMentions,
+  runWorkspaceVerifyChecks,
+  sanitizeSettingsPatch,
+  toPublicConfig,
+  validateWorkspaceDirectory,
+  type WebBridgeConfig,
+  type WebBridgeConfigStore,
+} from './webWorkspaceOps';
 
-const execFileAsync = promisify(execFile);
-
-export interface WebBridgeConfig {
-  apiKey?: string;
-  model?: string;
-  baseURL?: string;
-  provider?: 'auto' | 'openai' | 'anthropic';
-  preset?: string;
-  maxToolRounds?: number;
-  temperature?: number;
-  theme?: 'dark' | 'light' | 'system';
-}
-
-export interface WebBridgeConfigStore {
-  load(): WebBridgeConfig;
-  save(patch: Partial<WebBridgeConfig> & { clearApiKey?: boolean }): WebBridgeConfig;
-}
+export type { ActiveSessionStatus, ActiveSessionSummary, WebBridgeConfig, WebBridgeConfigStore };
 
 export interface WebBridgeOptions {
   daemonPort: number;
@@ -147,86 +142,6 @@ interface BrowserMessage {
 }
 
 const RPC_TIMEOUT_MS = 15_000;
-const MAX_MENTION_FILE_BYTES = 200_000;
-const MAX_MENTION_RESULTS = 20;
-const MAX_FS_LIST_ENTRIES = 300;
-const MAX_FS_READ_BYTES = 200_000;
-const MAX_FS_IMAGE_BYTES = 2 * 1024 * 1024;
-const MAX_GIT_BUFFER_BYTES = 2 * 1024 * 1024;
-const MAX_GIT_DIFF_CHARS = 200_000;
-const FS_IGNORED_NAMES = new Set(['.git', 'node_modules', 'dist', 'out', '.codehelm']);
-const IMAGE_EXT_MIME: Record<string, string> = {
-  '.png': 'image/png',
-  '.jpg': 'image/jpeg',
-  '.jpeg': 'image/jpeg',
-  '.webp': 'image/webp',
-  '.gif': 'image/gif',
-};
-
-function createMemoryConfigStore(): WebBridgeConfigStore {
-  let state: WebBridgeConfig = {};
-  return {
-    load: () => ({ ...state }),
-    save: (patch) => {
-      const next: WebBridgeConfig = { ...state };
-      if (patch.clearApiKey) {
-        delete next.apiKey;
-      } else if (typeof patch.apiKey === 'string' && patch.apiKey.trim()) {
-        next.apiKey = patch.apiKey.trim();
-      }
-      if (patch.model !== undefined) next.model = patch.model;
-      if (patch.baseURL !== undefined) next.baseURL = patch.baseURL;
-      if (patch.provider !== undefined) next.provider = patch.provider;
-      if (patch.preset !== undefined) next.preset = patch.preset;
-      if (patch.maxToolRounds !== undefined) next.maxToolRounds = patch.maxToolRounds;
-      if (patch.temperature !== undefined) next.temperature = patch.temperature;
-      if (patch.theme !== undefined) next.theme = patch.theme;
-      state = next;
-      return { ...state };
-    },
-  };
-}
-
-function toPublicConfig(cfg: WebBridgeConfig, fallbackModel?: string) {
-  const baseURL = cfg.baseURL ?? '';
-  const provider = cfg.provider ?? 'auto';
-  return {
-    baseURL,
-    model: cfg.model || fallbackModel || '',
-    provider,
-    preset: cfg.preset || detectModelPreset(baseURL, provider),
-    maxToolRounds: cfg.maxToolRounds ?? DEFAULT_MAX_TOOL_ROUNDS,
-    temperature: cfg.temperature ?? null,
-    theme: cfg.theme ?? 'system',
-  };
-}
-
-function sanitizeSettingsPatch(
-  raw: Partial<WebBridgeConfig> & { clearApiKey?: boolean },
-): Partial<WebBridgeConfig> & { clearApiKey?: boolean } {
-  const out: Partial<WebBridgeConfig> & { clearApiKey?: boolean } = {};
-  if (raw.clearApiKey === true) {
-    out.clearApiKey = true;
-  } else if (typeof raw.apiKey === 'string' && raw.apiKey.trim()) {
-    out.apiKey = raw.apiKey.trim();
-  }
-  if (typeof raw.model === 'string') out.model = raw.model.trim();
-  if (typeof raw.baseURL === 'string') out.baseURL = raw.baseURL.trim();
-  if (raw.provider === 'auto' || raw.provider === 'openai' || raw.provider === 'anthropic') {
-    out.provider = raw.provider;
-  }
-  if (typeof raw.preset === 'string') out.preset = raw.preset.trim();
-  if (typeof raw.maxToolRounds === 'number' && Number.isFinite(raw.maxToolRounds)) {
-    out.maxToolRounds = raw.maxToolRounds;
-  }
-  if (typeof raw.temperature === 'number' && Number.isFinite(raw.temperature)) {
-    out.temperature = raw.temperature;
-  }
-  if (raw.theme === 'dark' || raw.theme === 'light' || raw.theme === 'system') {
-    out.theme = raw.theme;
-  }
-  return out;
-}
 
 export function attachWebBridge(
   clientWs: WebSocket,
@@ -240,7 +155,7 @@ export function attachWebBridge(
     path.join(opts.workspaceRoot, '.codehelm', 'history.json'),
   );
   const history = new SessionHistoryStore(historyMemento);
-  const pendingPatches = new Map<string, EventFilePatchPending>();
+  const sessions = new WebSessionCoordinator();
   let pendingCompactSummary: { sessionId: string; summary: string } | undefined;
   let catalogCache: ModelCatalogCache | undefined;
   let catalogRefresh: Promise<void> | undefined;
@@ -252,6 +167,17 @@ export function attachWebBridge(
   let daemonVersion: string | undefined;
   let worktreeSupported = false;
   let closed = false;
+
+  function emitSessionsList(): void {
+    sendClient({
+      kind: 'event',
+      method: 'web.sessions.updated',
+      params: {
+        currentSessionId,
+        sessions: sessions.listActiveSessions(),
+      },
+    });
+  }
 
   // ---------------------------------------------------------------------------
   // 轻量 Daemon JSON-RPC 客户端
@@ -373,10 +299,18 @@ export function attachWebBridge(
         worktreeSupported = !!initRes.capabilities?.worktree;
         if (initRes.sessionId) {
           currentSessionId = initRes.sessionId;
+          currentWorktree = null;
         } else {
           const created = await request<SessionCreateResult>(METHODS.SessionCreate, {});
           currentSessionId = created.sessionId;
           currentWorktree = created.worktree ?? null;
+        }
+        if (currentSessionId) {
+          sessions.ensureActiveSession(currentSessionId, {
+            status: 'idle',
+            worktree: currentWorktree,
+            pendingCount: 0,
+          });
         }
         resolveReady();
       } catch (err) {
@@ -429,39 +363,30 @@ export function attachWebBridge(
   });
 
   // ---------------------------------------------------------------------------
-  // Daemon 通知转发与历史落盘
+  // Daemon 通知转发、多会话隔离与历史落盘
   // ---------------------------------------------------------------------------
   function handleDaemonNotification(n: JsonRpcNotification): void {
     const { method, params } = n;
+    const outcome = sessions.applyDaemonNotification(n, currentSessionId);
+    const { eventSid, isReplaying, isClosed, isBackground, shouldEmitSessions } = outcome;
     let rollbackNotice: { changed: number; sid: string } | undefined;
 
-    if (method === EVENTS.FilePatchPending) {
-      const p = params as EventFilePatchPending;
-      if (p?.patchId) pendingPatches.set(p.patchId, p);
-    } else if (method === EVENTS.FilePatchResult) {
-      const r = params as EventFilePatchResult;
-      if (r?.patchId) pendingPatches.delete(r.patchId);
-    } else if (method === EVENTS.SessionEnded) {
-      pendingPatches.clear();
-    }
-
-    const sid = (params as { sessionId?: string } | null)?.sessionId;
-    if (sid) {
+    if (eventSid && !isReplaying) {
       switch (method) {
         case EVENTS.SessionStarted:
-          history.startSession(sid, (params as EventSessionStarted).title);
+          history.startSession(eventSid, (params as EventSessionStarted).title);
           break;
         case EVENTS.MessageDelta:
-          history.appendAssistantDelta(sid, (params as EventMessageDelta).delta);
+          history.appendAssistantDelta(eventSid, (params as EventMessageDelta).delta);
           break;
         case EVENTS.MessageDone:
-          history.finishAssistant(sid);
+          history.finishAssistant(eventSid);
           break;
         case EVENTS.SessionEnded: {
-          history.endSession(sid);
+          history.endSession(eventSid);
           const changed = (params as EventSessionEnded).changedFiles;
-          if (typeof changed === 'number' && changed > 0) {
-            rollbackNotice = { changed, sid };
+          if (typeof changed === 'number' && changed > 0 && !isBackground && !isClosed) {
+            rollbackNotice = { changed, sid: eventSid };
           }
           break;
         }
@@ -470,7 +395,23 @@ export function attachWebBridge(
       }
     }
 
+    if (isClosed) {
+      return;
+    }
+
+    // 后台会话事件严禁串流到前台聊天流，仅推送会话列表快照更新侧边状态徽标
+    if (isBackground) {
+      if (shouldEmitSessions) {
+        emitSessionsList();
+      }
+      return;
+    }
+
     sendClient({ kind: 'event', method, params });
+
+    if (shouldEmitSessions) {
+      emitSessionsList();
+    }
 
     if (rollbackNotice) {
       sendNotice(
@@ -491,14 +432,90 @@ export function attachWebBridge(
     );
     currentSessionId = res.sessionId;
     currentWorktree = res.worktree ?? null;
-    pendingPatches.clear();
+    sessions.registerCreatedSession(currentSessionId, res.title ?? '', currentWorktree);
     sendClient({
       kind: 'session.reset',
       sessionId: currentSessionId,
       reason: 'new',
       worktree: currentWorktree,
     });
+    sendClient({
+      kind: 'event',
+      method: 'worktree.info',
+      params: { worktree: currentWorktree },
+    });
+    emitSessionsList();
     return currentSessionId;
+  }
+
+  async function switchToSession(target: string): Promise<void> {
+    const entry = target ? sessions.get(target) : undefined;
+    if (!entry) {
+      sendError(`会话不存在或已关闭：${target || '(空)'}`);
+      return;
+    }
+
+    currentSessionId = target;
+    currentWorktree = entry.worktree ? { ...entry.worktree } : null;
+
+    sendClient({
+      kind: 'session.reset',
+      sessionId: currentSessionId,
+      reason: 'switch',
+      worktree: currentWorktree,
+    });
+    sendClient({
+      kind: 'event',
+      method: 'worktree.info',
+      params: { worktree: currentWorktree },
+    });
+
+    const rec = history.get(target);
+    if (rec) {
+      sendClient({ kind: 'event', method: 'history.loaded', params: rec });
+    }
+
+    if (isActiveSessionStatus(entry.status) && isDaemonOpen()) {
+      const seenPending = sessions.beginReplay(target);
+      try {
+        const resumed = await request<SessionResumeResult>(METHODS.SessionResume, {
+          sessionId: target,
+          lastSeq: 0,
+        });
+        if (resumed && typeof resumed === 'object') {
+          const applied = sessions.applyResumedSession(
+            entry,
+            resumed,
+            seenPending,
+            Boolean(history.get(target)?.endedAt),
+          );
+          for (const evt of applied.pendingEvents) {
+            sendClient({ kind: 'event', method: evt.method, params: evt.params });
+          }
+          if (applied.worktreeChanged) {
+            currentWorktree = applied.worktree;
+            sendClient({
+              kind: 'event',
+              method: 'worktree.info',
+              params: { worktree: currentWorktree },
+            });
+          }
+        }
+      } catch {
+        // 第三方或陈旧 daemon 不支持 session.resume 时降级：保留本地已缓存的挂起补丁卡片
+        for (const patch of sessions.getFallbackPendingPatches(target, seenPending)) {
+          sendClient({
+            kind: 'event',
+            method: EVENTS.FilePatchPending,
+            params: patch,
+          });
+        }
+      } finally {
+        sessions.endReplay(target, seenPending);
+      }
+    }
+
+    emitSessionsList();
   }
 
   async function refreshMemoryList(): Promise<void> {
@@ -524,35 +541,6 @@ export function attachWebBridge(
       (wt) => wt.sessionId !== currentSessionId || wt.status === 'orphaned',
     );
     sendClient({ kind: 'event', method: 'worktree.list', params: { worktrees: list } });
-  }
-
-  function resolveFileMentions(mentions: BrowserMessage['mentions']): Attachment[] {
-    if (!Array.isArray(mentions) || mentions.length === 0) return [];
-    const out: Attachment[] = [];
-    const seen = new Set<string>();
-    for (const m of mentions) {
-      if (!m || m.kind !== 'file' || typeof m.path !== 'string' || !m.path.trim()) continue;
-      try {
-        const resolved =
-          path.isAbsolute(m.path) && roots.length > 1
-            ? assertPathInsideAny(roots, m.path).resolved
-            : assertPathInside(activeWorkspaceRoot, m.path);
-        const key = process.platform === 'win32' ? resolved.toLowerCase() : resolved;
-        if (seen.has(key)) continue;
-        seen.add(key);
-        const read = readTextCapped(resolved, MAX_MENTION_FILE_BYTES);
-        const label = m.label?.trim() || path.basename(resolved);
-        out.push({
-          kind: 'file',
-          path: resolved,
-          name: `@${label}`,
-          ...(read.truncated ? { contentOmitted: true } : { content: read.content }),
-        });
-      } catch {
-        /* 越界或不可读文件跳过 */
-      }
-    }
-    return out;
   }
 
   // ---------------------------------------------------------------------------
@@ -711,114 +699,55 @@ export function attachWebBridge(
   }
 
   // ---------------------------------------------------------------------------
-  // 工程工作台路径与 Git 工具（Spec 005）
+  // 工程工作台事件推送（复用 webWorkspaceOps）
   // ---------------------------------------------------------------------------
-  function resolveSafePath(targetPath: string): { root: string; resolved: string } {
-    if (path.isAbsolute(targetPath) && roots.length > 1) {
-      return assertPathInsideAny(roots, targetPath);
-    }
-    const resolved = assertPathInside(activeWorkspaceRoot, targetPath);
-    return { root: canonicalize(activeWorkspaceRoot), resolved };
-  }
-
-  function toRelPosix(rootPath: string, absPath: string): string {
-    const rel = path.relative(rootPath, absPath).replace(/\\/g, '/');
-    return rel === '.' ? '' : rel;
-  }
-
   function emitFileListFor(rawDir: string): void {
-    let resolved: string;
-    let root: string;
-    try {
-      ({ root, resolved } = resolveSafePath(rawDir));
-    } catch (err) {
-      sendNotice(`无法列出目录：${err instanceof Error ? err.message : String(err)}`);
+    const res = listWorkspaceDirectory(activeWorkspaceRoot, roots, rawDir);
+    if (!res.ok) {
+      sendNotice(res.notice);
       return;
     }
-    let dirents: fs.Dirent[];
-    try {
-      const st = fs.statSync(resolved);
-      if (!st.isDirectory()) {
-        sendNotice(`目标不是目录：${rawDir}`);
-        return;
-      }
-      dirents = fs.readdirSync(resolved, { withFileTypes: true });
-    } catch (err) {
-      sendNotice(`无法读取目录：${err instanceof Error ? err.message : String(err)}`);
-      return;
-    }
-    const relDir = toRelPosix(root, resolved);
-    const entries: Array<{
-      name: string;
-      path: string;
-      kind: 'dir' | 'file';
-      size?: number;
-    }> = [];
-    for (const d of dirents) {
-      if (FS_IGNORED_NAMES.has(d.name)) continue;
-      const full = path.join(resolved, d.name);
-      let kind: 'dir' | 'file';
-      let size: number | undefined;
-      if (d.isDirectory()) {
-        kind = 'dir';
-      } else if (d.isFile()) {
-        kind = 'file';
-        try {
-          size = fs.statSync(full).size;
-        } catch {
-          /* 忽略单文件 stat 失败 */
-        }
-      } else if (d.isSymbolicLink()) {
-        try {
-          resolveSafePath(full);
-          const st = fs.statSync(full);
-          kind = st.isDirectory() ? 'dir' : 'file';
-          if (kind === 'file') size = st.size;
-        } catch {
-          continue;
-        }
-      } else {
-        continue;
-      }
-      const relPath = relDir ? `${relDir}/${d.name}` : d.name;
-      entries.push({
-        name: d.name,
-        path: relPath,
-        kind,
-        ...(size !== undefined ? { size } : {}),
-      });
-    }
-    entries.sort((a, b) => {
-      if (a.kind !== b.kind) return a.kind === 'dir' ? -1 : 1;
-      return a.name.localeCompare(b.name);
-    });
     sendClient({
       kind: 'event',
       method: 'web.fs.listed',
-      params: { dir: relDir, entries: entries.slice(0, MAX_FS_LIST_ENTRIES) },
+      params: { dir: res.dir, entries: res.entries },
     });
   }
 
   async function emitGitStatus(): Promise<void> {
-    try {
-      const { stdout } = await execFileAsync('git', ['status', '--porcelain=v1', '-b'], {
-        cwd: activeWorkspaceRoot,
-        windowsHide: true,
-        maxBuffer: MAX_GIT_BUFFER_BYTES,
-      });
-      const parsed = parseGitStatusPorcelain(stdout);
-      sendClient({
-        kind: 'event',
-        method: 'web.git.status',
-        params: { available: true, branch: parsed.branch, files: parsed.files },
-      });
-    } catch {
-      sendClient({
-        kind: 'event',
-        method: 'web.git.status',
-        params: { available: false, branch: '', files: [] },
-      });
+    const status = await queryGitStatus(activeWorkspaceRoot);
+    sendClient({
+      kind: 'event',
+      method: 'web.git.status',
+      params: status,
+    });
+  }
+
+  async function emitServicesStatus(): Promise<void> {
+    let daemonSnapshot: ServicesListResult | null = null;
+    if (isDaemonOpen()) {
+      try {
+        const res = await request<ServicesListResult>(METHODS.ServicesList, {});
+        if (res && Array.isArray(res.services)) {
+          daemonSnapshot = res;
+        }
+      } catch {
+        // 兼容外部第三方 daemon（未实现 services.list 时优雅降级）
+        daemonSnapshot = null;
+      }
     }
+    sendClient({
+      kind: 'event',
+      method: 'web.services.status',
+      params: buildServicesStatusPayload({
+        activeWorkspaceRoot,
+        roots,
+        daemonSnapshot,
+        worktreeSupported,
+        agent,
+        model,
+      }),
+    });
   }
 
   // ---------------------------------------------------------------------------
@@ -834,6 +763,7 @@ export function attachWebBridge(
             sessionId: currentSessionId,
             connected: isDaemonOpen(),
             history: history.list(),
+            sessions: sessions.listActiveSessions(),
             agent,
             agentReason,
             model,
@@ -863,8 +793,13 @@ export function attachWebBridge(
           sendNotice('请输入 Prompt，或附加一张图片');
           return;
         }
-        const mentionAttachments = resolveFileMentions(msg.mentions);
+        const mentionAttachments = resolveWorkspaceFileMentions(
+          activeWorkspaceRoot,
+          roots,
+          msg.mentions,
+        );
         let attachments: Attachment[] = [...imgCheck.images, ...mentionAttachments];
+        const targetSid = currentSessionId;
 
         sendClient({
           kind: 'event',
@@ -878,7 +813,7 @@ export function attachWebBridge(
 
         if (
           pendingCompactSummary &&
-          (!pendingCompactSummary.sessionId || pendingCompactSummary.sessionId === currentSessionId)
+          (!pendingCompactSummary.sessionId || pendingCompactSummary.sessionId === targetSid)
         ) {
           attachments = [
             {
@@ -891,14 +826,20 @@ export function attachWebBridge(
           pendingCompactSummary = undefined;
         }
 
-        if (currentSessionId) history.appendUser(currentSessionId, prompt);
+        if (targetSid) {
+          history.appendUser(targetSid, prompt);
+          sessions.touchForSend(targetSid, prompt);
+        }
         await request(METHODS.SessionSend, {
-          sessionId: currentSessionId,
+          sessionId: targetSid,
           prompt,
           attachments,
           planMode: !!msg.planMode,
           ...(msg.devMode ? { devMode: true } : {}),
         });
+        if (targetSid && sessions.markRunningIfInactive(targetSid)) {
+          emitSessionsList();
+        }
         return;
       }
 
@@ -914,23 +855,78 @@ export function attachWebBridge(
         return;
       }
 
+      case 'web.sessions.list': {
+        await readyPromise;
+        emitSessionsList();
+        return;
+      }
+
+      case 'web.sessions.create': {
+        await readyPromise;
+        await createSession(Boolean(msg.worktree));
+        return;
+      }
+
+      case 'web.sessions.switch': {
+        await readyPromise;
+        const target = typeof msg.sessionId === 'string' ? msg.sessionId.trim() : '';
+        await switchToSession(target);
+        return;
+      }
+
+      case 'web.sessions.close': {
+        await readyPromise;
+        const target =
+          (typeof msg.sessionId === 'string' && msg.sessionId.trim()) || currentSessionId;
+        const entry = target ? sessions.get(target) : undefined;
+        if (!entry) {
+          sendError(`会话不存在或已关闭：${target || '(空)'}`);
+          return;
+        }
+        if (isActiveSessionStatus(entry.status) && isDaemonOpen()) {
+          await request(METHODS.SessionCancel, { sessionId: target }).catch(() => {});
+        }
+        sessions.closeSession(target);
+
+        if (target !== currentSessionId) {
+          emitSessionsList();
+          return;
+        }
+
+        const remaining = sessions.listActiveSessions();
+        if (remaining.length > 0) {
+          await switchToSession(remaining[0].sessionId);
+        } else {
+          await createSession(false);
+        }
+        return;
+      }
+
       case 'approval.respond': {
         if (!msg.approvalId) return;
+        const sid =
+          (typeof msg.sessionId === 'string' && msg.sessionId.trim()) ||
+          sessions.getPendingApprovalSessionId(msg.approvalId) ||
+          currentSessionId;
         try {
           await request(METHODS.ApprovalRespond, {
-            sessionId: currentSessionId,
+            sessionId: sid,
             approvalId: msg.approvalId,
             approved: !!msg.approved,
             trust: msg.trust,
           });
+          sessions.resolvePendingApproval(msg.approvalId, sid);
+          emitSessionsList();
         } catch (err) {
           const code = (err as { code?: number } | null)?.code;
           if (code === ERROR_CODES.Expired || code === ERROR_CODES.NotFound) {
+            sessions.resolvePendingApproval(msg.approvalId, sid);
             sendClient({
               kind: 'event',
               method: 'approval.expired',
-              params: { approvalId: msg.approvalId },
+              params: { approvalId: msg.approvalId, sessionId: sid },
             });
+            emitSessionsList();
           } else {
             throw err;
           }
@@ -940,21 +936,29 @@ export function attachWebBridge(
 
       case 'plan.respond': {
         if (!msg.planId) return;
+        const sid =
+          (typeof msg.sessionId === 'string' && msg.sessionId.trim()) ||
+          sessions.getPendingPlanSessionId(msg.planId) ||
+          currentSessionId;
         try {
           await request(METHODS.PlanRespond, {
-            sessionId: currentSessionId,
+            sessionId: sid,
             planId: msg.planId,
             approved: !!msg.approved,
             note: msg.note,
           });
+          sessions.resolvePendingPlan(msg.planId, sid);
+          emitSessionsList();
         } catch (err) {
           const code = (err as { code?: number } | null)?.code;
           if (code === ERROR_CODES.Expired || code === ERROR_CODES.NotFound) {
+            sessions.resolvePendingPlan(msg.planId, sid);
             sendClient({
               kind: 'event',
               method: 'plan.expired',
-              params: { planId: msg.planId },
+              params: { planId: msg.planId, sessionId: sid },
             });
+            emitSessionsList();
           } else {
             throw err;
           }
@@ -966,20 +970,33 @@ export function attachWebBridge(
       case 'patch.reject':
       case 'patch.applyEdited': {
         if (!msg.patchId) return;
-        await request(METHODS.FilePatchRespond, {
-          sessionId: currentSessionId,
-          patchId: msg.patchId,
-          accept: msg.kind !== 'patch.reject',
-          ...(msg.kind === 'patch.applyEdited' && typeof msg.content === 'string'
-            ? { content: msg.content }
-            : {}),
-        });
+        const sid =
+          (typeof msg.sessionId === 'string' && msg.sessionId.trim()) ||
+          sessions.getPendingPatchSessionId(msg.patchId) ||
+          currentSessionId;
+        try {
+          await request(METHODS.FilePatchRespond, {
+            sessionId: sid,
+            patchId: msg.patchId,
+            accept: msg.kind !== 'patch.reject',
+            ...(msg.kind === 'patch.applyEdited' && typeof msg.content === 'string'
+              ? { content: msg.content }
+              : {}),
+          });
+        } catch (err) {
+          const code = (err as { code?: number } | null)?.code;
+          if (code === ERROR_CODES.Expired || code === ERROR_CODES.NotFound) {
+            sessions.resolvePendingPatch(msg.patchId, sid);
+            emitSessionsList();
+          }
+          throw err;
+        }
         return;
       }
 
       case 'patch.openDiff': {
         if (!msg.patchId) return;
-        const patch = pendingPatches.get(msg.patchId);
+        const patch = sessions.getPendingPatch(msg.patchId);
         if (!patch) {
           sendNotice('该补丁已过期或不存在，无法打开 Diff 预览。');
           return;
@@ -990,22 +1007,7 @@ export function attachWebBridge(
 
       case 'mention.query': {
         const query = typeof msg.query === 'string' ? msg.query : '';
-        const q = query.trim().toLowerCase();
-        const found = await globFiles(activeWorkspaceRoot, [], '*', { maxResults: 200 });
-        const items: Array<{
-          id: string;
-          kind: 'file';
-          label: string;
-          detail: string;
-          path: string;
-        }> = [];
-        for (const abs of found.files) {
-          const rel = path.relative(activeWorkspaceRoot, abs).replace(/\\/g, '/');
-          const label = path.basename(abs) || rel;
-          if (q && !label.toLowerCase().includes(q) && !rel.toLowerCase().includes(q)) continue;
-          items.push({ id: rel, kind: 'file', label, detail: rel, path: abs });
-          if (items.length >= MAX_MENTION_RESULTS) break;
-        }
+        const items = await queryWorkspaceMentions(activeWorkspaceRoot, query);
         sendClient({ kind: 'event', method: 'mention.results', params: { query, items } });
         return;
       }
@@ -1189,21 +1191,24 @@ export function attachWebBridge(
           strategy,
           cleanup: true,
         });
-        if (res.ok && res.cleanedUp && sid === currentSessionId) {
-          currentWorktree = null;
-          sendClient({ kind: 'event', method: 'worktree.info', params: { worktree: null } });
-        } else if (
-          !res.ok &&
-          res.conflictFiles.length > 0 &&
-          sid === currentSessionId &&
-          currentWorktree
-        ) {
-          currentWorktree = { ...currentWorktree, status: 'conflict' };
-          sendClient({
-            kind: 'event',
-            method: 'worktree.info',
-            params: { worktree: currentWorktree },
-          });
+        if (res.ok && res.cleanedUp) {
+          sessions.updateWorktree(sid, null);
+          if (sid === currentSessionId) {
+            currentWorktree = null;
+            sendClient({ kind: 'event', method: 'worktree.info', params: { worktree: null } });
+          }
+          emitSessionsList();
+        } else if (!res.ok && res.conflictFiles.length > 0) {
+          sessions.markWorktreeConflict(sid);
+          if (sid === currentSessionId && currentWorktree) {
+            currentWorktree = { ...currentWorktree, status: 'conflict' };
+            sendClient({
+              kind: 'event',
+              method: 'worktree.info',
+              params: { worktree: currentWorktree },
+            });
+          }
+          emitSessionsList();
         }
         sendNotice(res.message);
         await refreshWorktreeList().catch(() => {});
@@ -1216,10 +1221,12 @@ export function attachWebBridge(
         const res = await request<WorktreeDiscardResult>(METHODS.WorktreeDiscard, {
           sessionId: sid,
         });
+        sessions.updateWorktree(sid, null);
         if (sid === currentSessionId) {
           currentWorktree = null;
           sendClient({ kind: 'event', method: 'worktree.info', params: { worktree: null } });
         }
+        emitSessionsList();
         sendNotice(res.message);
         await refreshWorktreeList().catch(() => {});
         return;
@@ -1364,22 +1371,12 @@ export function attachWebBridge(
 
       case 'web.workspace.select': {
         const rawPath = typeof msg.path === 'string' ? msg.path.trim() : '';
-        if (!rawPath) {
-          sendNotice('请输入有效的工作区文件夹路径');
+        const validated = validateWorkspaceDirectory(rawPath);
+        if (!validated.ok) {
+          sendNotice(validated.notice);
           return;
         }
-        const candidate = path.resolve(rawPath);
-        try {
-          const st = fs.statSync(candidate);
-          if (!st.isDirectory()) {
-            sendNotice(`目标路径不是文件夹：${rawPath}`);
-            return;
-          }
-        } catch {
-          sendNotice(`工作区路径不存在或无法访问：${rawPath}`);
-          return;
-        }
-        const resolved = canonicalize(candidate);
+        const { resolved } = validated;
         if (opts.onWorkspaceSelect) {
           const updated = opts.onWorkspaceSelect(resolved);
           activeWorkspaceRoot = updated.workspaceRoot;
@@ -1388,14 +1385,7 @@ export function attachWebBridge(
           recentWorkspaces = updated.recentWorkspaces;
         } else {
           activeWorkspaceRoot = resolved;
-          if (!roots.some((r) => canonicalize(r) === resolved)) {
-            roots.push(resolved);
-          }
-          const name = path.basename(resolved) || resolved;
-          recentWorkspaces = [
-            { path: resolved, name, lastUsedAt: Date.now() },
-            ...recentWorkspaces.filter((w) => w.path !== resolved),
-          ].slice(0, 10);
+          recentWorkspaces = applyLocalWorkspaceSelection(roots, recentWorkspaces, resolved);
         }
         sendClient({
           kind: 'event',
@@ -1408,6 +1398,7 @@ export function attachWebBridge(
         });
         emitFileListFor('.');
         await emitGitStatus();
+        await emitServicesStatus();
         return;
       }
 
@@ -1419,69 +1410,16 @@ export function attachWebBridge(
 
       case 'web.fs.read': {
         const rawPath = typeof msg.path === 'string' ? msg.path.trim() : '';
-        if (!rawPath) {
-          sendNotice('缺少文件路径');
+        const res = readWorkspaceFilePreview(activeWorkspaceRoot, roots, rawPath);
+        if (!res.ok) {
+          sendNotice(res.notice);
           return;
         }
-        let resolved: string;
-        let root: string;
-        try {
-          ({ root, resolved } = resolveSafePath(rawPath));
-        } catch (err) {
-          sendNotice(`无法读取文件：${err instanceof Error ? err.message : String(err)}`);
-          return;
-        }
-        let st: fs.Stats;
-        try {
-          st = fs.statSync(resolved);
-          if (!st.isFile()) {
-            sendNotice(`目标不是普通文件：${rawPath}`);
-            return;
-          }
-        } catch (err) {
-          sendNotice(`无法读取文件：${err instanceof Error ? err.message : String(err)}`);
-          return;
-        }
-        const relPath = toRelPosix(root, resolved) || path.basename(resolved);
-        const ext = path.extname(resolved).toLowerCase();
-        const mimeType = IMAGE_EXT_MIME[ext];
-        if (mimeType) {
-          if (st.size > MAX_FS_IMAGE_BYTES) {
-            sendNotice(`图片文件超过 2MB 预览上限，无法直接预览：${relPath}`);
-            return;
-          }
-          try {
-            const content = fs.readFileSync(resolved).toString('base64');
-            sendClient({
-              kind: 'event',
-              method: 'web.fs.content',
-              params: {
-                path: relPath,
-                content,
-                truncated: false,
-                isImage: true,
-                mimeType,
-              },
-            });
-          } catch (err) {
-            sendNotice(`无法读取图片：${err instanceof Error ? err.message : String(err)}`);
-          }
-          return;
-        }
-        try {
-          const read = readTextCapped(resolved, MAX_FS_READ_BYTES);
-          sendClient({
-            kind: 'event',
-            method: 'web.fs.content',
-            params: {
-              path: relPath,
-              content: read.content,
-              truncated: read.truncated,
-            },
-          });
-        } catch (err) {
-          sendNotice(`无法读取文件：${err instanceof Error ? err.message : String(err)}`);
-        }
+        sendClient({
+          kind: 'event',
+          method: 'web.fs.content',
+          params: res.payload,
+        });
         return;
       }
 
@@ -1492,92 +1430,15 @@ export function attachWebBridge(
 
       case 'web.git.diff': {
         const rawPath = typeof msg.path === 'string' ? msg.path.trim() : '';
-        if (!rawPath) {
-          try {
-            const { stdout } = await execFileAsync('git', ['diff'], {
-              cwd: activeWorkspaceRoot,
-              windowsHide: true,
-              maxBuffer: MAX_GIT_BUFFER_BYTES,
-            });
-            const diff =
-              stdout.length > MAX_GIT_DIFF_CHARS ? stdout.slice(0, MAX_GIT_DIFF_CHARS) : stdout;
-            sendClient({
-              kind: 'event',
-              method: 'web.git.diff',
-              params: { path: '', diff },
-            });
-          } catch {
-            sendClient({
-              kind: 'event',
-              method: 'web.git.diff',
-              params: { path: '', diff: '' },
-            });
-          }
+        const res = await queryGitDiff(activeWorkspaceRoot, roots, rawPath);
+        if (!res.ok) {
+          sendNotice(res.notice);
           return;
-        }
-        if (rawPath.startsWith('-')) {
-          sendNotice('无效的文件路径：路径不能以 "-" 开头');
-          return;
-        }
-        let resolved: string;
-        let root: string;
-        try {
-          ({ root, resolved } = resolveSafePath(rawPath));
-        } catch (err) {
-          sendNotice(`无法获取 Diff：${err instanceof Error ? err.message : String(err)}`);
-          return;
-        }
-        const relPath = toRelPosix(root, resolved);
-        if (!relPath || relPath.startsWith('-') || relPath.startsWith('..')) {
-          sendNotice('无效的 Diff 目标路径');
-          return;
-        }
-        let diff: string;
-        try {
-          const res = await execFileAsync('git', ['diff', '--', relPath], {
-            cwd: activeWorkspaceRoot,
-            windowsHide: true,
-            maxBuffer: MAX_GIT_BUFFER_BYTES,
-          });
-          diff = res.stdout;
-          if (!diff) {
-            const staged = await execFileAsync('git', ['diff', '--cached', '--', relPath], {
-              cwd: activeWorkspaceRoot,
-              windowsHide: true,
-              maxBuffer: MAX_GIT_BUFFER_BYTES,
-            });
-            diff = staged.stdout;
-          }
-        } catch {
-          diff = '';
-        }
-        let oldContent: string | undefined;
-        let newContent: string | undefined;
-        if (!diff) {
-          try {
-            const st = fs.statSync(resolved);
-            if (st.isFile()) {
-              const read = readTextCapped(resolved, MAX_FS_READ_BYTES);
-              oldContent = '';
-              newContent = read.content;
-              diff = buildUntrackedDiff(relPath, read.content);
-            }
-          } catch {
-            /* 文件可能已删除或不可读 */
-          }
-        }
-        if (diff.length > MAX_GIT_DIFF_CHARS) {
-          diff = diff.slice(0, MAX_GIT_DIFF_CHARS);
         }
         sendClient({
           kind: 'event',
           method: 'web.git.diff',
-          params: {
-            path: relPath,
-            diff,
-            ...(oldContent !== undefined ? { oldContent } : {}),
-            ...(newContent !== undefined ? { newContent } : {}),
-          },
+          params: res.payload,
         });
         return;
       }
@@ -1613,166 +1474,38 @@ export function attachWebBridge(
       }
 
       case 'web.services.status': {
-        const harness = loadHarnessConfig(activeWorkspaceRoot);
-        const detected = detectVerifyCommands(activeWorkspaceRoot, harness.config);
-        const { sandbox, warnings } = detectSandbox(roots);
+        await emitServicesStatus();
+        return;
+      }
 
-        let daemonSnapshot: ServicesListResult | null = null;
-        if (isDaemonOpen()) {
-          try {
-            const res = await request<ServicesListResult>(METHODS.ServicesList, {});
-            if (res && Array.isArray(res.services)) {
-              daemonSnapshot = res;
-            }
-          } catch {
-            // 兼容外部第三方 daemon（未实现 services.list 时优雅降级）
-            daemonSnapshot = null;
-          }
+      case 'web.hooks.reload': {
+        if (!isDaemonOpen()) {
+          sendNotice('Daemon 未连接，无法重载声明式钩子');
+          return;
         }
-
-        const daemonServices = daemonSnapshot?.services ?? [];
-        const registeredTools = daemonSnapshot?.tools ?? [];
-        const registeredContextProviders = daemonSnapshot?.contextProviders ?? [];
-        const registeredHooks = daemonSnapshot?.hooks ?? [];
-        const liveRegistry = Boolean(daemonSnapshot);
-
-        const coreServices = daemonServices.filter((s) => s.kind === 'core');
-        const readyCoreCount = coreServices.filter((s) => s.status === 'ready').length;
-        const hasDegradedCore = coreServices.some((s) => s.status === 'degraded');
-        const coreStatus: 'ready' | 'degraded' | 'idle' | 'disabled' = !liveRegistry
-          ? 'degraded'
-          : coreServices.length === 0
-            ? 'idle'
-            : hasDegradedCore
-              ? 'degraded'
-              : readyCoreCount > 0
-                ? 'ready'
-                : 'disabled';
-
-        const sandboxService = daemonServices.find((s) => s.name === 'sandbox');
-        const daemonSandboxMode =
-          typeof sandboxService?.meta?.mode === 'string' ? sandboxService.meta.mode : undefined;
-        const daemonSandboxWarnings = Array.isArray(sandboxService?.meta?.warnings)
-          ? sandboxService.meta.warnings.filter((w): w is string => typeof w === 'string')
-          : undefined;
-        const effectiveSandboxMode = daemonSandboxMode ?? sandbox.kind;
-        const effectiveSandboxWarnings = daemonSandboxWarnings ?? warnings;
-        const sandboxSlotStatus: 'ready' | 'degraded' | 'disabled' =
-          sandboxService?.status ?? (effectiveSandboxWarnings.length === 0 ? 'ready' : 'degraded');
-
-        sendClient({
-          kind: 'event',
-          method: 'web.services.status',
-          params: {
-            workspaceRoot: activeWorkspaceRoot,
-            harnessConfigSource: harness.source ?? null,
-            harnessWarnings: harness.warnings,
-            protectedPaths: harness.config.protectedPaths ?? [],
-            verifyCommands: detected.map((d) => ({
-              name: d.name,
-              command: d.command,
-              source: d.source,
-            })),
-            sandboxMode: effectiveSandboxMode,
-            sandboxWarnings: effectiveSandboxWarnings,
-            worktreeSupported,
-            agent: agent ?? 'mock',
-            model: model ?? '',
-            daemonServices,
-            registeredTools,
-            registeredContextProviders,
-            registeredHooks,
-            liveRegistry,
-            slots: [
-              {
-                name: 'core',
-                label: liveRegistry
-                  ? `内核运行时服务（${readyCoreCount}/${coreServices.length} 就绪）`
-                  : '内核运行时服务（未连接实时注册表）',
-                status: coreStatus,
-                count: readyCoreCount,
-              },
-              {
-                name: 'tools',
-                label: '扩展工具槽',
-                status: liveRegistry && registeredTools.length > 0 ? 'ready' : 'idle',
-                count: registeredTools.length,
-              },
-              {
-                name: 'context',
-                label: '上下文提供者槽',
-                status: liveRegistry && registeredContextProviders.length > 0 ? 'ready' : 'idle',
-                count: registeredContextProviders.length,
-              },
-              {
-                name: 'hooks',
-                label: '生命周期钩子槽',
-                status: liveRegistry && registeredHooks.length > 0 ? 'ready' : 'idle',
-                count: registeredHooks.length,
-              },
-              {
-                name: 'verify',
-                label: '工程校验槽',
-                status: detected.length > 0 ? 'ready' : 'idle',
-                count: detected.length,
-              },
-              {
-                name: 'sandbox',
-                label: `命令沙箱（${effectiveSandboxMode}）`,
-                status: sandboxSlotStatus,
-                count: sandboxSlotStatus === 'ready' ? 1 : 0,
-              },
-            ],
-          },
-        });
+        try {
+          const res = await request<HooksReloadResult>(METHODS.HooksReload, {});
+          const warnPart =
+            res.warnings && res.warnings.length > 0 ? `（告警 ${res.warnings.length} 条）` : '';
+          sendNotice(`已重载声明式钩子：${res.count} 条${warnPart}`);
+        } catch (err) {
+          sendNotice(`重载声明式钩子失败：${err instanceof Error ? err.message : String(err)}`);
+        }
+        await emitServicesStatus();
         return;
       }
 
       case 'web.verify.run': {
-        const harness = loadHarnessConfig(activeWorkspaceRoot);
-        const allSpecs = detectVerifyCommands(activeWorkspaceRoot, harness.config);
-        const requested = Array.isArray(msg.checks)
-          ? msg.checks
-              .filter((c): c is string => typeof c === 'string' && c.trim().length > 0)
-              .map((c) => c.trim())
-          : [];
-        const specs =
-          requested.length > 0 ? allSpecs.filter((s) => requested.includes(s.name)) : allSpecs;
-        const { sandbox } = detectSandbox(roots);
-        const results: VerifyCheckResult[] = [];
-        for (const spec of specs) {
-          const policy = evaluateCommandPolicy(spec.command, {});
-          if (!policy.allowed || !isDevModeAutoApprovable(spec.command)) {
-            results.push({
-              name: spec.name,
-              command: spec.command,
-              ok: false,
-              exitCode: -1,
-              durationMs: 0,
-              output: '非安全只读/验证命令，已拒绝在工作台一键直跑，请在对话中经审批执行',
-            });
-            continue;
-          }
-          const run = await executeCommand(spec.command, activeWorkspaceRoot, {
-            sandbox,
-            runner: opts.verifyRunner,
-            timeoutMs: 60_000,
-          });
-          results.push({
-            name: spec.name,
-            command: spec.command,
-            ok: run.ok,
-            exitCode: run.ok ? 0 : 1,
-            durationMs: run.durationMs,
-            output: run.output,
-          });
-        }
-        const ok = results.length > 0 && results.every((r) => r.ok);
-        const digest = formatVerifyDigest(results);
+        const result = await runWorkspaceVerifyChecks(
+          activeWorkspaceRoot,
+          roots,
+          msg.checks,
+          opts.verifyRunner,
+        );
         sendClient({
           kind: 'event',
           method: 'web.verify.result',
-          params: { ok, results, digest },
+          params: result,
         });
         return;
       }
@@ -1841,176 +1574,4 @@ export function attachWebBridge(
   clientWs.on('close', () => void close());
 
   return { close };
-}
-
-function summarizeAttachments(attachments: Attachment[]): { label: string; imageId?: string }[] {
-  const chips: { label: string; imageId?: string }[] = [];
-  for (const a of attachments) {
-    if (a.kind === 'file') {
-      chips.push({
-        label: (a.name || '文件') + (a.contentOmitted ? '（大文件，按需读取）' : ''),
-      });
-    } else if (a.kind === 'image') {
-      chips.push({
-        label: `🖼 ${a.name || '图片'}${a.sizeBytes ? `（${(a.sizeBytes / 1024).toFixed(0)} KB）` : ''}`,
-        ...(a.clientId ? { imageId: a.clientId } : {}),
-      });
-    }
-  }
-  return chips.length > 6 ? [...chips.slice(0, 5), { label: `+${chips.length - 5}` }] : chips;
-}
-
-function parseGitStatusPorcelain(stdout: string): {
-  branch: string;
-  files: Array<{ status: string; path: string }>;
-} {
-  let branch = '';
-  const files: Array<{ status: string; path: string }> = [];
-  for (const rawLine of stdout.split(/\r?\n/)) {
-    if (!rawLine) continue;
-    if (rawLine.startsWith('## ')) {
-      const rest = rawLine.slice(3).trim();
-      const noCommits =
-        /^No commits yet on (.+)$/.exec(rest) ?? /^Initial commit on (.+)$/.exec(rest);
-      if (noCommits) {
-        branch = noCommits[1].trim();
-      } else if (rest.startsWith('HEAD (')) {
-        branch = 'HEAD';
-      } else {
-        branch = rest.split('...')[0].split(' ')[0].trim();
-      }
-      continue;
-    }
-    if (rawLine.length < 4) continue;
-    const status = rawLine.slice(0, 2).trim() || rawLine.slice(0, 2);
-    let filePath = rawLine.slice(3).trim();
-    const arrowIdx = filePath.indexOf(' -> ');
-    if (arrowIdx >= 0) {
-      filePath = filePath.slice(arrowIdx + 4).trim();
-    }
-    if (filePath.startsWith('"') && filePath.endsWith('"') && filePath.length >= 2) {
-      filePath = filePath.slice(1, -1);
-    }
-    if (filePath) {
-      files.push({ status, path: filePath });
-    }
-  }
-  return { branch, files };
-}
-
-function buildUntrackedDiff(relPath: string, content: string): string {
-  const lines = content.split(/\r?\n/);
-  const body = lines.map((l) => `+${l}`).join('\n');
-  return `--- /dev/null\n+++ b/${relPath}\n@@ -0,0 +1,${lines.length} @@\n${body}`;
-}
-
-function formatTraceExport(
-  sessionId: string,
-  records: readonly EventTrajectory[],
-  format: 'json' | 'markdown',
-): { filename: string; content: string } {
-  const safeSid = (sessionId || 'session').replace(/[^a-zA-Z0-9._-]/g, '_');
-  const exportedAt = new Date().toISOString();
-  const summary = summarizeTrajectory(records);
-
-  if (format === 'json') {
-    return {
-      filename: `codehelm-trace-${safeSid}.json`,
-      content: JSON.stringify(
-        {
-          sessionId,
-          exportedAt,
-          count: records.length,
-          summary,
-          records,
-        },
-        null,
-        2,
-      ),
-    };
-  }
-
-  const lines: string[] = [
-    '# CodeHelm 执行轨迹审计报告',
-    '',
-    `- **会话 ID**：\`${sessionId || '(unknown)'}\``,
-    `- **导出时间**：${exportedAt}`,
-    `- **轨迹条目数**：${records.length}`,
-    '',
-    '## 用量与过程汇总',
-    '',
-    `- 模型调用：${summary.calls} 次`,
-    `- 总 Token：${summary.estimated ? '≈ ' : ''}${formatTokens(summary.total)}` +
-      `（Prompt ${formatTokens(summary.prompt)} / Completion ${formatTokens(summary.completion)}` +
-      `${summary.cached > 0 ? ` / Cached ${formatTokens(summary.cached)}` : ''}）`,
-    `- 工具调用：${summary.tools.calls} 次（失败 ${summary.tools.failures} 次` +
-      `${summary.tools.avgMs !== null ? `，平均耗时 ${summary.tools.avgMs}ms` : ''}）`,
-    `- 审批记录：请求 ${summary.approvals.requested} 次，拒绝 ${summary.approvals.denied} 次`,
-    '',
-    '## 执行时间线',
-    '',
-  ];
-
-  if (records.length === 0) {
-    lines.push('（当前会话暂无轨迹记录）');
-  } else {
-    for (const r of records) {
-      const time = Number.isFinite(r.ts) ? new Date(r.ts).toISOString() : '';
-      const meta: string[] = [];
-      if (r.tool) meta.push(`tool=${r.tool}`);
-      if (typeof r.ok === 'boolean') meta.push(r.ok ? 'PASS' : 'FAIL');
-      if (typeof r.durationMs === 'number' && Number.isFinite(r.durationMs)) {
-        meta.push(`${Math.round(r.durationMs)}ms`);
-      }
-      if (r.errorKind) meta.push(`error=${r.errorKind}`);
-      if (r.tokens && typeof r.tokens.total === 'number') {
-        meta.push(`tokens=${formatTokens(r.tokens.total)}`);
-      }
-      const metaSuffix = meta.length > 0 ? ` (${meta.join(', ')})` : '';
-      lines.push(
-        `- **#${r.step}** \`[${r.kind}]\`${metaSuffix} ${time ? `_${time}_ ` : ''}— ${r.detail}`,
-      );
-    }
-  }
-
-  return {
-    filename: `codehelm-trace-${safeSid}.md`,
-    content: lines.join('\n'),
-  };
-}
-
-async function pickLocalDirectory(): Promise<string | null> {
-  const timeout = 120_000;
-  if (process.platform === 'win32') {
-    const ps = [
-      'Add-Type -AssemblyName System.Windows.Forms',
-      '$f = New-Object System.Windows.Forms.FolderBrowserDialog',
-      "$f.Description = 'Select CodeHelm Workspace Folder'",
-      '$f.ShowNewFolderButton = $true',
-      'if ($f.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Out.Write($f.SelectedPath) }',
-    ].join('; ');
-    const { stdout } = await execFileAsync(
-      'powershell.exe',
-      ['-NoProfile', '-STA', '-Command', ps],
-      { timeout, windowsHide: true },
-    );
-    const trimmed = stdout.trim();
-    return trimmed || null;
-  }
-  if (process.platform === 'darwin') {
-    const { stdout } = await execFileAsync(
-      'osascript',
-      ['-e', 'POSIX path of (choose folder with prompt "Select CodeHelm Workspace Folder")'],
-      { timeout },
-    );
-    const trimmed = stdout.trim();
-    return trimmed || null;
-  }
-  const { stdout } = await execFileAsync(
-    'zenity',
-    ['--file-selection', '--directory', '--title=Select CodeHelm Workspace Folder'],
-    { timeout },
-  );
-  const trimmed = stdout.trim();
-  return trimmed || null;
 }

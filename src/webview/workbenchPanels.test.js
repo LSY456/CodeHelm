@@ -9,6 +9,14 @@ function buildWorkbenchDom() {
       <aside id="wb-sidebar-left">
         <span id="wb-workspace-name"></span>
         <span id="wb-workspace-path"></span>
+        <section id="wb-active-sessions-section">
+          <div class="wb-active-sessions-head">
+            <span class="wb-active-sessions-title">活跃会话</span>
+            <span id="wb-active-sessions-count">0</span>
+            <button id="wb-btn-new-concurrent" type="button">+ 并行</button>
+          </div>
+          <div id="wb-active-sessions" role="list"></div>
+        </section>
         <button id="btn-theme-toggle" type="button">主题</button>
       </aside>
       <main id="wb-main-center">
@@ -71,6 +79,7 @@ function buildWorkbenchDom() {
           <button id="wb-btn-verify-run" type="button">运行校验</button>
           <button id="wb-btn-term-clear" type="button">清空</button>
           <div id="wb-terminal-log"></div>
+          <button id="wb-btn-hooks-reload" type="button">重载钩子</button>
           <button id="wb-btn-services-refresh" type="button">刷新</button>
           <button id="wb-btn-export-md" type="button">导出 MD</button>
           <button id="wb-btn-export-json" type="button">导出 JSON</button>
@@ -788,5 +797,163 @@ describe('Tab 4：终端 & 服务（受控工程终端、服务槽与轨迹导�
     createUrl.mockRestore();
     revokeUrl.mockRestore();
     clickSpy.mockRestore();
+  });
+
+  it('renderServicesStatus 清晰展示 declarativeHooks 已加载摘要、注册名与告警，以及未配置态', () => {
+    const { ctx } = makeCtx();
+    const panels = createWorkbenchPanels(ctx);
+
+    panels.renderServicesStatus({
+      sandboxMode: 'none',
+      worktreeSupported: false,
+      registeredHooks: ['after-check'],
+      declarativeHooks: {
+        source: '.codehelm/hooks.json',
+        count: 1,
+        warnings: ['已拦截危险钩子命令 rm -rf'],
+      },
+      slots: [],
+      verifyCommands: [],
+    });
+
+    const listEl = document.getElementById('wb-services-list');
+    expect(listEl.textContent).toContain('.codehelm/hooks.json');
+    expect(listEl.textContent).toContain('已加载 1 条');
+    expect(listEl.textContent).toContain('after-check');
+    expect(listEl.textContent).toContain('已拦截危险钩子命令 rm -rf');
+    expect(listEl.querySelector('.wb-svc-hooks-summary .wb-svc-dot.degraded')).not.toBeNull();
+    expect(listEl.querySelector('.wb-svc-hooks-warn')).not.toBeNull();
+
+    // 未配置声明式钩子时展示清晰空态提示
+    panels.renderServicesStatus({
+      sandboxMode: 'none',
+      worktreeSupported: false,
+      registeredHooks: [],
+      declarativeHooks: {
+        source: null,
+        count: 0,
+        warnings: [],
+      },
+      slots: [],
+      verifyCommands: [],
+    });
+    expect(listEl.textContent).toContain('未配置 .codehelm/hooks.json');
+    expect(listEl.querySelector('.wb-svc-hooks-summary .wb-svc-dot.idle')).not.toBeNull();
+    expect(listEl.querySelector('.wb-svc-hooks-warn')).toBeNull();
+  });
+});
+
+describe('左栏活跃并发会话管理区（Spec 008）', () => {
+  it('renderActiveSessions 渲染状态圆点、缺省标题、WT 徽标、pendingCount 徽标并支持切换与关闭', () => {
+    const { ctx, posted } = makeCtx({ worktreeModeEnabled: true });
+    const panels = createWorkbenchPanels(ctx);
+
+    panels.renderActiveSessions({
+      currentSessionId: 'sess-a',
+      sessions: [
+        {
+          sessionId: 'sess-a',
+          title: '修复鉴权回归',
+          status: 'running',
+          worktree: { branch: 'codehelm/wt-a' },
+          pendingCount: 0,
+        },
+        {
+          sessionId: 'sess-b',
+          title: '',
+          status: 'pending_patch',
+          worktree: null,
+          pendingCount: 2,
+        },
+        {
+          sessionId: 'sess-c',
+          title: '已完成任务',
+          status: 'completed',
+          worktree: null,
+          pendingCount: 0,
+        },
+      ],
+    });
+
+    expect(document.getElementById('wb-active-sessions-count').textContent).toBe('3');
+    const items = document.querySelectorAll('#wb-active-sessions .wb-session-item');
+    expect(items).toHaveLength(3);
+
+    // 会话 A：当前高亮 + running 状态圆点 + WT 徽标 + 无 pending 徽标
+    expect(items[0].classList.contains('active')).toBe(true);
+    expect(items[0].querySelector('.wb-session-dot').getAttribute('data-status')).toBe('running');
+    expect(items[0].querySelector('.wb-session-title').textContent).toBe('修复鉴权回归');
+    expect(items[0].querySelector('.wb-session-wt').textContent).toBe('WT');
+    expect(items[0].querySelector('.wb-session-pending')).toBeNull();
+
+    // 会话 B：缺省显示「新会话」+ pending_patch 状态圆点 + pendingCount 徽标
+    expect(items[1].classList.contains('active')).toBe(false);
+    expect(items[1].querySelector('.wb-session-dot').getAttribute('data-status')).toBe(
+      'pending_patch',
+    );
+    expect(items[1].querySelector('.wb-session-title').textContent).toBe('新会话');
+    expect(items[1].querySelector('.wb-session-wt')).toBeNull();
+    const pendingBadge = items[1].querySelector('.wb-session-pending');
+    expect(pendingBadge).not.toBeNull();
+    expect(pendingBadge.textContent).toBe('2');
+    expect(pendingBadge.getAttribute('title')).toBe('待审批或补丁确认');
+
+    // 会话 C：completed 状态圆点
+    expect(items[2].querySelector('.wb-session-dot').getAttribute('data-status')).toBe('completed');
+
+    // 点击当前会话不重复发送切换请求
+    /** @type {HTMLElement} */ (items[0]).click();
+    expect(posted).toEqual([]);
+
+    // 点击非当前会话发送 web.sessions.switch
+    /** @type {HTMLElement} */ (items[1]).click();
+    expect(posted).toEqual([{ kind: 'web.sessions.switch', sessionId: 'sess-b' }]);
+
+    // 点击关闭按钮阻止冒泡，仅发送 web.sessions.close（不触发 switch）
+    posted.length = 0;
+    /** @type {HTMLButtonElement} */ (items[2].querySelector('.wb-session-close')).click();
+    expect(posted).toEqual([{ kind: 'web.sessions.close', sessionId: 'sess-c' }]);
+
+    // 点击「+ 并行」发送 web.sessions.create（透传 worktreeModeEnabled）
+    posted.length = 0;
+    document.getElementById('wb-btn-new-concurrent').click();
+    expect(posted).toEqual([{ kind: 'web.sessions.create', worktree: true }]);
+  });
+
+  it('applyWorkbenchInit 与 web.sessions.updated 事件自动同步活跃会话列表', () => {
+    const { ctx } = makeCtx();
+    const panels = createWorkbenchPanels(ctx);
+
+    panels.applyWorkbenchInit({
+      sessionId: 'sess-init',
+      workspaceName: 'codehelm',
+      workspaceRoot: 'D:\\repo\\codehelm',
+      sessions: [{ sessionId: 'sess-init', title: '初始会话', status: 'idle', pendingCount: 0 }],
+    });
+    expect(document.getElementById('wb-active-sessions-count').textContent).toBe('1');
+    expect(
+      document
+        .querySelector('#wb-active-sessions .wb-session-item.active')
+        .getAttribute('data-session-id'),
+    ).toBe('sess-init');
+
+    const handled = panels.handleWorkbenchEvent('web.sessions.updated', {
+      currentSessionId: 'sess-2',
+      sessions: [
+        { sessionId: 'sess-2', title: '并行会话 B', status: 'error', pendingCount: 0 },
+        { sessionId: 'sess-init', title: '初始会话', status: 'idle', pendingCount: 0 },
+      ],
+    });
+    expect(handled).toBe(true);
+    expect(document.getElementById('wb-active-sessions-count').textContent).toBe('2');
+    const activeItem = document.querySelector('#wb-active-sessions .wb-session-item.active');
+    expect(activeItem.getAttribute('data-session-id')).toBe('sess-2');
+    expect(activeItem.querySelector('.wb-session-dot').getAttribute('data-status')).toBe('error');
+
+    // 点击「重载钩子」发送 web.hooks.reload
+    const { ctx: reloadCtx, posted: reloadPosted } = makeCtx();
+    createWorkbenchPanels(reloadCtx);
+    document.getElementById('wb-btn-hooks-reload').click();
+    expect(reloadPosted).toContainEqual({ kind: 'web.hooks.reload' });
   });
 });

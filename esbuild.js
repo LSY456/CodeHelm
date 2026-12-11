@@ -109,6 +109,24 @@ async function copyWebWorkbench() {
   console.log('[esbuild] web -> out/web (independent workbench, excluded from VSIX)');
 }
 
+function ensureCliExecutable() {
+  const cliOut = path.join(__dirname, 'out', 'cli', 'codehelm.js');
+  if (!fs.existsSync(cliOut)) return;
+  const SHEBANG = '#!/usr/bin/env node';
+  const raw = fs.readFileSync(cliOut, 'utf8');
+  if (!raw.startsWith(SHEBANG)) {
+    const stripped = raw.replace(/^#![^\r\n]*\r?\n/, '');
+    fs.writeFileSync(cliOut, `${SHEBANG}\n${stripped}`, 'utf8');
+  } else if (raw.startsWith(`${SHEBANG}\r\n`)) {
+    fs.writeFileSync(cliOut, `${SHEBANG}\n${raw.slice(SHEBANG.length + 2)}`, 'utf8');
+  }
+  try {
+    fs.chmodSync(cliOut, 0o755);
+  } catch {
+    /* ignore on platforms without POSIX chmod */
+  }
+}
+
 async function main() {
   // 构建指纹：每次构建生成随机 buildId 落盘 out/buildId.json。
   // daemon 握手时上报，扩展比对发现不一致即复用到了旧构建 daemon，自动回收重启。
@@ -128,10 +146,22 @@ async function main() {
       'daemon/index': 'src/daemon/index.ts',
       // 独立本地 Web 工作台入口（随 out/web/ 自动排除出 VSIX，不占用扩展包体积预算）
       'web/server': 'src/daemon/webMain.ts',
+      // 独立统一 CLI 入口（随 out/cli/ 自动排除出 VSIX，不占用扩展包体积预算）
+      'cli/codehelm': 'src/cli/index.ts',
       // 独立产出 model 适配层与 toolcall 解析，供 scripts/smokeReal.js 真实连通验证复用（不经 daemon 入口）
       'daemon/model': 'src/daemon/model.ts',
       'daemon/toolcall': 'src/daemon/toolcall.ts',
     },
+    plugins: [
+      {
+        name: 'cli-shebang',
+        setup(build) {
+          build.onEnd(() => {
+            ensureCliExecutable();
+          });
+        },
+      },
+    ],
     outdir: 'out',
   });
 
@@ -215,6 +245,7 @@ async function main() {
     if (workbenchCtx) await workbenchCtx.dispose();
     await copyMedia();
     await copyWebWorkbench();
+    ensureCliExecutable();
   }
 }
 

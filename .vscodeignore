@@ -12,6 +12,7 @@ out/test/**
 # 独立本地 Web 工作台源码与产物（不打入 VS Code VSIX，避免挤占插件体积预算）
 web/**
 out/web/**
+out/cli/**
 # 这两个产物只给 scripts/smokeReal.js 用，而 scripts/** 不入包；运行期的 out/daemon/index.js
 # 已把 model / toolcall 完整 bundle 进去 —— 留在包里等于把同一份代码存两遍。
 out/daemon/model.js

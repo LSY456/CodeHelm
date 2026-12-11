@@ -5,6 +5,29 @@
 
 ## [Unreleased]
 
+### 新增
+
+- **统一 CLI 与 Headless Harness（Spec 009）**（`src/cli/`、`src/daemon/webRunner.ts`、`scripts/smokeCli.js`）：
+  - 新增独立 CLI 入口 `src/cli/index.ts` → `out/cli/codehelm.js`（排除出 VSIX，零扩展体积增量）并声明 `bin: { "codehelm": "out/cli/codehelm.js" }`；
+  - `codehelm web [--workspace .] [--open]`：一键启动本地三栏 Web Harness 工作台；
+  - `codehelm run "<prompt>" [--plan|--dev] [--verify] [--json]`：终端无头流式执行 `realAgent`（同核复用沙箱、`.codehelm/harness.json`、`protectedPaths`、`hooks.json` 与 `verify_checks`，默认审慎模式 fail-closed 拦截写盘与未授权命令，`--plan` 纯只读规划，`--dev` 自动应用非受保护路径补丁，`--verify` 后置工程校验，`--json`/`--ndjson` 适配脚本与 CI）；
+  - `codehelm doctor [--workspace .] [--json] [--offline]`：一键五维体检模型配置与在线连通性（全程密钥脱敏）、沙箱后端、Git Worktree、`harness.json` 与 `hooks.json` 合法性；新增 `npm run smoke:cli` 并纳入 CI 门禁。
+
+### 重构与质量加固
+
+- **核心大模块零行为变更拆分与真浏览器 CDP 视觉冒烟**：将 `realAgent.ts`、`webBridge.ts`、`workbenchPanels.js` 拆分为职责单一的子模块（`toolSchemas.ts`/`toolDispatcher.ts`、`webSessionCoordinator.ts`/`webWorkspaceOps.ts`、`workbenchFileTree.js`/`workbenchOpsPanel.js`），并新增 `scripts/smokeBrowser.js`（`npm run smoke:browser`）验证三栏几何边界、IDE 文件树、命令面板与深浅主题。
+
+## [1.4.0] - 2026-12-09
+
+### 新增
+
+- **并发多会话工作台与前后台流严格隔离（Spec 008）**（`src/daemon/webBridge.ts`、`src/webview/workbenchPanels.js`、`web/`）：
+  - 新增 `web.sessions.list` / `create` / `switch` / `close` 并发协调器：并行新建会话不中断后台任务，后台会话事件不串流污染前台对话，切回活跃会话经 `session.resume` 无损恢复挂起审批/补丁卡且不重复落库；
+  - 独立 Web 工作台左栏新增「活跃会话」管理区（`+ 并行` 按钮、8 态状态圆点、`WT` 隔离徽标、待审批/补丁数字徽标与悬停关闭），`Ctrl+K` 命令面板同步支持「新建并行会话」。
+- **声明式工作区插件钩子与热重载闭环（Spec 008）**（`src/daemon/declarativeHooks.ts`、`src/daemon/serviceRegistry.ts`、`src/daemon/server.ts`）：
+  - 支持 `<workspace>/.codehelm/hooks.json`（≤16 条，`beforeTool` / `afterTool` / `onSessionEnd` + `toolMatch` 通配 + `timeoutMs` 钳制），加载与执行前双重 fail-closed 拦截非安全命令，经沙箱执行并剥离凭据环境变量；
+  - `ServiceRegistry` 新增 `replaceHooksByGroup` 按分组原子替换钩子，daemon 新增 `hooks.reload` RPC 并在 `addWorkspaceRoot` 切换工作区时自动重载目标目录钩子；Web 工作台「终端 & 服务」面板支持展示声明式钩子状态、告警与一键「重载钩子」。
+
 ## [1.3.0] - 2026-12-06
 
 ### 新增

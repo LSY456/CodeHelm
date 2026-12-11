@@ -254,6 +254,18 @@ describe('ServiceRegistry（服务注册表与扩展槽）', () => {
         'end:ok:completed',
       ]);
     });
+
+    it('replaceHooksByGroup 按分组原子替换钩子且保留其它分组与未分组钩子', () => {
+      const reg = new ServiceRegistry();
+      reg.registerHook({ name: 'core-audit', afterTool: () => {} });
+      reg.registerHook({ name: 'old-decl-a', group: 'declarative', afterTool: () => {} });
+      reg.registerHook({ name: 'old-decl-b', group: 'declarative', afterTool: () => {} });
+      reg.registerHook({ name: 'plugin-x', group: 'custom', afterTool: () => {} });
+
+      reg.replaceHooksByGroup('declarative', [{ name: 'new-decl-c', afterTool: () => {} }]);
+
+      expect(reg.snapshot().hooks).toEqual(['core-audit', 'plugin-x', 'new-decl-c']);
+    });
   });
 
   describe('snapshot()', () => {
