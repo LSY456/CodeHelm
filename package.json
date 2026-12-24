@@ -2,7 +2,7 @@
   "name": "codehelm",
   "displayName": "CodeHelm · 轻量可控的本地 AI 编程助手",
   "description": "轻量可控的本地 AI 编程助手：支持 DeepSeek / Ollama 本地自动发现 / Claude，@ 上下文引用、报错行 Quick Fix、原生 Diff 审查与一键会话回滚。",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "publisher": "LSY456",
   "icon": "resources/codehelm-icon.png",
   "galleryBanner": {
@@ -12,11 +12,11 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/LSY456/vscode-dsh.git"
+    "url": "https://github.com/LSY456/CodeHelm.git"
   },
-  "homepage": "https://github.com/LSY456/vscode-dsh#readme",
+  "homepage": "https://github.com/LSY456/CodeHelm#readme",
   "bugs": {
-    "url": "https://github.com/LSY456/vscode-dsh/issues"
+    "url": "https://github.com/LSY456/CodeHelm/issues"
   },
   "engines": {
     "vscode": "^1.85.0"
@@ -502,6 +502,7 @@
     "check:package": "node scripts/checkPackage.js",
     "check:workflows": "node scripts/checkWorkflows.js",
     "package": "node scripts/packageVsix.js",
+    "package:cli": "node scripts/packageCli.js",
     "web": "node esbuild.js && node out/web/server.js",
     "web:open": "node esbuild.js && node out/web/server.js --open",
     "cli": "node esbuild.js && node out/cli/codehelm.js",

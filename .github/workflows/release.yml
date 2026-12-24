@@ -48,10 +48,15 @@ jobs:
       - name: Package VSIX
         run: npm run package
 
+      - name: Package CLI + Web tarball
+        run: node scripts/packageCli.js --skip-build
+
       - name: Create GitHub Release
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
-          files: dist/*.vsix
+          files: |
+            dist/*.vsix
+            dist/*.tgz
           generate_release_notes: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -69,3 +74,13 @@ jobs:
         env:
           OVSX_PAT: ${{ secrets.OVSX_PAT }}
         run: npx ovsx publish dist/*.vsix -p "$OVSX_PAT"
+
+      # 可选：在仓库 Secrets 配置 NPM_TOKEN 后，打 tag 自动同步发布独立 CLI + Web 包（codehelm-cli）到 npm
+      - name: Publish CLI to npm
+        if: ${{ secrets.NPM_TOKEN != '' }}
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          printf '//registry.npmjs.org/:_authToken=%s\n' "$NPM_TOKEN" > "$RUNNER_TEMP/.npmrc"
+          npm publish dist/codehelm-cli-*.tgz --access public --userconfig "$RUNNER_TEMP/.npmrc"
+          rm -f "$RUNNER_TEMP/.npmrc"
