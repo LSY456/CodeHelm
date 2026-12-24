@@ -249,6 +249,7 @@ npm run web:open            # 启动并自动打开系统默认浏览器
 - `codehelm web [--workspace .] [--open]`：一键启动本地三栏 Web Harness 工作台。
 - `codehelm run "<prompt>" [--plan|--dev] [--verify] [--json]`：终端无头流式执行 `realAgent`（复用同一 `CommandSandbox`、`.codehelm/harness.json`、`hooks.json` 与 `verify_checks`，`stdout` 纯净输出正文、过程走 `stderr`，`--json` 输出单行结构化结果便于脚本/CI 集成）。
 - `codehelm doctor [--workspace .] [--json] [--offline]`：一键执行五维体检（模型配置与连通性、命令沙箱后端、Git Worktree、`harness.json` 与 `hooks.json` 合法性，密钥全程脱敏）。
+- **独立打包与分发**：执行 `npm run package:cli` 可产出仅含 `out/cli/codehelm.js` 与 `out/web/` 的轻量 npm 分发包 `dist/codehelm-cli-<version>.tgz`（支持 `npm i -g ./dist/codehelm-cli-<version>.tgz` 或发布后 `npx codehelm-cli web --open`）。
 
 ## Harness 运行时配置（`.codehelm/harness.json`）
 
